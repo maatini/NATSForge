@@ -21,7 +21,7 @@ Mensch --ticket--> Orchestrator --> git worktree
 
 - [mise](https://mise.jdx.dev/) (legt Python 3.11 und die venv an)
 - `nats-server` mit JetStream (`brew install nats-server`)
-- Optional für den echten LLM-Lauf: `ANTHROPIC_API_KEY`
+- Optional für den echten LLM-Lauf: Key in `.env` als `ANTHROPIC_API_KEY` (auch bei DeepSeek)
 
 ## Setup
 
@@ -30,7 +30,7 @@ cd software-factory
 mise trust
 mise install
 mise run install          # uv pip install -r requirements.txt
-cp .env.example .env      # ANTHROPIC_API_KEY eintragen, wenn der echte Builder laufen soll
+cp .env.example .env      # ANTHROPIC_API_KEY eintragen (DeepSeek- oder Anthropic-Key)
 ```
 
 NATS lokal starten (eigenes Terminal):
@@ -56,10 +56,10 @@ python -m orchestrator.main \
   --verifier tests/fakes/fake_verifier.py
 ```
 
-Echter Lauf mit Claude Agent SDK (Builder schreibt im Worktree, Verifier bewertet Diff + Events + Tests):
+Echter Lauf mit Claude Agent SDK (Builder schreibt im Worktree, Verifier bewertet Diff + Events + Tests). Default in `.env.example` ist DeepSeek V4.1 Flash (`FACTORY_MODEL=deepseek-flash`) über die Anthropic-kompatible API:
 
 ```bash
-export ANTHROPIC_API_KEY=sk-ant-...
+# .env: ANTHROPIC_API_KEY=<DeepSeek-Key von https://platform.deepseek.com>
 python -m orchestrator.main --ticket examples/sample_ticket.md --repo examples/target
 ```
 
@@ -149,7 +149,7 @@ plus `tests/test_utils.py` mit `assert add(2, 3) == 5`.
 | Evidence | Keine internen Logs als Ersatz. Jeder Tool-Call und jede Dateiänderung wird sofort nach NATS publiziert (Retry). |
 | Gate | Orchestrator mergt nicht. Er gibt nur aus, ob das Gate-Event `passed` war, und setzt den Exit-Code. |
 
-Wenn `ANTHROPIC_API_KEY` fehlt, fällt der echte Verifier auf einen deterministischen Pfad zurück: pytest entscheidet das Gate. Der Builder braucht den Key (oder `--builder tests/fakes/fake_builder.py`).
+Wenn `ANTHROPIC_API_KEY` in `.env` fehlt, fällt der echte Verifier auf einen deterministischen Pfad zurück: pytest entscheidet das Gate. Der Builder braucht den Key (oder `--builder tests/fakes/fake_builder.py`). Das SDK liest den Namen `ANTHROPIC_API_KEY` auch dann, wenn der Upstream DeepSeek ist.
 
 ## Tests
 
