@@ -19,7 +19,7 @@ One ticket run with fakes (no API key) produces the new event chain on JetStream
 
 - NATS JetStream is the only evidence source.
 - Gate and Reviewer receive no ticket, no plan path, no research path.
-- Merge = print + exit 0/1; no git merge/commit/push by the factory.
+- Merge = print + exit 0/1; `--apply` copies the gated worktree diff into `--repo` without a commit; no git merge/commit/push by the factory.
 - Builder Bash allowed in the worktree; `git commit|push|merge` denied.
 - Researcher is the only agent with WebSearch/WebFetch.
 - Chat German, agent files English.
@@ -68,4 +68,4 @@ Sidecars: `{worktree_root}/_meta/{taskId}/plan.md` and optional `research.md`. `
 
 ## 8. Out of scope
 
-Merger, queue, parallel worktrees, scribe, social preview, `.nats-store` delete, Host, Wave 5, commit/push unless later GO.
+Automatic merge (the explicit `--apply` copy is in scope), queue, parallel worktrees, scribe, social preview, `.nats-store` delete, Host, Wave 5, commit/push unless later GO.

@@ -28,7 +28,7 @@ Sie teilen kein Gedächtnis. Gate und Reviewer bekommen das Ticket nicht. Sie d�
 
 Die einzige gemeinsame Quelle ist ein Nachrichten-Stream: **NATS JetStream**, Stream-Name `FACTORY`. Jeder Werkzeug-Aufruf und jede Dateiänderung landet sofort dort. Das nennen wir **Evidence** — den Beweis, dass etwas wirklich passiert ist.
 
-Am Ende stehen **Gate** und **Review**: `passed` oder `rejected`. Die Fabrik führt selbst keinen Merge aus. Sie sagt nur, ob ein Merge erlaubt wäre, und beendet mit Exit-Code `0` oder `1`.
+Am Ende stehen **Gate** und **Review**: `passed` oder `rejected`. Ein erfolgreicher Lauf lässt die Änderungen im Worktree. Mit `--apply` kopiert der Orchestrator die geprüften Änderungen anschließend nach `--repo` (ohne Commit); ohne das Flag nennt die Ausgabe den passenden Befehl. Der Exit-Code ist `0` oder `1`.
 
 ### Die wichtigen Wörter
 
@@ -46,7 +46,7 @@ Am Ende stehen **Gate** und **Review**: `passed` oder `rejected`. Die Fabrik fü
 | Sidecar | Plan und Research unter `_meta/{taskId}/`. Nicht im git Diff. |
 | Repair | Nach Gate-Reject nur Builder+Gate nochmal, höchstens zweimal. |
 | NATS JetStream | Der Nachrichten-Speicher. Hier liegt der Beweis. |
-| Merge allowed | Die Ausgabe am Ende. Kein `git merge`. |
+| Merge allowed | Ob Gate und Review bestanden sind. Mit `--apply` werden die Änderungen danach nach `--repo` übernommen, ohne Commit. |
 
 ### Isolation
 
@@ -218,6 +218,7 @@ Jedes Event ist JSON. Das Feld `type` ist identisch mit dem NATS-Subject.
 | `--max-turns` | Schritt-Limit für den Agenten (SDK `max_turns`) |
 | `--timeout` | Timeout **pro Stufe** in Sekunden, auch Repair-Builder |
 | `--cleanup` | Worktree und `_meta/{taskId}` nach dem Lauf entfernen |
+| `--apply` | Nach `gate: passed` und `review: passed` die Worktree-Änderungen nach `--repo` kopieren |
 | `--planner` | Default `agents.planner` |
 | `--tester` | Default `agents.tester` |
 | `--builder` | Default `agents.builder` |
@@ -227,6 +228,20 @@ Jedes Event ist JSON. Das Feld `type` ist identisch mit dem NATS-Subject.
 | `--max-repairs` | Extra Builder+Gate nach Gate-Reject. Default `2` bzw. `FACTORY_MAX_REPAIRS` |
 
 Exit-Code `0` nur wenn das letzte Gate `passed` ist **und** `factory.review.passed` existiert. Jeder andere Fall (Reject, Timeout, Crash, grüner Tester) endet mit `1` und `Merge allowed: no`.
+
+## Ergebnis übernehmen
+
+Ein Lauf endet im Worktree. `--apply` kopiert die geprüften Änderungen nach `--repo`:
+
+```bash
+python -m orchestrator.main --ticket examples/sample_ticket.md --repo examples/target --apply
+```
+
+Der Apply-Schritt läuft nur nach `gate: passed` und `review: passed`; bei einem Reject bleibt das Ziel unverändert. Übernommen werden Schreibungen und Löschungen aus `git status`; ignorierte Build-Ausgaben nicht. Das Ziel bleibt uncommitted. Für einen bereits beendeten Lauf genügt:
+
+```bash
+python -m orchestrator.apply --worktree .factory-worktrees/<taskId> --repo examples/target
+```
 
 Nach dem Tester muss der Testbefehl rot sein: ein Exit-Code aus `green_exit_codes` wird abgelehnt, der Builder startet nicht. Beim Python-Default sind das `0` (grün) und `5` (keine Tests); Collection-Fehler (zum Beispiel fehlendes `add()`, Exit `2`) zählen als rot.
 
@@ -245,7 +260,7 @@ Planner, Tester und Builder bekommen `--ticket`. Gate und Reviewer **nicht**. Si
 | Evidence | Keine internen Logs als Ersatz. Jeder Tool-Call und jede Dateiänderung wird sofort nach NATS publiziert (Retry). |
 | Gate | Deterministisch: konfigurierter Testbefehl grün, nicht-leerer Diff, jede Diff-Datei hat `factory.file.changed`. Kein LLM. |
 | Reviewer | Darf nur rejecten. Fehlende `REVIEW:`-Zeile oder fehlender API-Key gelten als Bestanden. |
-| Merge | Orchestrator mergt nicht. Er gibt nur aus, ob Gate und Review `passed` waren, und setzt den Exit-Code. |
+| Merge | Kein automatischer Merge. `--apply` kopiert die geprüften Worktree-Änderungen nach `--repo`; `Merge allowed` sagt, ob Gate und Review bestanden sind. |
 
 Design: [docs/superpowers/specs/2026-12-05-multi-agent-pipeline-design.md](docs/superpowers/specs/2026-12-05-multi-agent-pipeline-design.md).
 

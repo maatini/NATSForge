@@ -87,6 +87,48 @@ async def test_pipeline_passes_when_verifier_publishes_gate_passed(nats_url: str
     assert plan_i < tester_i < builder_i < gate_i < review_i
 
 
+async def test_apply_flag_copies_gated_result_into_repo(nats_url: str, tmp_path: Path):
+    repo = _copy_target(tmp_path)
+    result = await run_pipeline(
+        ticket=SAMPLE_TICKET,
+        repo=repo,
+        nats_url=nats_url,
+        worktree_root=tmp_path / "wt",
+        max_turns=5,
+        timeout=30,
+        cleanup=True,
+        apply=True,
+        **_fakes(),
+    )
+    assert result.exit_code == 0
+    assert result.apply_error is None
+    assert set(result.applied) == {"utils.py", "tests/test_utils.py", "tests/__init__.py"}
+    assert (repo / "utils.py").read_text() == "def add(a, b):\n    return a + b\n"
+    assert (repo / "tests" / "test_utils.py").is_file()
+    assert (repo / "tests" / "__init__.py").read_text() == ""
+    assert not (repo / ".git").exists()
+
+
+async def test_apply_flag_skips_rejected_run(nats_url: str, tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("FAKE_GATE", "reject")
+    repo = _copy_target(tmp_path)
+    before = (repo / "utils.py").read_text()
+    result = await run_pipeline(
+        ticket=SAMPLE_TICKET,
+        repo=repo,
+        nats_url=nats_url,
+        worktree_root=tmp_path / "wt",
+        max_turns=5,
+        timeout=30,
+        cleanup=True,
+        apply=True,
+        **_fakes(),
+    )
+    assert result.exit_code == 1
+    assert result.applied == ()
+    assert (repo / "utils.py").read_text() == before
+
+
 async def test_plan_sidecar_not_in_worktree(nats_url: str, tmp_path: Path):
     repo = _copy_target(tmp_path)
     wt_root = tmp_path / "wt"

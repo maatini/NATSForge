@@ -18,6 +18,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from events.schema import AGENT_ORCHESTRATOR, SUBJECTS, make_event, new_task_id
+from orchestrator.apply import ApplyError, apply_changes
 from orchestrator.nats_client import connect_js, publish_event, replay_task_events
 from orchestrator.target_contract import (
     ContractError,
@@ -41,6 +42,8 @@ class PipelineResult:
     exit_code: int
     review: str = "missing"
     repairs: int = 0
+    applied: tuple[str, ...] = ()
+    apply_error: str | None = None
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -63,6 +66,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--cleanup",
         action="store_true",
         help="Remove the git worktree after the run",
+    )
+    parser.add_argument(
+        "--apply",
+        action="store_true",
+        help="Copy a passed run's worktree changes into --repo",
     )
     parser.add_argument(
         "--worktree-root",
@@ -172,6 +180,7 @@ async def run_pipeline(
     reviewer: str,
     researcher: str | None = None,
     max_repairs: int = 2,
+    apply: bool = False,
 ) -> PipelineResult:
     ticket = Path(ticket).resolve()
     repo = Path(repo).resolve()
@@ -433,6 +442,15 @@ async def run_pipeline(
                         elif review == "rejected":
                             reason = review_reason or reason
 
+        exit_code = 0 if gate == "passed" and review == "passed" else 1
+        applied: tuple[str, ...] = ()
+        apply_error: str | None = None
+        if apply and exit_code == 0:
+            try:
+                applied = tuple(apply_changes(worktree, repo))
+            except ApplyError as exc:
+                apply_error = str(exc)
+                exit_code = 1
         await publish_event(
             js,
             make_event(
@@ -442,8 +460,17 @@ async def run_pipeline(
                 {"gate": gate, "review": review, "reason": reason},
             ),
         )
-        exit_code = 0 if gate == "passed" and review == "passed" else 1
-        return PipelineResult(task_id, gate, reason, worktree, exit_code, review, repairs)
+        return PipelineResult(
+            task_id,
+            gate,
+            reason,
+            worktree,
+            exit_code,
+            review,
+            repairs,
+            applied,
+            apply_error,
+        )
     except Exception as exc:
         reason = f"orchestrator error: {exc}"
         await publish_event(
@@ -471,7 +498,7 @@ async def run_pipeline(
         await nc.close()
 
 
-def _print_result(result: PipelineResult) -> None:
+def _print_result(result: PipelineResult, repo: Path) -> None:
     allowed = "yes" if result.exit_code == 0 else "no"
     print()
     print(f"taskId:        {result.task_id}")
@@ -480,6 +507,15 @@ def _print_result(result: PipelineResult) -> None:
     print(f"repairs:       {result.repairs}")
     print(f"reason:        {result.reason}")
     print(f"worktree:      {result.worktree}")
+    if result.applied:
+        print(f"applied:       {len(result.applied)} file(s) -> {repo}")
+    elif result.apply_error:
+        print(f"apply:         failed: {result.apply_error}")
+    elif allowed == "yes":
+        print(
+            "Apply:         "
+            f"python -m orchestrator.apply --worktree {result.worktree} --repo {repo}"
+        )
     print(f"Merge allowed: {allowed}")
 
 
@@ -499,8 +535,9 @@ async def _amain(args: argparse.Namespace) -> int:
         reviewer=args.reviewer,
         researcher=args.researcher,
         max_repairs=args.max_repairs,
+        apply=args.apply,
     )
-    _print_result(result)
+    _print_result(result, Path(args.repo))
     return result.exit_code
 
 
