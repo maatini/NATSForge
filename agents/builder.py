@@ -11,6 +11,7 @@ import argparse
 import asyncio
 import hashlib
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,8 @@ from orchestrator.nats_client import connect_js, publish_event
 from orchestrator.worktree import git_diff, resolve_inside_worktree
 
 WRITE_TOOLS = {"Write", "Edit", "NotebookEdit"}
+BUILDER_ALLOWED_TOOLS = ["Read", "Glob", "Grep", "Write", "Edit", "Bash"]
+_GIT_DENIED = re.compile(r"\bgit\s+(commit|push|merge)\b", re.IGNORECASE)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -37,8 +40,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def tool_is_allowed(
     worktree: Path, tool_name: str, tool_input: dict[str, Any] | None
 ) -> tuple[bool, str]:
-    """Return (allowed, reason). Writes must stay inside the worktree."""
+    """Return (allowed, reason). Writes and Bash must stay inside the worktree."""
     data = tool_input or {}
+    if tool_name == "Bash":
+        return _bash_is_allowed(worktree, data)
     if tool_name not in WRITE_TOOLS:
         return True, ""
     path = data.get("file_path") or data.get("path") or data.get("notebook_path")
@@ -49,6 +54,22 @@ def tool_is_allowed(
         return True, ""
     except ValueError:
         return False, f"write outside worktree denied: {path}"
+
+
+def _bash_is_allowed(worktree: Path, data: dict[str, Any]) -> tuple[bool, str]:
+    for key in ("cwd", "working_directory"):
+        cwd = data.get(key)
+        if not cwd:
+            continue
+        try:
+            resolve_inside_worktree(worktree, str(cwd))
+        except ValueError:
+            return False, f"bash cwd outside worktree denied: {cwd}"
+    command = str(data.get("command") or "")
+    match = _GIT_DENIED.search(command)
+    if match:
+        return False, f"git {match.group(1).lower()} denied"
+    return True, ""
 
 
 def _file_change_payload(worktree: Path, rel_or_abs: str) -> dict[str, Any]:
@@ -165,7 +186,7 @@ async def run_builder(args: argparse.Namespace) -> int:
             system_prompt=BUILDER_SYSTEM,
             permission_mode="acceptEdits",
             max_turns=args.max_turns,
-            allowed_tools=["Read", "Glob", "Grep"],
+            allowed_tools=BUILDER_ALLOWED_TOOLS,
             disallowed_tools=["WebSearch", "WebFetch"],
             can_use_tool=_make_guard(worktree),
             hooks=_make_hooks(js, task_id, worktree),

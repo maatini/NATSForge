@@ -143,7 +143,7 @@ plus `tests/test_utils.py` mit `assert add(2, 3) == 5`.
 
 | Grenze | Umsetzung |
 | --- | --- |
-| Dateisystem | Builder arbeitet nur im git worktree. `Write`/`Edit` außerhalb werden per Hook und `can_use_tool` verweigert. |
+| Dateisystem | Builder arbeitet nur im git worktree. `Write`/`Edit` außerhalb und Bash mit cwd außerhalb werden per Hook und `can_use_tool` verweigert; `git commit`/`push`/`merge` im Builder-Bash sind gesperrt. |
 | Prozesse | Orchestrator startet Builder und Verifier mit `subprocess`. Getrennte PIDs, getrennte Claude-Sessions (`query()` startet immer frisch). |
 | Kontext | Verifier hat kein `--ticket`, importiert `agents.builder` nicht, liest Evidence nur aus JetStream + `git diff`. |
 | Evidence | Keine internen Logs als Ersatz. Jeder Tool-Call und jede Dateiänderung wird sofort nach NATS publiziert (Retry). |
