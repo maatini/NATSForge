@@ -30,3 +30,7 @@ run = "python -m orchestrator.main --ticket examples/sample_ticket.md --repo exa
 [tasks.monitor]
 description = "Replay or follow factory events (pass extra args after --)"
 run = "python -m monitor.cli"
+
+[tasks.ui]
+description = "Open the localhost monitor UI (127.0.0.1:8765)"
+run = "uvicorn monitor.app:app --host 127.0.0.1 --port ${MONITOR_PORT:-8765}"

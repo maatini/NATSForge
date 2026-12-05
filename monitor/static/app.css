@@ -1,0 +1,28 @@
+:root {
+  color-scheme: dark;
+  --bg: #12141a;
+  --fg: #e8eaef;
+  --muted: #9aa3b2;
+  --line: #2a2f3a;
+  --ok: #3dd68c;
+  --fail: #ff6b6b;
+  --run: #6aa6ff;
+  --pend: #8b93a7;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.45 ui-sans-serif, system-ui, sans-serif; }
+a { color: var(--run); }
+.top { padding: 0.75rem 1.25rem; border-bottom: 1px solid var(--line); }
+main { padding: 1.25rem; }
+.banner { margin: 0; padding: 0.6rem 1.25rem; background: #4a1f1f; color: #ffd0d0; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 0.4rem 0.5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+.badge { display: inline-block; padding: 0.1rem 0.45rem; border-radius: 999px; background: var(--line); font-size: 0.8rem; }
+.gate-passed, .review-passed, .role-ok, .stage-done { color: var(--ok); }
+.gate-rejected, .review-rejected, .role-failed { color: var(--fail); }
+.role-running, .stage-planner, .stage-tester, .stage-builder, .stage-gate, .stage-reviewer, .stage-researcher { color: var(--run); }
+.pipeline { display: flex; gap: 0.5rem; list-style: none; padding: 0; flex-wrap: wrap; }
+.pipeline li { border: 1px solid var(--line); padding: 0.35rem 0.6rem; border-radius: 6px; }
+.meta, .sidecars { color: var(--muted); }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #0c0e12; padding: 0.75rem; }
+h1 { font-size: 1.2rem; }

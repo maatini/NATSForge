@@ -95,18 +95,12 @@ async def publish_event(
     raise last_error
 
 
-async def replay_task_events(
+async def replay_all_events(
     js,
-    task_id: str,
     batch: int = 64,
     idle_timeout: float = 0.5,
 ) -> list[dict[str, Any]]:
-    """Replay every FACTORY message and keep those whose payload.taskId matches.
-
-    JetStream filters on subject, not on JSON fields, so task scoping
-    happens here. The verifier uses this to reconstruct the builder's
-    evidence without sharing the builder process.
-    """
+    """Replay every valid FACTORY message in stream order."""
     sub = await js.pull_subscribe(
         "factory.>",
         stream=STREAM_NAME,
@@ -134,9 +128,27 @@ async def replay_task_events(
                 event = parse_event(msg.data)
             except (ValueError, TypeError):
                 continue
-            if event.get("taskId") == task_id:
-                collected.append(event)
+            collected.append(event)
     return collected
+
+
+async def replay_task_events(
+    js,
+    task_id: str,
+    batch: int = 64,
+    idle_timeout: float = 0.5,
+) -> list[dict[str, Any]]:
+    """Replay every FACTORY message and keep those whose payload.taskId matches.
+
+    JetStream filters on subject, not on JSON fields, so task scoping
+    happens here. The verifier uses this to reconstruct the builder's
+    evidence without sharing the builder process.
+    """
+    return [
+        event
+        for event in await replay_all_events(js, batch=batch, idle_timeout=idle_timeout)
+        if event.get("taskId") == task_id
+    ]
 
 
 async def follow_task_events(

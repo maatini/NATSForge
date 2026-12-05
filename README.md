@@ -152,6 +152,16 @@ python -m monitor.cli --task-id <taskId> --live     # Replay, dann Follow bis fa
 python -m monitor.cli --task-id <taskId> --json
 ```
 
+Dieselbe Event-Kette im Browser, localhost only:
+
+```bash
+mise run ui
+# http://127.0.0.1:8765/  — Task-Liste, Detail, Live-SSE
+# Port: MONITOR_PORT (default 8765). Bind immer 127.0.0.1.
+```
+
+Die UI liest nur JetStream `FACTORY` (plus Ticket/Plan/Research, wenn die Dateien noch da sind). Sie startet keine Agenten und ersetzt die CLI nicht.
+
 Beispiel-Replay:
 
 ```text
@@ -261,7 +271,12 @@ Die Suite startet für Integrationsfälle einen eigenen `nats-server -js` auf ei
 │   ├── reviewer.py           # Qualität, darf nur rejecten
 │   └── researcher.py         # optional, einziges Web
 ├── events/schema.py          # Event-Vertrag
-├── monitor/cli.py            # replay + --live
+├── monitor/
+│   ├── cli.py                # replay + --live
+│   ├── app.py                # HTMX UI (mise run ui)
+│   ├── index.py              # Stream-Projektion
+│   ├── status.py             # Stage/Gate/Review aus Events
+│   └── sidecars.py           # Ticket/Plan/Research, sandboxed
 ├── tests/fakes/              # Fake-Agenten für den Demo-Lauf
 └── examples/
     ├── sample_ticket.md

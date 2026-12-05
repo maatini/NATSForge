@@ -1,0 +1,30 @@
+{% if not tasks %}
+<p>No factory tasks yet.</p>
+{% else %}
+<table>
+  <thead>
+    <tr>
+      <th>Task</th>
+      <th>Stage</th>
+      <th>Gate</th>
+      <th>Review</th>
+      <th>Repairs</th>
+      <th>Events</th>
+      <th>Created</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for task in tasks %}
+    <tr>
+      <td><a href="/tasks/{{ task.task_id }}">{{ task.task_id[:8] }}</a></td>
+      <td><span class="badge stage-{{ task.stage }}">{{ task.stage }}</span></td>
+      <td><span class="badge gate-{{ task.gate }}">{{ task.gate }}</span></td>
+      <td><span class="badge review-{{ task.review }}">{{ task.review }}</span></td>
+      <td>{{ task.repairs }}</td>
+      <td>{{ task.event_count }}</td>
+      <td>{{ task.created_at or "" }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}

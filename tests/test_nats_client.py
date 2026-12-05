@@ -17,8 +17,10 @@ from events.schema import (
     make_event,
 )
 from orchestrator.nats_client import (
+    connect_js,
     ensure_stream,
     publish_event,
+    replay_all_events,
     replay_task_events,
 )
 
@@ -98,5 +100,16 @@ async def test_publish_event_raises_after_retries_exhausted(nats_url: str, monke
             assert False, "expected publish to fail"
         except nats.errors.Error:
             pass
+    finally:
+        await nc.close()
+
+
+async def test_replay_all_events_returns_every_task(nats_url: str):
+    nc, js = await connect_js(nats_url)
+    try:
+        await publish_event(js, make_event("t1", AGENT_ORCHESTRATOR, SUBJECTS["factory.task.created"], {}))
+        await publish_event(js, make_event("t2", AGENT_ORCHESTRATOR, SUBJECTS["factory.task.created"], {}))
+        events = await replay_all_events(js)
+        assert [e["taskId"] for e in events] == ["t1", "t2"]
     finally:
         await nc.close()

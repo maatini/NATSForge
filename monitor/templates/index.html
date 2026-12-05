@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}NATSForge tasks{% endblock %}
+{% block content %}
+<h1>Tasks</h1>
+<div id="task-table"
+     hx-get="/partials/tasks"
+     hx-trigger="every 2s"
+     hx-swap="innerHTML">
+  {% include "partials/task_table.html" %}
+</div>
+{% endblock %}
