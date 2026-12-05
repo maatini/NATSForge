@@ -13,6 +13,7 @@ from pathlib import Path
 
 BRANCH_PREFIX = "factory/"
 SOURCE_COPY_DIR = "_sources"
+META_DIR = "_meta"
 
 
 def _run(args: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
@@ -46,6 +47,11 @@ def ensure_git_repo(path: Path) -> None:
 
 def worktree_path(worktree_root: Path, task_id: str) -> Path:
     return worktree_root.resolve() / task_id
+
+
+def meta_dir(worktree_root: Path, task_id: str) -> Path:
+    """Sidecar directory for plan/research. Not part of the git worktree."""
+    return worktree_root.resolve() / META_DIR / task_id
 
 
 def branch_name(task_id: str) -> str:
@@ -120,6 +126,12 @@ def remove_worktree(repo: Path, worktree: Path, task_id: str) -> None:
     sources_root = worktree.parent / SOURCE_COPY_DIR
     if sources_root.is_dir() and not any(sources_root.iterdir()):
         sources_root.rmdir()
+    meta = worktree.parent / META_DIR / task_id
+    if meta.exists():
+        shutil.rmtree(meta, ignore_errors=True)
+    meta_root = worktree.parent / META_DIR
+    if meta_root.is_dir() and not any(meta_root.iterdir()):
+        meta_root.rmdir()
 
 
 def git_diff(worktree: Path, path: str | None = None) -> str:

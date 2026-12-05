@@ -4,51 +4,59 @@
 
 # NATSForge
 
-Eine kleine Software-Fabrik. Du schreibst, was gebaut werden soll. Zwei getrennte Agenten erledigen den Rest. Am Ende gibt es ein klares Ja oder Nein.
+Eine kleine Software-Fabrik. Du schreibst, was gebaut werden soll. Getrennte Agenten planen, testen, bauen, prüfen und reviewen. Am Ende gibt es ein klares Ja oder Nein.
 
 **Die Regel:** Nur was auf [NATS JetStream](https://docs.nats.io/nats-concepts/jetstream) steht, zählt als Beweis.
 
 <p align="center">
-  <img src="docs/diagram-pipeline.svg" alt="Pipeline: Ticket, Orchestrator, Builder, Verifier, Gate. Evidence fließt über NATS JetStream." width="100%">
+  <img src="docs/diagram-pipeline.svg" alt="Pipeline: Ticket, Orchestrator, Planner, Tester, Builder, Gate, Reviewer. Evidence fließt über NATS JetStream." width="100%">
 </p>
 
 ## 101 — so funktioniert es
 
 NATSForge nimmt eine Aufgabe und lässt sie automatisch bearbeiten. Die Aufgabe steht in einem **Ticket** (eine Markdown-Datei).
 
-Zwei Programme arbeiten nacheinander, in getrennten Prozessen:
+Fünf Programme arbeiten nacheinander, in getrennten Prozessen. Ein sechstes (Researcher) ist optional davor:
 
-1. Der **Builder** schreibt den Code.
-2. Der **Verifier** prüft den Code.
+1. Der **Planner** schreibt einen Plan als Sidecar. Kein Code.
+2. Der **Tester** schreibt zuerst die Tests. Nur unter `tests/`.
+3. Der **Builder** schreibt den Code, der die Tests grün macht.
+4. Das **Gate** prüft deterministisch: pytest, Diff, `file.changed`.
+5. Der **Reviewer** darf nur ablehnen. Schweigen gilt als Bestanden.
 
-Sie teilen kein Gedächtnis. Der Verifier bekommt das Ticket nicht. Er darf den Chat des Builders nicht sehen.
+Sie teilen kein Gedächtnis. Gate und Reviewer bekommen das Ticket nicht. Sie dürfen den Chat der anderen Agenten nicht sehen.
 
 Die einzige gemeinsame Quelle ist ein Nachrichten-Stream: **NATS JetStream**, Stream-Name `FACTORY`. Jeder Werkzeug-Aufruf und jede Dateiänderung landet sofort dort. Das nennen wir **Evidence** — den Beweis, dass etwas wirklich passiert ist.
 
-Am Ende setzt der Verifier ein **Gate**: `passed` oder `rejected`. Die Fabrik führt selbst keinen Merge aus. Sie sagt nur, ob ein Merge erlaubt wäre, und beendet mit Exit-Code `0` oder `1`.
+Am Ende stehen **Gate** und **Review**: `passed` oder `rejected`. Die Fabrik führt selbst keinen Merge aus. Sie sagt nur, ob ein Merge erlaubt wäre, und beendet mit Exit-Code `0` oder `1`.
 
 ### Die wichtigen Wörter
 
 | Wort | Einfach gesagt |
 | --- | --- |
 | Ticket | Deine Aufgabe in einer Markdown-Datei. |
-| Orchestrator | Das Steuerprogramm. Es startet alles. |
+| Orchestrator | Das Steuerprogramm. Es startet die Stufen. |
 | Worktree | Eine isolierte Kopie des Projekts. Das Original bleibt unberührt. |
-| Builder | Schreibt den Code in dieser Kopie. |
-| Verifier | Prüft die Änderungen. Kennt das Ticket nicht. |
+| Planner | Schreibt den Plan. Kennt das Ticket. Schreibt keinen Code. |
+| Tester | Schreibt zuerst die Tests. Nur unter `tests/`. |
+| Builder | Schreibt den Code in dieser Kopie. Kennt Ticket und Plan. |
+| Gate | Deterministische Prüfung: pytest, Diff, Events. Kennt das Ticket nicht. |
+| Reviewer | Qualitätsblick. Kennt das Ticket nicht. Darf nur ablehnen. |
+| Researcher | Optional. Einziger Agent mit Web. Schreibt Research als Sidecar. |
+| Sidecar | Plan und Research unter `_meta/{taskId}/`. Nicht im git Diff. |
+| Repair | Nach Gate-Reject nur Builder+Gate nochmal, höchstens zweimal. |
 | NATS JetStream | Der Nachrichten-Speicher. Hier liegt der Beweis. |
-| Gate | Die Prüfung. Bestanden oder nicht. |
 | Merge allowed | Die Ausgabe am Ende. Kein `git merge`. |
 
 ### Isolation
 
-Builder und Verifier sprechen nicht miteinander. Zwischen ihnen liegt nur der Stream.
+Planner, Tester und Builder kennen das Ticket. Gate und Reviewer nicht. Zwischen ihnen liegt nur der Stream.
 
 <p align="center">
-  <img src="docs/diagram-isolation.svg" alt="Builder und Verifier in getrennten Prozessen. Die einzige Brücke ist NATS JetStream." width="100%">
+  <img src="docs/diagram-isolation.svg" alt="Ticket-seitig links, Gate und Reviewer rechts. Die einzige Brücke ist NATS JetStream." width="100%">
 </p>
 
-Der Builder darf nur in seinem Worktree schreiben. Bash außerhalb dieser Kopie wird verweigert. `git commit`, `git push` und `git merge` sind im Builder gesperrt.
+Der Builder darf nur in seinem Worktree schreiben. Bash außerhalb dieser Kopie wird verweigert. `git commit`, `git push` und `git merge` sind im Builder-Bash gesperrt. Der Tester darf nur unter `tests/` schreiben. Plan und Research liegen neben dem Worktree, nicht darin.
 
 ## Dein erster Lauf
 
@@ -89,8 +97,11 @@ Ohne API-Key, mit den mitgelieferten Fake-Agenten (gleiche Events, gleiche Gate-
 python -m orchestrator.main \
   --ticket examples/sample_ticket.md \
   --repo examples/target \
+  --planner tests/fakes/fake_planner.py \
+  --tester tests/fakes/fake_tester.py \
   --builder tests/fakes/fake_builder.py \
-  --verifier tests/fakes/fake_verifier.py
+  --verifier tests/fakes/fake_verifier.py \
+  --reviewer tests/fakes/fake_reviewer.py
 ```
 
 Erwartete Ausgabe:
@@ -98,6 +109,8 @@ Erwartete Ausgabe:
 ```text
 taskId:        e54a8a5f-2f50-45d5-b9fa-49b93e7ee428
 gate:          passed
+review:        passed
+repairs:       0
 reason:        pytest passed; events and diff present
 worktree:      .../.factory-worktrees/e54a8a5f-2f50-45d5-b9fa-49b93e7ee428
 Merge allowed: yes
@@ -110,7 +123,7 @@ def add(a, b):
     return a + b
 ```
 
-plus `tests/test_utils.py` mit `assert add(2, 3) == 5`.
+plus `tests/test_utils.py` mit `assert add(2, 3) == 5`. Der Plan liegt daneben unter `_meta/{taskId}/plan.md`, nicht im Diff.
 
 ### 4. Lauf mit echtem Modell
 
@@ -123,12 +136,14 @@ python -m orchestrator.main --ticket examples/sample_ticket.md --repo examples/t
 
 Kurzform: `mise run run`.
 
-Fehlt der Key, fällt der echte Verifier auf pytest zurück. Der echte Builder braucht den Key (oder `--builder tests/fakes/fake_builder.py`).
+Das Gate braucht keinen Key. Es entscheidet nur über pytest, Diff und Events. Fehlt der Key, fällt der Reviewer auf Bestanden zurück. Planner, Tester und Builder brauchen den Key (oder die Fake-Module aus Schritt 3).
+
+Researcher ist standardmäßig aus. Einschalten mit `--researcher` (dann `agents.researcher`) oder `--researcher pfad/zum/modul`.
 
 ### 5. Die Event-Kette anschauen
 
 <p align="center">
-  <img src="docs/diagram-events.svg" alt="Event-Kette auf Stream FACTORY von created bis completed." width="100%">
+  <img src="docs/diagram-events.svg" alt="Event-Kette auf Stream FACTORY von created über plan, gate und review bis completed." width="100%">
 </p>
 
 ```bash
@@ -141,12 +156,20 @@ Beispiel-Replay:
 
 ```text
 factory.task.created       agent=orchestrator
+factory.agent.started      agent=planner
+factory.plan.published     agent=planner
+factory.agent.finished     agent=planner   status=ok
+factory.agent.started      agent=tester
+factory.file.changed       agent=tester    path=tests/test_utils.py
+factory.agent.finished     agent=tester    status=ok
 factory.agent.started      agent=builder
 factory.tool.call          agent=builder   Write utils.py
 factory.file.changed       agent=builder   path=utils.py
 factory.agent.finished     agent=builder   status=ok
 factory.verifier.started   agent=verifier
-factory.gate.passed        agent=verifier  pytest passed; events and diff present
+factory.gate.passed        agent=verifier  pytest passed; events cover the diff
+factory.agent.started      agent=reviewer
+factory.review.passed      agent=reviewer
 factory.task.completed     agent=orchestrator
 ```
 
@@ -170,23 +193,38 @@ Jedes Event ist JSON. Das Feld `type` ist identisch mit dem NATS-Subject.
 | `--repo` | Git-Repo oder Verzeichnis, aus dem der Worktree entsteht |
 | `--nats-url` | Default `nats://127.0.0.1:4222` bzw. `NATS_URL` |
 | `--max-turns` | Schritt-Limit für den Agenten (SDK `max_turns`) |
-| `--timeout` | Timeout **pro Agent** in Sekunden |
-| `--cleanup` | Worktree nach dem Lauf entfernen |
-| `--builder` / `--verifier` | Modul (`agents.builder`) oder `.py`-Skript |
+| `--timeout` | Timeout **pro Stufe** in Sekunden, auch Repair-Builder |
+| `--cleanup` | Worktree und `_meta/{taskId}` nach dem Lauf entfernen |
+| `--planner` | Default `agents.planner` |
+| `--tester` | Default `agents.tester` |
+| `--builder` | Default `agents.builder` |
+| `--verifier` | Default `agents.verifier` (das Gate) |
+| `--reviewer` | Default `agents.reviewer` |
+| `--researcher` | Optional. Ohne Wert: `agents.researcher`. Default aus. |
+| `--max-repairs` | Extra Builder+Gate nach Gate-Reject. Default `2` bzw. `FACTORY_MAX_REPAIRS` |
 
-Exit-Code `0` nur bei `factory.gate.passed`. Jeder andere Fall (Reject, Timeout, Crash) endet mit `1` und `Merge allowed: no`.
+Exit-Code `0` nur wenn das letzte Gate `passed` ist **und** `factory.review.passed` existiert. Jeder andere Fall (Reject, Timeout, Crash, grüner Tester) endet mit `1` und `Merge allowed: no`.
 
-Der Builder bekommt `--ticket`. Der Verifier **nicht**. Er liest nur Worktree-Diff und die Event-Kette aus NATS.
+Nach dem Tester muss pytest rot sein: Exit `0` (grün) oder `5` (keine Tests) wird abgelehnt, der Builder startet nicht. Collection-Fehler (zum Beispiel fehlendes `add()`, Exit `2`) zählen als rot.
+
+Repair läuft nur nach einem Gate-Reject, und nur wenn der Builder schon einmal gelaufen ist. Reviewer-Reject beendet den Lauf ohne Repair.
+
+Planner, Tester und Builder bekommen `--ticket`. Gate und Reviewer **nicht**. Sie lesen nur Worktree-Diff und die Event-Kette aus NATS.
 
 ## Isolation im Detail
 
 | Grenze | Umsetzung |
 | --- | --- |
-| Dateisystem | Builder arbeitet nur im git worktree. `Write`/`Edit` außerhalb und Bash mit cwd außerhalb werden per Hook und `can_use_tool` verweigert; `git commit`/`push`/`merge` im Builder-Bash sind gesperrt. |
-| Prozesse | Orchestrator startet Builder und Verifier mit `subprocess`. Getrennte PIDs, getrennte Claude-Sessions (`query()` startet immer frisch). |
-| Kontext | Verifier hat kein `--ticket`, importiert `agents.builder` nicht, liest Evidence nur aus JetStream + `git diff`. |
+| Dateisystem | Builder arbeitet nur im git worktree. `Write`/`Edit` außerhalb und Bash mit cwd außerhalb werden per Hook und `can_use_tool` verweigert; `git commit`/`push`/`merge` im Builder-Bash sind gesperrt. Tester-Writes nur unter `tests/`. |
+| Sidecar | Plan und Research unter `{worktree_root}/_meta/{taskId}/`. Nicht im git Diff, nicht im Gate. |
+| Prozesse | Orchestrator startet jede Stufe mit `subprocess`. Getrennte PIDs, getrennte Claude-Sessions (`query()` startet immer frisch). |
+| Kontext | Gate und Reviewer haben kein `--ticket`, kein `--plan`, kein `--research`. Reviewer importiert weder Builder noch Tester noch Planner. |
 | Evidence | Keine internen Logs als Ersatz. Jeder Tool-Call und jede Dateiänderung wird sofort nach NATS publiziert (Retry). |
-| Gate | Orchestrator mergt nicht. Er gibt nur aus, ob das Gate-Event `passed` war, und setzt den Exit-Code. |
+| Gate | Deterministisch: pytest 0, nicht-leerer Diff, jede Diff-Datei hat `factory.file.changed`. Kein LLM. |
+| Reviewer | Darf nur rejecten. Fehlende `REVIEW:`-Zeile oder fehlender API-Key gelten als Bestanden. |
+| Merge | Orchestrator mergt nicht. Er gibt nur aus, ob Gate und Review `passed` waren, und setzt den Exit-Code. |
+
+Design: [docs/superpowers/specs/2026-12-05-multi-agent-pipeline-design.md](docs/superpowers/specs/2026-12-05-multi-agent-pipeline-design.md).
 
 ## Tests
 
@@ -206,19 +244,25 @@ Die Suite startet für Integrationsfälle einen eigenen `nats-server -js` auf ei
 │   ├── natsforge-og.jpg      # GitHub-Banner (2560×1280)
 │   ├── diagram-pipeline.svg
 │   ├── diagram-isolation.svg
-│   └── diagram-events.svg
+│   ├── diagram-events.svg
+│   └── superpowers/specs/    # Design-Lock
 ├── mise.toml                 # Python 3.11, venv, Tasks
 ├── requirements.txt
 ├── .env.example
 ├── orchestrator/
-│   ├── main.py               # CLI, Prozess-Orchestrierung, Gate-Exit
+│   ├── main.py               # CLI, Stufen, Repair, Gate-Exit
 │   ├── nats_client.py        # Stream, Publish-Retry, Replay
-│   └── worktree.py           # isolierte git worktrees
+│   └── worktree.py           # isolierte git worktrees + _meta
 ├── agents/
-│   ├── builder.py            # Claude Agent SDK, Events, Worktree-Guard
-│   └── verifier.py           # frischer Kontext, Gate-Event
+│   ├── planner.py            # Plan-Sidecar, kein Code, kein Web
+│   ├── tester.py             # Tests zuerst, Writes nur tests/
+│   ├── builder.py            # Code, --plan Pflicht, kein Web
+│   ├── verifier.py           # Gate: pytest + Diff + Events
+│   ├── reviewer.py           # Qualität, darf nur rejecten
+│   └── researcher.py         # optional, einziges Web
 ├── events/schema.py          # Event-Vertrag
 ├── monitor/cli.py            # replay + --live
+├── tests/fakes/              # Fake-Agenten für den Demo-Lauf
 └── examples/
     ├── sample_ticket.md
     └── target/               # Mini-Projekt für den Demo-Lauf

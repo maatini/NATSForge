@@ -1,4 +1,4 @@
-"""Independent verifier agent.
+"""Independent gate agent.
 
 Isolation (enforced, not just documented):
 
@@ -13,7 +13,8 @@ Isolation (enforced, not just documented):
    independent evidence source.
 
 The verifier publishes `factory.verifier.started` and then exactly one
-of `factory.gate.passed` / `factory.gate.rejected`.
+of `factory.gate.passed` / `factory.gate.rejected`. The decision is
+deterministic: pytest, a non-empty diff, and file.changed coverage.
 """
 
 from __future__ import annotations
@@ -52,61 +53,46 @@ def run_pytest(worktree: Path) -> tuple[bool, str]:
     return proc.returncode == 0, output[-2000:]
 
 
-VERIFIER_SYSTEM = """You are an independent quality-gate verifier.
-You do not have the builder's conversation or hidden notes.
-You receive a git diff and the NATS event chain for this task.
-Run tests if needed, then decide PASS or REJECT.
-Print exactly one final line:
-GATE: PASSED <short reason>
-or
-GATE: REJECTED <short reason>
-Reject if tests fail, if the diff is empty, or if events do not cover the file changes.
-"""
+def _diff_paths(diff: str) -> set[str]:
+    paths: set[str] = set()
+    for line in diff.splitlines():
+        if not line.startswith("diff --git "):
+            continue
+        parts = line.split()
+        if len(parts) < 4:
+            continue
+        rel = parts[3]
+        if rel.startswith("b/"):
+            rel = rel[2:]
+        if rel:
+            paths.add(rel)
+    return paths
 
 
-def parse_gate_line(text: str) -> tuple[str, str] | None:
-    for line in reversed(text.splitlines()):
-        stripped = line.strip()
-        if stripped.startswith("GATE: PASSED"):
-            return "passed", stripped[len("GATE: PASSED") :].strip()
-        if stripped.startswith("GATE: REJECTED"):
-            return "rejected", stripped[len("GATE: REJECTED") :].strip()
-    return None
+def _path_covered(path: str, events: list) -> bool:
+    for event in events:
+        if event.get("type") != SUBJECTS["factory.file.changed"]:
+            continue
+        logged = str((event.get("payload") or {}).get("path") or "")
+        if not logged:
+            continue
+        if path == logged or path.endswith(logged) or logged.endswith(path):
+            return True
+    return False
 
 
-async def _ask_claude(worktree: Path, diff: str, events: list, max_turns: int) -> tuple[str, str] | None:
-    from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, TextBlock, query
-
-    event_lines = "\n".join(
-        f"- {e.get('timestamp')} {e.get('type')} {e.get('agentId')} {e.get('payload')}"
-        for e in events
-    )
-    prompt = (
-        "Here is the worktree git diff:\n\n"
-        f"```diff\n{diff or '(empty)'}\n```\n\n"
-        "Here is the NATS event chain for this task:\n"
-        f"{event_lines}\n\n"
-        "Run pytest in this directory if tests exist, then print the GATE line."
-    )
-    options = ClaudeAgentOptions(
-        cwd=str(worktree),
-        system_prompt=VERIFIER_SYSTEM,
-        permission_mode="acceptEdits",
-        max_turns=max_turns,
-        allowed_tools=["Read", "Glob", "Grep", "Bash"],
-        disallowed_tools=["Write", "Edit", "NotebookEdit", "WebSearch", "WebFetch"],
-        model=os.environ.get("FACTORY_MODEL") or None,
-        setting_sources=[],
-    )
-    chunks: list[str] = []
-    async for message in query(prompt=prompt, options=options):
-        if isinstance(message, AssistantMessage):
-            for block in message.content:
-                if isinstance(block, TextBlock):
-                    chunks.append(block.text)
-        elif isinstance(message, ResultMessage) and message.result:
-            chunks.append(str(message.result))
-    return parse_gate_line("\n".join(chunks))
+def decide_gate(tests_ok: bool, diff: str, events: list) -> tuple[str, str]:
+    if not tests_ok:
+        return "rejected", "pytest failed"
+    if not (diff or "").strip():
+        return "rejected", "diff is empty"
+    paths = _diff_paths(diff)
+    if not paths:
+        return "rejected", "diff is empty"
+    missing = [path for path in sorted(paths) if not _path_covered(path, events)]
+    if missing:
+        return "rejected", f"file.changed missing for {missing[0]}"
+    return "passed", "pytest passed; events cover the diff"
 
 
 async def run_verifier(args: argparse.Namespace) -> int:
@@ -124,31 +110,12 @@ async def run_verifier(args: argparse.Namespace) -> int:
                 {"worktree": str(worktree), "pid": os.getpid()},
             ),
         )
-        # Evidence comes from JetStream + the worktree, never from builder memory.
         events = await replay_task_events(js, task_id)
         diff = git_diff(worktree)
         tests_ok, test_output = run_pytest(worktree)
-
-        gate = "rejected"
-        reason = ""
+        gate, reason = decide_gate(tests_ok, diff, events)
         if not tests_ok:
-            gate = "rejected"
             reason = f"pytest failed:\n{test_output}"
-        elif os.environ.get("FACTORY_DETERMINISTIC") == "1" or not os.environ.get("ANTHROPIC_API_KEY"):
-            # Deterministic fallback: tests are the hard gate when no LLM is configured.
-            gate = "passed"
-            reason = "pytest passed (deterministic verifier; no ANTHROPIC_API_KEY)"
-        else:
-            llm = await _ask_claude(worktree, diff, events, args.max_turns)
-            if llm is None:
-                gate = "passed" if tests_ok else "rejected"
-                reason = "pytest passed; LLM did not emit a GATE line"
-            else:
-                gate, reason = llm
-                if not tests_ok:
-                    gate = "rejected"
-                    reason = f"pytest failed (overrides LLM): {test_output}"
-
         subject = SUBJECTS["factory.gate.passed"] if gate == "passed" else SUBJECTS["factory.gate.rejected"]
         await publish_event(
             js,

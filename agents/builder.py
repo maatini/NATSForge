@@ -34,6 +34,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--ticket", required=True)
     parser.add_argument("--nats-url", required=True)
     parser.add_argument("--max-turns", type=int, default=20)
+    parser.add_argument("--plan", required=True)
+    parser.add_argument("--research", default=None)
+    parser.add_argument("--repair-reason", default=None)
     return parser.parse_args(argv)
 
 
@@ -157,9 +160,10 @@ def _make_guard(worktree: Path):
 
 BUILDER_SYSTEM = """You are the builder agent of a software-factory pipeline.
 Work only inside the current working directory (a git worktree).
-Implement the ticket completely: code + tests.
+Implement the ticket using the plan. Do not weaken or delete the existing tests.
 Do not commit, push, or merge.
 Do not write files outside this directory.
+Do not use the web.
 """
 
 
@@ -167,6 +171,9 @@ async def run_builder(args: argparse.Namespace) -> int:
     load_dotenv()
     worktree = Path(args.worktree).resolve()
     ticket_text = Path(args.ticket).read_text()
+    plan_text = Path(args.plan).read_text() if args.plan else ""
+    research_text = Path(args.research).read_text() if args.research else ""
+    repair_reason = args.repair_reason or ""
     nc, js = await connect_js(args.nats_url)
     task_id = args.task_id
     try:
@@ -195,8 +202,17 @@ async def run_builder(args: argparse.Namespace) -> int:
         )
         prompt = (
             "Implement the following ticket in this repository.\n\n"
-            f"{ticket_text}\n"
+            f"{ticket_text}\n\n"
+            "Plan:\n"
+            f"{plan_text}\n"
         )
+        if research_text:
+            prompt += f"\nResearch notes:\n{research_text}\n"
+        if repair_reason:
+            prompt += (
+                "\nThe previous attempt was rejected. Repair using this reason "
+                f"from the evidence log:\n{repair_reason}\n"
+            )
         async for _message in query(prompt=prompt, options=options):
             # Hooks already published tool/file evidence. The message
             # stream itself is builder context and must not leak out.

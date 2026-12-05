@@ -1,7 +1,7 @@
 """LLM-free builder used by pipeline tests.
 
-Publishes the same evidence events a real builder would, then writes
-add() + a test into the worktree. NATS remains the only evidence log.
+Writes add() only. Tests come from the tester fake. NATS remains the
+only evidence log.
 """
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import hashlib
+import os
 import sys
 from pathlib import Path
 
@@ -29,6 +30,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--ticket", required=True)
     parser.add_argument("--nats-url", required=True)
     parser.add_argument("--max-turns", type=int, default=20)
+    parser.add_argument("--plan", required=True)
+    parser.add_argument("--research", default=None)
+    parser.add_argument("--repair-reason", default=None)
     return parser.parse_args(argv)
 
 
@@ -43,41 +47,42 @@ async def run(args: argparse.Namespace) -> int:
                 task_id,
                 AGENT_BUILDER,
                 SUBJECTS["factory.agent.started"],
-                {"role": "builder", "worktree": str(worktree), "pid": __import__("os").getpid()},
+                {"role": "builder", "worktree": str(worktree), "pid": os.getpid()},
             ),
         )
-        ticket = Path(args.ticket).read_text()
-        await publish_event(
-            js,
-            make_event(
-                task_id,
-                AGENT_BUILDER,
-                SUBJECTS["factory.tool.call"],
-                {
-                    "tool": "Write",
-                    "summary": summarize_tool_input("Write", {"file_path": "utils.py", "content": ticket[:40]}),
-                },
-            ),
-        )
-        utils = worktree / "utils.py"
-        utils.write_text("def add(a, b):\n    return a + b\n")
-        tests_dir = worktree / "tests"
-        tests_dir.mkdir(exist_ok=True)
-        (tests_dir / "__init__.py").write_text("")
-        (tests_dir / "test_utils.py").write_text(
-            "from utils import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n"
-        )
-        diff = git_diff(worktree, "utils.py")
-        digest = hashlib.sha256(diff.encode()).hexdigest()[:16]
-        await publish_event(
-            js,
-            make_event(
-                task_id,
-                AGENT_BUILDER,
-                SUBJECTS["factory.file.changed"],
-                {"path": "utils.py", "diffSize": len(diff.encode()), "diffHash": digest},
-            ),
-        )
+        stamp = worktree / ".repaired"
+        skip = os.environ.get("FAKE_BUILDER_SKIP") == "1" and not stamp.exists()
+        if skip:
+            stamp.write_text("skip\n")
+        else:
+            ticket = Path(args.ticket).read_text()
+            content = "def add(a, b):\n    return a + b\n"
+            await publish_event(
+                js,
+                make_event(
+                    task_id,
+                    AGENT_BUILDER,
+                    SUBJECTS["factory.tool.call"],
+                    {
+                        "tool": "Write",
+                        "summary": summarize_tool_input(
+                            "Write", {"file_path": "utils.py", "content": ticket[:40]}
+                        ),
+                    },
+                ),
+            )
+            (worktree / "utils.py").write_text(content)
+            diff = git_diff(worktree, "utils.py")
+            digest = hashlib.sha256(diff.encode()).hexdigest()[:16]
+            await publish_event(
+                js,
+                make_event(
+                    task_id,
+                    AGENT_BUILDER,
+                    SUBJECTS["factory.file.changed"],
+                    {"path": "utils.py", "diffSize": len(diff.encode()), "diffHash": digest},
+                ),
+            )
         await publish_event(
             js,
             make_event(

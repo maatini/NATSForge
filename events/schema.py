@@ -21,6 +21,10 @@ STREAM_MAX_AGE_SECONDS = 7 * 24 * 60 * 60  # 7 days; nats.py max_age is seconds
 AGENT_ORCHESTRATOR = "orchestrator"
 AGENT_BUILDER = "builder"
 AGENT_VERIFIER = "verifier"
+AGENT_PLANNER = "planner"
+AGENT_TESTER = "tester"
+AGENT_RESEARCHER = "researcher"
+AGENT_REVIEWER = "reviewer"
 
 # Keys equal values so callers can write SUBJECTS["factory.task.created"].
 SUBJECTS = {
@@ -33,6 +37,11 @@ SUBJECTS = {
     "factory.gate.passed": "factory.gate.passed",
     "factory.gate.rejected": "factory.gate.rejected",
     "factory.task.completed": "factory.task.completed",
+    "factory.research.published": "factory.research.published",
+    "factory.plan.published": "factory.plan.published",
+    "factory.repair.started": "factory.repair.started",
+    "factory.review.passed": "factory.review.passed",
+    "factory.review.rejected": "factory.review.rejected",
 }
 
 REQUIRED_FIELDS = ("taskId", "agentId", "timestamp", "type", "payload")

@@ -28,6 +28,11 @@ REQUIRED_SUBJECTS = [
     "factory.gate.passed",
     "factory.gate.rejected",
     "factory.task.completed",
+    "factory.research.published",
+    "factory.plan.published",
+    "factory.repair.started",
+    "factory.review.passed",
+    "factory.review.rejected",
 ]
 
 
@@ -42,6 +47,15 @@ def test_all_required_subjects_are_defined():
     for subject in REQUIRED_SUBJECTS:
         assert subject in SUBJECTS.values()
         assert subject in SUBJECTS
+
+
+def test_new_agent_ids_are_stable():
+    from events.schema import AGENT_PLANNER, AGENT_TESTER, AGENT_RESEARCHER, AGENT_REVIEWER
+
+    assert AGENT_PLANNER == "planner"
+    assert AGENT_TESTER == "tester"
+    assert AGENT_RESEARCHER == "researcher"
+    assert AGENT_REVIEWER == "reviewer"
 
 
 def test_new_task_id_is_unique_string():

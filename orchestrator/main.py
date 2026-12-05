@@ -1,8 +1,9 @@
 """Factory orchestrator.
 
-Starts one isolated worktree, then builder and verifier as separate
-processes. Merge is allowed only after `factory.gate.passed` appears
-on the FACTORY stream. The orchestrator never inspects builder memory.
+Starts one isolated worktree, then planner, tester, builder, gate, and
+reviewer as separate processes. Merge is allowed only after gate.passed
+and review.passed appear on the FACTORY stream. The orchestrator never
+inspects builder memory.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
+import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,7 +20,7 @@ from dotenv import load_dotenv
 
 from events.schema import AGENT_ORCHESTRATOR, SUBJECTS, make_event, new_task_id
 from orchestrator.nats_client import connect_js, publish_event, replay_task_events
-from orchestrator.worktree import create_worktree, remove_worktree
+from orchestrator.worktree import create_worktree, meta_dir, remove_worktree
 
 FACTORY_ROOT = Path(__file__).resolve().parents[1]
 
@@ -30,6 +32,8 @@ class PipelineResult:
     reason: str
     worktree: Path
     exit_code: int
+    review: str = "missing"
+    repairs: int = 0
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -58,6 +62,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=os.environ.get("FACTORY_WORKTREE_ROOT", str(FACTORY_ROOT / ".factory-worktrees")),
     )
     parser.add_argument(
+        "--planner",
+        default="agents.planner",
+        help="Planner module (-m) or path to a .py script",
+    )
+    parser.add_argument(
+        "--tester",
+        default="agents.tester",
+        help="Tester module (-m) or path to a .py script",
+    )
+    parser.add_argument(
         "--builder",
         default="agents.builder",
         help="Builder module (-m) or path to a .py script",
@@ -65,7 +79,25 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--verifier",
         default="agents.verifier",
-        help="Verifier module (-m) or path to a .py script",
+        help="Gate/verifier module (-m) or path to a .py script",
+    )
+    parser.add_argument(
+        "--reviewer",
+        default="agents.reviewer",
+        help="Reviewer module (-m) or path to a .py script",
+    )
+    parser.add_argument(
+        "--researcher",
+        nargs="?",
+        const="agents.researcher",
+        default=None,
+        help="Optional researcher module; omit the value to use agents.researcher",
+    )
+    parser.add_argument(
+        "--max-repairs",
+        type=int,
+        default=int(os.environ.get("FACTORY_MAX_REPAIRS", "2")),
+        help="Extra Builder+Gate runs after a gate reject",
     )
     return parser.parse_args(argv)
 
@@ -96,6 +128,16 @@ async def _run_process(cmd: list[str], timeout: int, env: dict[str, str]) -> tup
         return 124, "timeout", True
 
 
+def pytest_exit(worktree: Path) -> int:
+    proc = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q"],
+        cwd=worktree,
+        text=True,
+        capture_output=True,
+    )
+    return proc.returncode if proc.returncode is not None else 1
+
+
 def _latest_gate(events: list[dict]) -> tuple[str, str]:
     for event in reversed(events):
         if event["type"] == SUBJECTS["factory.gate.passed"]:
@@ -103,6 +145,19 @@ def _latest_gate(events: list[dict]) -> tuple[str, str]:
         if event["type"] == SUBJECTS["factory.gate.rejected"]:
             return "rejected", str(event.get("payload", {}).get("reason", ""))
     return "rejected", "no gate event published"
+
+
+def _latest_review(events: list[dict]) -> tuple[str, str]:
+    for event in reversed(events):
+        if event["type"] == SUBJECTS["factory.review.passed"]:
+            return "passed", str(event.get("payload", {}).get("reason", ""))
+        if event["type"] == SUBJECTS["factory.review.rejected"]:
+            return "rejected", str(event.get("payload", {}).get("reason", ""))
+    return "missing", "no review event published"
+
+
+def _has_type(events: list[dict], type_: str) -> bool:
+    return any(event["type"] == type_ for event in events)
 
 
 async def run_pipeline(
@@ -115,6 +170,11 @@ async def run_pipeline(
     cleanup: bool,
     builder: str,
     verifier: str,
+    planner: str,
+    tester: str,
+    reviewer: str,
+    researcher: str | None = None,
+    max_repairs: int = 2,
 ) -> PipelineResult:
     ticket = Path(ticket).resolve()
     repo = Path(repo).resolve()
@@ -124,8 +184,14 @@ async def run_pipeline(
     worktree: Path | None = None
     gate = "rejected"
     reason = ""
+    review = "missing"
+    repairs = 0
     try:
         worktree = create_worktree(repo, task_id, worktree_root)
+        sidecar = meta_dir(worktree_root, task_id)
+        sidecar.mkdir(parents=True, exist_ok=True)
+        plan_path = sidecar / "plan.md"
+        research_path = sidecar / "research.md"
         await publish_event(
             js,
             make_event(
@@ -144,43 +210,7 @@ async def run_pipeline(
         env["PYTHONPATH"] = str(FACTORY_ROOT) + os.pathsep + env.get("PYTHONPATH", "")
         env["NATS_URL"] = nats_url
 
-        builder_cmd = _command(builder) + [
-            "--task-id",
-            task_id,
-            "--worktree",
-            str(worktree),
-            "--ticket",
-            str(ticket),
-            "--nats-url",
-            nats_url,
-            "--max-turns",
-            str(max_turns),
-        ]
-        b_code, b_out, b_timeout = await _run_process(builder_cmd, timeout, env)
-        if b_timeout:
-            await publish_event(
-                js,
-                make_event(
-                    task_id,
-                    AGENT_ORCHESTRATOR,
-                    SUBJECTS["factory.agent.finished"],
-                    {"role": "builder", "status": "timeout", "output": b_out[-500:]},
-                ),
-            )
-        elif b_code != 0:
-            await publish_event(
-                js,
-                make_event(
-                    task_id,
-                    AGENT_ORCHESTRATOR,
-                    SUBJECTS["factory.agent.finished"],
-                    {"role": "builder", "status": "crash", "exitCode": b_code, "output": b_out[-500:]},
-                ),
-            )
-        if b_out.strip():
-            print(b_out, end="" if b_out.endswith("\n") else "\n")
-
-        verifier_cmd = _command(verifier) + [
+        common = [
             "--task-id",
             task_id,
             "--worktree",
@@ -190,25 +220,26 @@ async def run_pipeline(
             "--max-turns",
             str(max_turns),
         ]
-        # Verifier isolation: the command has no --ticket and is a new process.
-        v_code, v_out, v_timeout = await _run_process(verifier_cmd, timeout, env)
-        if v_timeout:
-            await publish_event(
-                js,
-                make_event(
-                    task_id,
-                    AGENT_ORCHESTRATOR,
-                    SUBJECTS["factory.agent.finished"],
-                    {"role": "verifier", "status": "timeout"},
-                ),
-            )
-        if v_out.strip():
-            print(v_out, end="" if v_out.endswith("\n") else "\n")
 
-        events = await replay_task_events(js, task_id)
-        gate, reason = _latest_gate(events)
-        if not any(e["type"] in {SUBJECTS["factory.gate.passed"], SUBJECTS["factory.gate.rejected"]} for e in events):
-            reason = reason or f"verifier exit {v_code}"
+        async def _echo(output: str) -> None:
+            if output.strip():
+                print(output, end="" if output.endswith("\n") else "\n")
+
+        async def _reject(message: str, role: str | None = None, status: str = "error") -> None:
+            nonlocal gate, reason, review
+            gate = "rejected"
+            reason = message
+            review = "missing"
+            if role:
+                await publish_event(
+                    js,
+                    make_event(
+                        task_id,
+                        AGENT_ORCHESTRATOR,
+                        SUBJECTS["factory.agent.finished"],
+                        {"role": role, "status": status, "output": message[-500:]},
+                    ),
+                )
             await publish_event(
                 js,
                 make_event(
@@ -218,7 +249,188 @@ async def run_pipeline(
                     {"reason": reason},
                 ),
             )
-            gate = "rejected"
+
+        if researcher:
+            r_cmd = _command(researcher) + common + [
+                "--ticket",
+                str(ticket),
+                "--output",
+                str(research_path),
+            ]
+            r_code, r_out, r_timeout = await _run_process(r_cmd, timeout, env)
+            await _echo(r_out)
+            events = await replay_task_events(js, task_id)
+            if r_timeout or r_code != 0 or not _has_type(events, SUBJECTS["factory.research.published"]):
+                await _reject(
+                    "timeout" if r_timeout else f"researcher exit {r_code}",
+                    role="researcher",
+                    status="timeout" if r_timeout else "crash",
+                )
+            else:
+                pass
+
+        if gate != "rejected" or reason == "":
+            p_cmd = _command(planner) + common + [
+                "--ticket",
+                str(ticket),
+                "--output",
+                str(plan_path),
+            ]
+            if researcher:
+                p_cmd += ["--research", str(research_path)]
+            p_code, p_out, p_timeout = await _run_process(p_cmd, timeout, env)
+            await _echo(p_out)
+            events = await replay_task_events(js, task_id)
+            if p_timeout or p_code != 0 or not _has_type(events, SUBJECTS["factory.plan.published"]):
+                await _reject(
+                    "timeout" if p_timeout else f"planner exit {p_code}",
+                    role="planner",
+                    status="timeout" if p_timeout else "crash",
+                )
+            else:
+                t_cmd = _command(tester) + common + [
+                    "--ticket",
+                    str(ticket),
+                    "--plan",
+                    str(plan_path),
+                ]
+                if researcher:
+                    t_cmd += ["--research", str(research_path)]
+                t_code, t_out, t_timeout = await _run_process(t_cmd, timeout, env)
+                await _echo(t_out)
+                if t_timeout or t_code != 0:
+                    await _reject(
+                        "timeout" if t_timeout else f"tester exit {t_code}",
+                        role="tester",
+                        status="timeout" if t_timeout else "crash",
+                    )
+                elif pytest_exit(worktree) in (0, 5):
+                    await _reject("tester did not leave failing tests")
+                else:
+                    builder_attempts = 0
+                    repair_reason: str | None = None
+                    while True:
+                        b_cmd = _command(builder) + common + [
+                            "--ticket",
+                            str(ticket),
+                            "--plan",
+                            str(plan_path),
+                        ]
+                        if researcher:
+                            b_cmd += ["--research", str(research_path)]
+                        if repair_reason:
+                            b_cmd += ["--repair-reason", repair_reason]
+                        b_code, b_out, b_timeout = await _run_process(b_cmd, timeout, env)
+                        await _echo(b_out)
+                        builder_attempts += 1
+                        if b_timeout:
+                            await publish_event(
+                                js,
+                                make_event(
+                                    task_id,
+                                    AGENT_ORCHESTRATOR,
+                                    SUBJECTS["factory.agent.finished"],
+                                    {"role": "builder", "status": "timeout", "output": b_out[-500:]},
+                                ),
+                            )
+                        elif b_code != 0:
+                            await publish_event(
+                                js,
+                                make_event(
+                                    task_id,
+                                    AGENT_ORCHESTRATOR,
+                                    SUBJECTS["factory.agent.finished"],
+                                    {
+                                        "role": "builder",
+                                        "status": "crash",
+                                        "exitCode": b_code,
+                                        "output": b_out[-500:],
+                                    },
+                                ),
+                            )
+
+                        v_cmd = _command(verifier) + common
+                        v_code, v_out, v_timeout = await _run_process(v_cmd, timeout, env)
+                        await _echo(v_out)
+                        if v_timeout:
+                            await publish_event(
+                                js,
+                                make_event(
+                                    task_id,
+                                    AGENT_ORCHESTRATOR,
+                                    SUBJECTS["factory.agent.finished"],
+                                    {"role": "verifier", "status": "timeout"},
+                                ),
+                            )
+
+                        events = await replay_task_events(js, task_id)
+                        gate, reason = _latest_gate(events)
+                        if not any(
+                            e["type"] in {SUBJECTS["factory.gate.passed"], SUBJECTS["factory.gate.rejected"]}
+                            for e in events
+                        ):
+                            reason = reason or f"verifier exit {v_code}"
+                            await publish_event(
+                                js,
+                                make_event(
+                                    task_id,
+                                    AGENT_ORCHESTRATOR,
+                                    SUBJECTS["factory.gate.rejected"],
+                                    {"reason": reason},
+                                ),
+                            )
+                            gate = "rejected"
+
+                        if gate == "passed":
+                            break
+                        if builder_attempts > 0 and repairs < max_repairs:
+                            repairs += 1
+                            repair_reason = reason
+                            await publish_event(
+                                js,
+                                make_event(
+                                    task_id,
+                                    AGENT_ORCHESTRATOR,
+                                    SUBJECTS["factory.repair.started"],
+                                    {"attempt": repairs, "reason": reason},
+                                ),
+                            )
+                            continue
+                        break
+
+                    if gate == "passed":
+                        rev_cmd = _command(reviewer) + common
+                        rev_code, rev_out, rev_timeout = await _run_process(rev_cmd, timeout, env)
+                        await _echo(rev_out)
+                        if rev_timeout or rev_code not in (0, 1):
+                            await publish_event(
+                                js,
+                                make_event(
+                                    task_id,
+                                    AGENT_ORCHESTRATOR,
+                                    SUBJECTS["factory.agent.finished"],
+                                    {
+                                        "role": "reviewer",
+                                        "status": "timeout" if rev_timeout else "crash",
+                                    },
+                                ),
+                            )
+                        events = await replay_task_events(js, task_id)
+                        review, review_reason = _latest_review(events)
+                        if review == "missing":
+                            reason = review_reason or f"reviewer exit {rev_code}"
+                            await publish_event(
+                                js,
+                                make_event(
+                                    task_id,
+                                    AGENT_ORCHESTRATOR,
+                                    SUBJECTS["factory.review.rejected"],
+                                    {"reason": reason},
+                                ),
+                            )
+                            review = "rejected"
+                        elif review == "rejected":
+                            reason = review_reason or reason
 
         await publish_event(
             js,
@@ -226,11 +438,11 @@ async def run_pipeline(
                 task_id,
                 AGENT_ORCHESTRATOR,
                 SUBJECTS["factory.task.completed"],
-                {"gate": gate, "reason": reason},
+                {"gate": gate, "review": review, "reason": reason},
             ),
         )
-        exit_code = 0 if gate == "passed" else 1
-        return PipelineResult(task_id, gate, reason, worktree, exit_code)
+        exit_code = 0 if gate == "passed" and review == "passed" else 1
+        return PipelineResult(task_id, gate, reason, worktree, exit_code, review, repairs)
     except Exception as exc:
         reason = f"orchestrator error: {exc}"
         await publish_event(
@@ -251,7 +463,7 @@ async def run_pipeline(
                 {"gate": "rejected", "reason": reason},
             ),
         )
-        return PipelineResult(task_id, "rejected", reason, worktree or Path("."), 1)
+        return PipelineResult(task_id, "rejected", reason, worktree or Path("."), 1, "missing", repairs)
     finally:
         if cleanup and worktree is not None:
             remove_worktree(repo, worktree, task_id)
@@ -259,10 +471,12 @@ async def run_pipeline(
 
 
 def _print_result(result: PipelineResult) -> None:
-    allowed = "yes" if result.gate == "passed" else "no"
+    allowed = "yes" if result.exit_code == 0 else "no"
     print()
     print(f"taskId:        {result.task_id}")
     print(f"gate:          {result.gate}")
+    print(f"review:        {result.review}")
+    print(f"repairs:       {result.repairs}")
     print(f"reason:        {result.reason}")
     print(f"worktree:      {result.worktree}")
     print(f"Merge allowed: {allowed}")
@@ -277,8 +491,13 @@ async def _amain(args: argparse.Namespace) -> int:
         max_turns=args.max_turns,
         timeout=args.timeout,
         cleanup=args.cleanup,
+        planner=args.planner,
+        tester=args.tester,
         builder=args.builder,
         verifier=args.verifier,
+        reviewer=args.reviewer,
+        researcher=args.researcher,
+        max_repairs=args.max_repairs,
     )
     _print_result(result)
     return result.exit_code
