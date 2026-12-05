@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/natsforge-og.jpg" alt="NATSForge — isolated agents, evidence on JetStream" width="100%">
+</p>
+
 # Software-Factory Pipeline MVP
 
 Minimales, kontrolliertes System, das ein einzelnes Software-Feature durch eine kurze Agenten-Pipeline schleust.
@@ -164,6 +168,8 @@ Die Suite startet für Integrationsfälle einen eigenen `nats-server -js` auf ei
 
 ```text
 .
+├── LICENSE                   # MIT
+├── docs/natsforge-og.jpg     # GitHub-Banner (2560×1280)
 ├── mise.toml                 # Python 3.11, venv, Tasks
 ├── requirements.txt
 ├── .env.example
@@ -180,3 +186,7 @@ Die Suite startet für Integrationsfälle einen eigenen `nats-server -js` auf ei
     ├── sample_ticket.md
     └── target/               # Mini-Projekt für den Demo-Lauf
 ```
+
+## License
+
+MIT. Siehe [LICENSE](LICENSE).
