@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 420" role="img" aria-labelledby="t d">
+  <title id="t">NATSForge Event-Kette</title>
+  <desc id="d">Reihenfolge der Events auf Stream FACTORY: created, started, tool.call, file.changed, finished, verifier.started, gate, completed.</desc>
+
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#07141F"/>
+      <stop offset="100%" stop-color="#0A1E30"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#7FE8FF"/>
+      <stop offset="100%" stop-color="#FFC457"/>
+    </linearGradient>
+    <linearGradient id="natsbar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0C2A38"/>
+      <stop offset="50%" stop-color="#16384A"/>
+      <stop offset="100%" stop-color="#2A2410"/>
+    </linearGradient>
+    <marker id="arrow" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+      <path d="M0,0 L10,4 L0,8 Z" fill="#7FE8FF"/>
+    </marker>
+    <marker id="arrow-gold" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+      <path d="M0,0 L10,4 L0,8 Z" fill="#FFC457"/>
+    </marker>
+  </defs>
+
+  <rect width="1120" height="420" rx="28" fill="url(#bg)"/>
+  <rect x="0" y="0" width="1120" height="4" fill="url(#accent)"/>
+  <text x="48" y="46" fill="#FFC457" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13" font-weight="700" letter-spacing="3">EVENTS</text>
+  <text x="48" y="76" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="26" font-weight="700">Jedes Event heißt wie sein NATS-Subject.</text>
+
+  <line x1="70" y1="200" x2="1050" y2="200" stroke="#1E4A62" stroke-width="3"/>
+  <line x1="70" y1="200" x2="1050" y2="200" stroke="url(#accent)" stroke-width="2"/>
+  <circle cx="70.0" cy="200" r="11" fill="#07141F" stroke="#7FE8FF" stroke-width="3"/>
+  <circle cx="70.0" cy="200" r="4" fill="#7FE8FF"/>
+  <text x="70.0" y="122" text-anchor="middle" fill="#7FE8FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13" font-weight="700">created</text>
+  <text x="70.0" y="144" text-anchor="middle" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12">Orchestrator</text>
+  <text x="70.0" y="164" text-anchor="middle" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11">Auftrag angelegt</text>
+  <line x1="70.0" y1="130" x2="70.0" y2="184" stroke="#7FE8FF" stroke-width="1" opacity="0.5"/>
+  <circle cx="210.0" cy="200" r="11" fill="#07141F" stroke="#FFC457" stroke-width="3"/>
+  <circle cx="210.0" cy="200" r="4" fill="#FFC457"/>
+  <text x="210.0" y="254" text-anchor="middle" fill="#FFC457" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13" font-weight="700">started</text>
+  <text x="210.0" y="276" text-anchor="middle" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12">Builder</text>
+  <text x="210.0" y="296" text-anchor="middle" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11">Arbeit beginnt</text>
+  <line x1="210.0" y1="232" x2="210.0" y2="216" stroke="#FFC457" stroke-width="1" opacity="0.5"/>
+  <circle cx="350.0" cy="200" r="11" fill="#07141F" stroke="#FFC457" stroke-width="3"/>
+  <circle cx="350.0" cy="200" r="4" fill="#FFC457"/>
+  <text x="350.0" y="122" text-anchor="middle" fill="#FFC457" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13" font-weight="700">tool.call</text>
+  <text x="350.0" y="144" text-anchor="middle" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12">Builder</text>
+  <text x="350.0" y="164" text-anchor="middle" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11">Werkzeug genutzt</text>
+  <line x1="350.0" y1="130" x2="350.0" y2="184" stroke="#FFC457" stroke-width="1" opacity="0.5"/>
+  <circle cx="490.0" cy="200" r="11" fill="#07141F" stroke="#FFC457" stroke-width="3"/>
+  <circle cx="490.0" cy="200" r="4" fill="#FFC457"/>
+  <text x="490.0" y="254" text-anchor="middle" fill="#FFC457" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13" font-weight="700">file.changed</text>
+  <text x="490.0" y="276" text-anchor="middle" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12">Builder</text>
+  <text x="490.0" y="296" text-anchor="middle" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11">Datei geschrieben</text>
+  <line x1="490.0" y1="232" x2="490.0" y2="216" stroke="#FFC457" stroke-width="1" opacity="0.5"/>
+  <circle cx="630.0" cy="200" r="11" fill="#07141F" stroke="#FFC457" stroke-width="3"/>
+  <circle cx="630.0" cy="200" r="4" fill="#FFC457"/>
+  <text x="630.0" y="122" text-anchor="middle" fill="#FFC457" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13" font-weight="700">finished</text>
+  <text x="630.0" y="144" text-anchor="middle" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12">Builder</text>
+  <text x="630.0" y="164" text-anchor="middle" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11">Builder fertig</text>
+  <line x1="630.0" y1="130" x2="630.0" y2="184" stroke="#FFC457" stroke-width="1" opacity="0.5"/>
+  <circle cx="770.0" cy="200" r="11" fill="#07141F" stroke="#7FE8FF" stroke-width="3"/>
+  <circle cx="770.0" cy="200" r="4" fill="#7FE8FF"/>
+  <text x="770.0" y="254" text-anchor="middle" fill="#7FE8FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13" font-weight="700">verifier.started</text>
+  <text x="770.0" y="276" text-anchor="middle" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12">Verifier</text>
+  <text x="770.0" y="296" text-anchor="middle" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11">Prüfung startet</text>
+  <line x1="770.0" y1="232" x2="770.0" y2="216" stroke="#7FE8FF" stroke-width="1" opacity="0.5"/>
+  <circle cx="910.0" cy="200" r="11" fill="#07141F" stroke="#7DFFB3" stroke-width="3"/>
+  <circle cx="910.0" cy="200" r="4" fill="#7DFFB3"/>
+  <text x="910.0" y="122" text-anchor="middle" fill="#7DFFB3" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13" font-weight="700">gate.*</text>
+  <text x="910.0" y="144" text-anchor="middle" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12">Verifier</text>
+  <text x="910.0" y="164" text-anchor="middle" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11">passed oder rejected</text>
+  <line x1="910.0" y1="130" x2="910.0" y2="184" stroke="#7DFFB3" stroke-width="1" opacity="0.5"/>
+  <circle cx="1050.0" cy="200" r="11" fill="#07141F" stroke="#7FE8FF" stroke-width="3"/>
+  <circle cx="1050.0" cy="200" r="4" fill="#7FE8FF"/>
+  <text x="1050.0" y="254" text-anchor="middle" fill="#7FE8FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13" font-weight="700">completed</text>
+  <text x="1050.0" y="276" text-anchor="middle" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12">Orchestrator</text>
+  <text x="1050.0" y="296" text-anchor="middle" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11">Lauf ist zu Ende</text>
+  <line x1="1050.0" y1="232" x2="1050.0" y2="216" stroke="#7FE8FF" stroke-width="1" opacity="0.5"/>
+  <rect x="40" y="330" width="1040" height="54" rx="14" fill="#0E2233" stroke="#1E4A62"/>
+  <text x="560" y="364" text-anchor="middle" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14">JSON mit taskId, agentId, timestamp, type, payload. Der Monitor spielt genau diese Kette ab.</text>
+</svg>

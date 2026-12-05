@@ -2,55 +2,88 @@
   <img src="docs/natsforge-og.jpg" alt="NATSForge — isolated agents, evidence on JetStream" width="100%">
 </p>
 
-# Software-Factory Pipeline MVP
+# NATSForge
 
-Minimales, kontrolliertes System, das ein einzelnes Software-Feature durch eine kurze Agenten-Pipeline schleust.
+Eine kleine Software-Fabrik. Du schreibst, was gebaut werden soll. Zwei getrennte Agenten erledigen den Rest. Am Ende gibt es ein klares Ja oder Nein.
 
-**Kernprinzip:** NATS JetStream ist die einzige, unabhängige Evidence-Quelle. Der Verifier startet in einem eigenen Prozess mit frischem Kontext und darf den Builder-Kontext nicht sehen. Ein Merge ist nur erlaubt, wenn `factory.gate.passed` auf dem Stream `FACTORY` liegt.
+**Die Regel:** Nur was auf [NATS JetStream](https://docs.nats.io/nats-concepts/jetstream) steht, zählt als Beweis.
 
-```text
-Mensch --ticket--> Orchestrator --> git worktree
-                       |                |
-                       |                v
-                       |           Builder-Prozess (Claude Agent SDK)
-                       |                |  events: started, tool.call, file.changed, finished
-                       |                v
-                       |           Verifier-Prozess (frischer Kontext, nur Diff + NATS)
-                       |                |  events: verifier.started, gate.passed|rejected
-                       v                v
-                    NATS JetStream Stream FACTORY  <--- Monitor (replay / --live)
-```
+<p align="center">
+  <img src="docs/diagram-pipeline.svg" alt="Pipeline: Ticket, Orchestrator, Builder, Verifier, Gate. Evidence fließt über NATS JetStream." width="100%">
+</p>
 
-## Voraussetzungen
+## 101 — so funktioniert es
+
+NATSForge nimmt eine Aufgabe und lässt sie automatisch bearbeiten. Die Aufgabe steht in einem **Ticket** (eine Markdown-Datei).
+
+Zwei Programme arbeiten nacheinander, in getrennten Prozessen:
+
+1. Der **Builder** schreibt den Code.
+2. Der **Verifier** prüft den Code.
+
+Sie teilen kein Gedächtnis. Der Verifier bekommt das Ticket nicht. Er darf den Chat des Builders nicht sehen.
+
+Die einzige gemeinsame Quelle ist ein Nachrichten-Stream: **NATS JetStream**, Stream-Name `FACTORY`. Jeder Werkzeug-Aufruf und jede Dateiänderung landet sofort dort. Das nennen wir **Evidence** — den Beweis, dass etwas wirklich passiert ist.
+
+Am Ende setzt der Verifier ein **Gate**: `passed` oder `rejected`. Die Fabrik führt selbst keinen Merge aus. Sie sagt nur, ob ein Merge erlaubt wäre, und beendet mit Exit-Code `0` oder `1`.
+
+### Die wichtigen Wörter
+
+| Wort | Einfach gesagt |
+| --- | --- |
+| Ticket | Deine Aufgabe in einer Markdown-Datei. |
+| Orchestrator | Das Steuerprogramm. Es startet alles. |
+| Worktree | Eine isolierte Kopie des Projekts. Das Original bleibt unberührt. |
+| Builder | Schreibt den Code in dieser Kopie. |
+| Verifier | Prüft die Änderungen. Kennt das Ticket nicht. |
+| NATS JetStream | Der Nachrichten-Speicher. Hier liegt der Beweis. |
+| Gate | Die Prüfung. Bestanden oder nicht. |
+| Merge allowed | Die Ausgabe am Ende. Kein `git merge`. |
+
+### Isolation
+
+Builder und Verifier sprechen nicht miteinander. Zwischen ihnen liegt nur der Stream.
+
+<p align="center">
+  <img src="docs/diagram-isolation.svg" alt="Builder und Verifier in getrennten Prozessen. Die einzige Brücke ist NATS JetStream." width="100%">
+</p>
+
+Der Builder darf nur in seinem Worktree schreiben. Bash außerhalb dieser Kopie wird verweigert. `git commit`, `git push` und `git merge` sind im Builder gesperrt.
+
+## Dein erster Lauf
+
+Du brauchst:
 
 - [mise](https://mise.jdx.dev/) (legt Python 3.11 und die venv an)
 - `nats-server` mit JetStream (`brew install nats-server`)
-- Optional für den echten LLM-Lauf: Key in `.env` als `ANTHROPIC_API_KEY` (auch bei DeepSeek)
 
-## Setup
+### 1. Projekt einrichten
 
 ```bash
-cd software-factory
+git clone https://github.com/maatini/NATSForge.git
+cd NATSForge
 mise trust
 mise install
 mise run install          # uv pip install -r requirements.txt
-cp .env.example .env      # ANTHROPIC_API_KEY eintragen (DeepSeek- oder Anthropic-Key)
+cp .env.example .env
 ```
 
-NATS lokal starten (eigenes Terminal):
+### 2. NATS starten
+
+In einem eigenen Terminal:
 
 ```bash
 mise run nats
 # entspricht: nats-server -js -m 8222
 ```
 
-JetStream muss aktiv sein. Der Orchestrator legt den Stream `FACTORY` automatisch an, falls er fehlt (Limits-Retention, 7 Tage, max. 10.000 Messages, Subject `factory.>`).
+JetStream muss an sein. Fehlt der Stream `FACTORY`, legt der Orchestrator ihn an (Limits-Retention, 7 Tage, max. 10.000 Messages, Subject `factory.>`).
 
-## Einen Durchlauf starten
+### 3. Testlauf ohne KI
 
-Zielprojekt ist `examples/target` (eine `utils.py` ohne `add()`). Das Beispiel-Ticket verlangt `add(a, b)` plus Test.
+Das Zielprojekt ist `examples/target`. Dort fehlt `add()`. Das Sample-Ticket verlangt `add(a, b)` plus einen Test.
 
-Ohne Anthropic-Key, mit den mitgelieferten Fake-Agenten (gleiche Events, gleiche Gate-Logik, kein LLM):
+Ohne API-Key, mit den mitgelieferten Fake-Agenten (gleiche Events, gleiche Gate-Logik, kein Sprachmodell):
 
 ```bash
 python -m orchestrator.main \
@@ -60,14 +93,76 @@ python -m orchestrator.main \
   --verifier tests/fakes/fake_verifier.py
 ```
 
-Echter Lauf mit Claude Agent SDK (Builder schreibt im Worktree, Verifier bewertet Diff + Events + Tests). Default in `.env.example` ist DeepSeek V4.1 Flash (`FACTORY_MODEL=deepseek-flash`) über die Anthropic-kompatible API:
+Erwartete Ausgabe:
+
+```text
+taskId:        e54a8a5f-2f50-45d5-b9fa-49b93e7ee428
+gate:          passed
+reason:        pytest passed; events and diff present
+worktree:      .../.factory-worktrees/e54a8a5f-2f50-45d5-b9fa-49b93e7ee428
+Merge allowed: yes
+```
+
+Im Worktree liegt danach:
+
+```python
+def add(a, b):
+    return a + b
+```
+
+plus `tests/test_utils.py` mit `assert add(2, 3) == 5`.
+
+### 4. Lauf mit echtem Modell
+
+Trage in `.env` einen Key ein. Default ist DeepSeek V4.1 Flash (`FACTORY_MODEL=deepseek-flash`) über die Anthropic-kompatible API. Das SDK liest den Namen `ANTHROPIC_API_KEY` auch dann, wenn der Upstream DeepSeek ist.
 
 ```bash
 # .env: ANTHROPIC_API_KEY=<DeepSeek-Key von https://platform.deepseek.com>
 python -m orchestrator.main --ticket examples/sample_ticket.md --repo examples/target
 ```
 
-Wichtige Flags:
+Kurzform: `mise run run`.
+
+Fehlt der Key, fällt der echte Verifier auf pytest zurück. Der echte Builder braucht den Key (oder `--builder tests/fakes/fake_builder.py`).
+
+### 5. Die Event-Kette anschauen
+
+<p align="center">
+  <img src="docs/diagram-events.svg" alt="Event-Kette auf Stream FACTORY von created bis completed." width="100%">
+</p>
+
+```bash
+python -m monitor.cli --task-id <taskId>
+python -m monitor.cli --task-id <taskId> --live     # Replay, dann Follow bis factory.task.completed
+python -m monitor.cli --task-id <taskId> --json
+```
+
+Beispiel-Replay:
+
+```text
+factory.task.created       agent=orchestrator
+factory.agent.started      agent=builder
+factory.tool.call          agent=builder   Write utils.py
+factory.file.changed       agent=builder   path=utils.py
+factory.agent.finished     agent=builder   status=ok
+factory.verifier.started   agent=verifier
+factory.gate.passed        agent=verifier  pytest passed; events and diff present
+factory.task.completed     agent=orchestrator
+```
+
+Jedes Event ist JSON. Das Feld `type` ist identisch mit dem NATS-Subject.
+
+```json
+{
+  "taskId": "e54a8a5f-2f50-45d5-b9fa-49b93e7ee428",
+  "agentId": "builder",
+  "timestamp": "2026-12-05T10:33:27.729792+00:00",
+  "type": "factory.agent.started",
+  "payload": {}
+}
+```
+
+## Flags
 
 | Flag | Bedeutung |
 | --- | --- |
@@ -81,69 +176,9 @@ Wichtige Flags:
 
 Exit-Code `0` nur bei `factory.gate.passed`. Jeder andere Fall (Reject, Timeout, Crash) endet mit `1` und `Merge allowed: no`.
 
-Der Builder bekommt `--ticket`. Der Verifier **nicht** — er liest nur Worktree-Diff und die Event-Kette aus NATS.
+Der Builder bekommt `--ticket`. Der Verifier **nicht**. Er liest nur Worktree-Diff und die Event-Kette aus NATS.
 
-## Event-Kette anschauen
-
-```bash
-python -m monitor.cli --task-id <taskId>
-python -m monitor.cli --task-id <taskId> --live     # Replay, dann Follow bis factory.task.completed
-python -m monitor.cli --task-id <taskId> --json
-```
-
-Subjects auf `FACTORY`:
-
-`factory.task.created` · `factory.agent.started` · `factory.tool.call` · `factory.file.changed` · `factory.agent.finished` · `factory.verifier.started` · `factory.gate.passed` · `factory.gate.rejected` · `factory.task.completed`
-
-Jedes Event ist JSON:
-
-```json
-{
-  "taskId": "e54a8a5f-2f50-45d5-b9fa-49b93e7ee428",
-  "agentId": "builder",
-  "timestamp": "2026-12-05T10:33:27.729792+00:00",
-  "type": "factory.agent.started",
-  "payload": {}
-}
-```
-
-`type` ist identisch mit dem NATS-Subject.
-
-## Beispiel-Output
-
-Orchestrator (Fake-Agenten, Sample-Ticket):
-
-```text
-taskId:        e54a8a5f-2f50-45d5-b9fa-49b93e7ee428
-gate:          passed
-reason:        pytest passed; events and diff present
-worktree:      .../.factory-worktrees/e54a8a5f-2f50-45d5-b9fa-49b93e7ee428
-Merge allowed: yes
-```
-
-Monitor-Replay derselben Task:
-
-```text
-factory.task.created       agent=orchestrator
-factory.agent.started      agent=builder
-factory.tool.call          agent=builder   Write utils.py
-factory.file.changed       agent=builder   path=utils.py
-factory.agent.finished     agent=builder   status=ok
-factory.verifier.started   agent=verifier
-factory.gate.passed        agent=verifier  pytest passed; events and diff present
-factory.task.completed     agent=orchestrator
-```
-
-Im Worktree liegt danach:
-
-```python
-def add(a, b):
-    return a + b
-```
-
-plus `tests/test_utils.py` mit `assert add(2, 3) == 5`.
-
-## Isolation
+## Isolation im Detail
 
 | Grenze | Umsetzung |
 | --- | --- |
@@ -152,8 +187,6 @@ plus `tests/test_utils.py` mit `assert add(2, 3) == 5`.
 | Kontext | Verifier hat kein `--ticket`, importiert `agents.builder` nicht, liest Evidence nur aus JetStream + `git diff`. |
 | Evidence | Keine internen Logs als Ersatz. Jeder Tool-Call und jede Dateiänderung wird sofort nach NATS publiziert (Retry). |
 | Gate | Orchestrator mergt nicht. Er gibt nur aus, ob das Gate-Event `passed` war, und setzt den Exit-Code. |
-
-Wenn `ANTHROPIC_API_KEY` in `.env` fehlt, fällt der echte Verifier auf einen deterministischen Pfad zurück: pytest entscheidet das Gate. Der Builder braucht den Key (oder `--builder tests/fakes/fake_builder.py`). Das SDK liest den Namen `ANTHROPIC_API_KEY` auch dann, wenn der Upstream DeepSeek ist.
 
 ## Tests
 
@@ -169,7 +202,11 @@ Die Suite startet für Integrationsfälle einen eigenen `nats-server -js` auf ei
 ```text
 .
 ├── LICENSE                   # MIT
-├── docs/natsforge-og.jpg     # GitHub-Banner (2560×1280)
+├── docs/
+│   ├── natsforge-og.jpg      # GitHub-Banner (2560×1280)
+│   ├── diagram-pipeline.svg
+│   ├── diagram-isolation.svg
+│   └── diagram-events.svg
 ├── mise.toml                 # Python 3.11, venv, Tasks
 ├── requirements.txt
 ├── .env.example

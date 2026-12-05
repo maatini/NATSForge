@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 520" role="img" aria-labelledby="t d">
+  <title id="t">NATSForge Pipeline</title>
+  <desc id="d">Du gibst ein Ticket. Der Orchestrator startet Builder und Verifier. Evidence fließt nur über NATS JetStream. Das Gate entscheidet mit Exit 0 oder 1.</desc>
+
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#07141F"/>
+      <stop offset="100%" stop-color="#0A1E30"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#7FE8FF"/>
+      <stop offset="100%" stop-color="#FFC457"/>
+    </linearGradient>
+    <linearGradient id="natsbar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0C2A38"/>
+      <stop offset="50%" stop-color="#16384A"/>
+      <stop offset="100%" stop-color="#2A2410"/>
+    </linearGradient>
+    <marker id="arrow" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+      <path d="M0,0 L10,4 L0,8 Z" fill="#7FE8FF"/>
+    </marker>
+    <marker id="arrow-gold" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+      <path d="M0,0 L10,4 L0,8 Z" fill="#FFC457"/>
+    </marker>
+  </defs>
+
+  <rect width="1120" height="520" rx="28" fill="url(#bg)"/>
+  <rect x="0" y="0" width="1120" height="4" fill="url(#accent)"/>
+  <text x="48" y="46" fill="#FFC457" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13" font-weight="700" letter-spacing="3">PIPELINE</text>
+  <text x="48" y="76" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="26" font-weight="700">Ein Ticket. Zwei Agenten. Ein Gate.</text>
+
+  <rect x="40" y="118" width="176" height="108" rx="18" fill="#0E2233" stroke="#FFC457" stroke-width="1.6"/>
+  <circle cx="66" cy="144" r="14" fill="#FFC457"/>
+  <text x="66" y="149" text-anchor="middle" fill="#07141F" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13" font-weight="700">1</text>
+  <text x="88" y="150" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="700">Ticket</text>
+  <text x="60" y="180" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13">Du beschreibst</text>
+  <text x="60" y="200" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13">was gebaut werden soll</text>
+
+  <rect x="256" y="118" width="176" height="108" rx="18" fill="#0E2233" stroke="#7FE8FF" stroke-width="1.6"/>
+  <circle cx="282" cy="144" r="14" fill="#7FE8FF"/>
+  <text x="282" y="149" text-anchor="middle" fill="#07141F" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13" font-weight="700">2</text>
+  <text x="304" y="150" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="700">Orchestrator</text>
+  <text x="276" y="180" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13">legt Worktree an,</text>
+  <text x="276" y="200" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13">startet beide Agenten</text>
+
+  <rect x="472" y="118" width="176" height="108" rx="18" fill="#0E2233" stroke="#FFC457" stroke-width="1.6"/>
+  <circle cx="498" cy="144" r="14" fill="#FFC457"/>
+  <text x="498" y="149" text-anchor="middle" fill="#07141F" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13" font-weight="700">3</text>
+  <text x="520" y="150" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="700">Builder</text>
+  <text x="492" y="180" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13">schreibt Code nur</text>
+  <text x="492" y="200" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13">in der Arbeitskopie</text>
+
+  <rect x="688" y="118" width="176" height="108" rx="18" fill="#0E2233" stroke="#7FE8FF" stroke-width="1.6"/>
+  <circle cx="714" cy="144" r="14" fill="#7FE8FF"/>
+  <text x="714" y="149" text-anchor="middle" fill="#07141F" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13" font-weight="700">4</text>
+  <text x="736" y="150" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="700">Verifier</text>
+  <text x="708" y="180" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13">prüft Diff, Events</text>
+  <text x="708" y="200" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13">und die Tests</text>
+
+  <rect x="904" y="118" width="176" height="108" rx="18" fill="#0E2233" stroke="#7DFFB3" stroke-width="1.6"/>
+  <circle cx="930" cy="144" r="14" fill="#7DFFB3"/>
+  <text x="930" y="149" text-anchor="middle" fill="#07141F" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13" font-weight="700">5</text>
+  <text x="952" y="150" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="700">Gate</text>
+  <text x="924" y="180" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13">passed → Exit 0</text>
+  <text x="924" y="200" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13">sonst Exit 1</text>
+
+  <line x1="218" y1="172.0" x2="248" y2="172.0" stroke="#FFC457" stroke-width="2" marker-end="url(#arrow-gold)"/>
+  <line x1="434" y1="172.0" x2="464" y2="172.0" stroke="#7FE8FF" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="650" y1="172.0" x2="680" y2="172.0" stroke="#FFC457" stroke-width="2" marker-end="url(#arrow-gold)"/>
+  <line x1="866" y1="172.0" x2="896" y2="172.0" stroke="#7FE8FF" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="560.0" y1="226" x2="560.0" y2="340" stroke="#FFC457" stroke-width="2" stroke-dasharray="5 5"/>
+  <line x1="776.0" y1="226" x2="776.0" y2="340" stroke="#7FE8FF" stroke-width="2" stroke-dasharray="5 5"/>
+  <rect x="40" y="340" width="1040" height="132" rx="20" fill="url(#natsbar)" stroke="#7FE8FF" stroke-width="1.4"/>
+  <text x="72" y="382" fill="#7FE8FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="18" font-weight="700">NATS JetStream · Stream FACTORY</text>
+  <text x="72" y="410" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15">Einzige Evidence-Quelle. Jeder Tool-Call und jede Dateiänderung landet sofort hier.</text>
+  <text x="72" y="436" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14">Builder schreibt Events  ·  Verifier liest nur Replay + git diff  ·  Monitor zeigt die Kette</text>
+  <rect x="860" y="368" width="190" height="76" rx="14" fill="#0E2233" stroke="#FFC457" stroke-width="1.4"/>
+  <text x="955" y="400" text-anchor="middle" fill="#FFC457" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14" font-weight="700">Monitor</text>
+  <text x="955" y="422" text-anchor="middle" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12">Replay und Live-Follow</text>
+</svg>
