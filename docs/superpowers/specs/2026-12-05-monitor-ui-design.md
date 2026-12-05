@@ -149,6 +149,8 @@ Added after the first slice. Pure derivation in `monitor/flow.py` + `monitor/ren
 
 `build_flow(events, worktree_root=...)` walks the stream in order and cuts it into `StageRun`s. A run opens on `factory.agent.started` (or `factory.verifier.started`), on `factory.repair.started` as a synthetic `repair` run, and on a stage event without a start. The next start closes the open run. `factory.task.completed` closes all open runs as `incomplete`. Stream order is authoritative; no sorting by timestamp.
 
+Stage cards are `<details>` elements. They start closed. The compact flow list stays visible; a list number opens the matching card. Inside a card the Work lines show event type, full detail text, toolUseId, and JSON. Gate and Reviewer cards state that they do not receive the ticket or plan.
+
 Each stage card answers five questions:
 
 | Block | Question | Source |

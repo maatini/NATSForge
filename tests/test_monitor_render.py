@@ -8,7 +8,10 @@ from events.schema import (
     SUBJECTS,
     make_event,
 )
-from monitor.render import render_event, role_label
+from pathlib import Path
+
+from monitor.flow import build_flow
+from monitor.render import flow_view, render_event, role_label
 
 TID = "task-a"
 WORKTREE = "/work/.factory-worktrees/task-a"
@@ -297,3 +300,68 @@ def test_tool_summary_paths_are_shortened():
     )
     assert line.text == "Reads …/src/app.py"
     assert line.detail == "Read /work/wt/src/app.py"
+
+
+def test_flow_view_documents_type_isolation_and_verdict_facts():
+    events = [
+        ev(AGENT_BUILDER, "factory.agent.started", {"role": "builder", "pid": 9, "worktree": "/w"}),
+        ev(
+            AGENT_BUILDER,
+            "factory.tool.call",
+            {"tool": "Read", "summary": "Read /w/app.py", "toolUseId": "call_1"},
+        ),
+        ev(AGENT_VERIFIER, "factory.verifier.started", {"worktree": "/w", "pid": 11}),
+        ev(
+            AGENT_VERIFIER,
+            "factory.gate.rejected",
+            {"reason": "pytest failed:\nE boom", "eventCount": 4, "diffChars": 99},
+        ),
+    ]
+    view = flow_view(build_flow(events, worktree_root=Path("/meta")))
+    builder, gate = view["cards"]
+    tool = builder["lines"][1]
+    assert tool["event_type"] == "tool.call"
+    assert tool["detail"] == "Read /w/app.py"
+    assert tool["tool_use_id"] == "call_1"
+    assert "ticket" in gate["isolation"].lower()
+    assert "plan" in gate["isolation"].lower()
+    facts = {item["label"]: item["value"] for item in gate["facts"]}
+    assert facts["PID"] == "11"
+    assert facts["Events replayed"] == "4"
+    assert facts["Diff size"] == "99 chars"
+
+
+def test_flow_view_gate_facts_include_test_command():
+    events = [
+        ev(
+            AGENT_ORCHESTRATOR,
+            "factory.task.created",
+            {"testCommand": ["go", "test", "./..."]},
+        ),
+        ev(AGENT_VERIFIER, "factory.verifier.started", {"pid": 11}),
+        ev(
+            AGENT_VERIFIER,
+            "factory.gate.rejected",
+            {"reason": "tests failed:\nE boom", "eventCount": 4, "diffChars": 99},
+        ),
+    ]
+    view = flow_view(build_flow(events, worktree_root=Path("/meta")))
+    gate = next(c for c in view["cards"] if c["role"] == "Gate")
+    facts = {item["label"]: item["value"] for item in gate["facts"]}
+    assert facts["Test command"] == "go test ./..."
+
+
+def test_flow_view_gate_falls_back_to_payload_test_command():
+    events = [
+        ev(AGENT_ORCHESTRATOR, "factory.task.created", {}),
+        ev(AGENT_VERIFIER, "factory.verifier.started", {"pid": 11}),
+        ev(
+            AGENT_VERIFIER,
+            "factory.gate.passed",
+            {"reason": "tests passed", "testCommand": ["go", "test", "./..."], "exitCode": 0},
+        ),
+    ]
+    view = flow_view(build_flow(events, worktree_root=Path("/meta")))
+    gate = next(c for c in view["cards"] if c["role"] == "Gate")
+    facts = {item["label"]: item["value"] for item in gate["facts"]}
+    assert facts["Test command"] == "go test ./..."

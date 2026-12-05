@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
-import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +19,14 @@ from dotenv import load_dotenv
 
 from events.schema import AGENT_ORCHESTRATOR, SUBJECTS, make_event, new_task_id
 from orchestrator.nats_client import connect_js, publish_event, replay_task_events
+from orchestrator.target_contract import (
+    ContractError,
+    gate_cli_flags,
+    is_green,
+    load_contract,
+    run_command,
+    tester_cli_flags,
+)
 from orchestrator.worktree import create_worktree, meta_dir, remove_worktree
 
 FACTORY_ROOT = Path(__file__).resolve().parents[1]
@@ -128,16 +135,6 @@ async def _run_process(cmd: list[str], timeout: int, env: dict[str, str]) -> tup
         return 124, "timeout", True
 
 
-def pytest_exit(worktree: Path) -> int:
-    proc = subprocess.run(
-        [sys.executable, "-m", "pytest", "-q"],
-        cwd=worktree,
-        text=True,
-        capture_output=True,
-    )
-    return proc.returncode if proc.returncode is not None else 1
-
-
 def _latest_gate(events: list[dict]) -> tuple[str, str]:
     for event in reversed(events):
         if event["type"] == SUBJECTS["factory.gate.passed"]:
@@ -180,6 +177,7 @@ async def run_pipeline(
     repo = Path(repo).resolve()
     worktree_root = Path(worktree_root)
     task_id = new_task_id()
+    contract = load_contract(repo)
     nc, js = await connect_js(nats_url)
     worktree: Path | None = None
     gate = "rejected"
@@ -202,6 +200,9 @@ async def run_pipeline(
                     "ticketPath": str(ticket),
                     "repo": str(repo),
                     "worktree": str(worktree),
+                    "testCommand": list(contract.command),
+                    "greenExitCodes": list(contract.green_exit_codes),
+                    "testerWriteRoots": list(contract.write_roots),
                 },
             ),
         )
@@ -288,7 +289,7 @@ async def run_pipeline(
                     status="timeout" if p_timeout else "crash",
                 )
             else:
-                t_cmd = _command(tester) + common + [
+                t_cmd = _command(tester) + common + tester_cli_flags(contract) + [
                     "--ticket",
                     str(ticket),
                     "--plan",
@@ -304,7 +305,7 @@ async def run_pipeline(
                         role="tester",
                         status="timeout" if t_timeout else "crash",
                     )
-                elif pytest_exit(worktree) in (0, 5):
+                elif is_green(run_command(worktree, contract.command)[0], contract.green_exit_codes):
                     await _reject("tester did not leave failing tests")
                 else:
                     builder_attempts = 0
@@ -349,7 +350,7 @@ async def run_pipeline(
                                 ),
                             )
 
-                        v_cmd = _command(verifier) + common
+                        v_cmd = _command(verifier) + common + gate_cli_flags(contract)
                         v_code, v_out, v_timeout = await _run_process(v_cmd, timeout, env)
                         await _echo(v_out)
                         if v_timeout:
@@ -506,7 +507,12 @@ async def _amain(args: argparse.Namespace) -> int:
 def main() -> None:
     load_dotenv()
     args = parse_args()
-    raise SystemExit(asyncio.run(_amain(args)))
+    try:
+        code = asyncio.run(_amain(args))
+    except ContractError as exc:
+        print(exc, file=sys.stderr)
+        raise SystemExit(2)
+    raise SystemExit(code)
 
 
 if __name__ == "__main__":

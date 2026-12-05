@@ -18,6 +18,8 @@ def test_verifier_cli_has_no_ticket_flag():
             "/tmp/wt",
             "--nats-url",
             "nats://127.0.0.1:4222",
+            "--test-command",
+            "/bin/true",
         ]
     )
     assert args.task_id == "abc"

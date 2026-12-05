@@ -54,6 +54,7 @@ def test_task_created_fills_context():
                     "ticketPath": "/work/tickets/t-7.md",
                     "repo": "/work/repo",
                     "worktree": "/work/.factory-worktrees/task-a",
+                    "testCommand": ["go", "test", "./..."],
                 },
                 ts="2026-12-05T10:00:00+00:00",
             )
@@ -63,6 +64,7 @@ def test_task_created_fills_context():
     assert flow.context.ticket_name == "t-7.md"
     assert flow.context.repo == "/work/repo"
     assert flow.context.worktree == "/work/.factory-worktrees/task-a"
+    assert flow.context.test_command == ("go", "test", "./...")
     assert flow.created_at == "2026-12-05T10:00:00+00:00"
 
 

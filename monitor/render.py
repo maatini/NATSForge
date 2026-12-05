@@ -7,6 +7,7 @@ to the raw name. Jinja only lays the line out.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -426,8 +427,15 @@ def _input_view(
     return view
 
 
+def _event_type_label(event_type: str | None) -> str:
+    name = str(event_type or "")
+    return name[8:] if name.startswith("factory.") else name
+
+
 def _line_view(event: dict[str, Any], *, worktree: str | None, sidecar_dir: str | None) -> dict[str, Any]:
     line = render_event(event, worktree=worktree, sidecar_dir=sidecar_dir)
+    payload = event.get("payload") or {}
+    tool_use_id = str(payload.get("toolUseId") or "")
     return {
         "time": format_clock(event.get("timestamp")),
         "text": line.text,
@@ -436,7 +444,53 @@ def _line_view(event: dict[str, Any], *, worktree: str | None, sidecar_dir: str 
         "kind": line.kind,
         "chips": line.chips,
         "event": event,
+        "event_type": _event_type_label(event.get("type")),
+        "tool_use_id": tool_use_id,
     }
+
+
+_ISOLATION = (
+    "Sees the worktree and the event stream. Does not receive the ticket or the plan."
+)
+
+
+def _run_facts(run: StageRun, *, test_command: Sequence[str] = ()) -> list[dict[str, str]]:
+    facts: list[dict[str, str]] = []
+    seen: set[str] = set()
+
+    def add(label: str, value: str) -> None:
+        if not value or label in seen:
+            return
+        seen.add(label)
+        facts.append({"label": label, "value": value})
+
+    if run.attempt > 1:
+        add("Attempt", str(run.attempt))
+    if run.source == "orchestrator":
+        add("Source", "orchestrator event")
+    if run.started_at:
+        add("Started", str(run.started_at))
+    if run.finished_at:
+        add("Finished", str(run.finished_at))
+    if run.duration_s is not None:
+        add("Duration", format_duration(run.duration_s))
+    command = tuple(test_command)
+    for event in run.events:
+        payload = event.get("payload") or {}
+        if payload.get("pid") is not None:
+            add("PID", str(payload["pid"]))
+        if payload.get("worktree"):
+            add("Worktree", str(payload["worktree"]))
+        if isinstance(payload.get("eventCount"), int):
+            add("Events replayed", format_count(payload["eventCount"]))
+        if isinstance(payload.get("diffChars"), int):
+            add("Diff size", f"{format_count(payload['diffChars'])} chars")
+        raw_command = payload.get("testCommand")
+        if not command and isinstance(raw_command, list):
+            command = tuple(str(part) for part in raw_command)
+    if command:
+        add("Test command", " ".join(command))
+    return facts
 
 
 def flow_view(flow: Flow) -> dict[str, Any]:
@@ -475,7 +529,9 @@ def flow_view(flow: Flow) -> dict[str, Any]:
                     {
                         **_path_view(change.path, worktree=worktree, sidecar_dir=sidecar),
                         "size": format_bytes(change.diff_size),
-                        "hash": (change.diff_hash or "")[:8],
+                        "hash": change.diff_hash or "",
+                        "short_hash": (change.diff_hash or "")[:8],
+                        "time": format_clock(change.timestamp),
                     }
                     for change in run.file_changes
                 ],
@@ -484,6 +540,8 @@ def flow_view(flow: Flow) -> dict[str, Any]:
                 "replayed": run.replayed_events,
                 "event_count": len(run.events),
                 "is_repair": run.role == "repair",
+                "isolation": _ISOLATION if run.role in {"gate", "reviewer"} else "",
+                "facts": _run_facts(run, test_command=context.test_command),
             }
         )
 

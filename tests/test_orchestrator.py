@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import shutil
+import sys
 from pathlib import Path
 
+import pytest
+
 from events.schema import SUBJECTS
-from orchestrator.main import run_pipeline
+from orchestrator.main import main, run_pipeline
 from orchestrator.nats_client import connect_js, replay_task_events
+from orchestrator.target_contract import ContractError
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -302,6 +307,7 @@ async def test_green_tester_skips_builder(nats_url: str, tmp_path: Path):
         "p.add_argument('--max-turns', type=int, default=20)\n"
         "p.add_argument('--plan', required=True)\n"
         "p.add_argument('--research', default=None)\n"
+        "p.add_argument('--write-root', action='append')\n"
         "args = p.parse_args()\n"
         "\n"
         "async def go():\n"
@@ -335,3 +341,109 @@ async def test_green_tester_skips_builder(nats_url: str, tmp_path: Path):
         if e["type"] == SUBJECTS["factory.agent.started"] and e.get("payload", {}).get("role") == "builder"
     ]
     assert builder_starts == []
+
+
+async def test_task_created_payload_includes_contract(nats_url: str, tmp_path: Path):
+    repo = _copy_target(tmp_path)
+    result = await run_pipeline(
+        ticket=SAMPLE_TICKET,
+        repo=repo,
+        nats_url=nats_url,
+        worktree_root=tmp_path / "wt",
+        max_turns=5,
+        timeout=30,
+        cleanup=True,
+        **_fakes(),
+    )
+    events = await _events(nats_url, result.task_id)
+    created = next(e for e in events if e["type"] == SUBJECTS["factory.task.created"])
+    payload = created["payload"]
+    assert payload["testCommand"][1:] == ["-m", "pytest", "-q"]
+    assert payload["greenExitCodes"] == [0, 5]
+    assert payload["testerWriteRoots"] == ["tests"]
+
+
+async def test_custom_command_exit_1_does_not_red_reject(nats_url: str, tmp_path: Path):
+    repo = _copy_target(tmp_path)
+    (repo / "fail.py").write_text("import sys; raise SystemExit(1)\n")
+    command = json.dumps([sys.executable, "fail.py"])
+    (repo / "factory.toml").write_text(
+        f"[gate]\ncommand = {command}\ngreen_exit_codes = [0]\n\n"
+        '[tester]\nwrite_roots = ["tests"]\n'
+    )
+    result = await run_pipeline(
+        ticket=SAMPLE_TICKET,
+        repo=repo,
+        nats_url=nats_url,
+        worktree_root=tmp_path / "wt",
+        max_turns=5,
+        timeout=30,
+        cleanup=True,
+        **_fakes(),
+    )
+    assert result.exit_code == 1
+    assert "failing tests" not in result.reason
+
+
+async def test_custom_command_exit_0_is_tester_red(nats_url: str, tmp_path: Path):
+    repo = _copy_target(tmp_path)
+    command = json.dumps([sys.executable, "-c", "raise SystemExit(0)"])
+    (repo / "factory.toml").write_text(
+        f"[gate]\ncommand = {command}\ngreen_exit_codes = [0]\n\n"
+        '[tester]\nwrite_roots = ["tests"]\n'
+    )
+    result = await run_pipeline(
+        ticket=SAMPLE_TICKET,
+        repo=repo,
+        nats_url=nats_url,
+        worktree_root=tmp_path / "wt",
+        max_turns=5,
+        timeout=30,
+        cleanup=True,
+        **_fakes(),
+    )
+    assert result.exit_code == 1
+    assert "failing tests" in result.reason
+    events = await _events(nats_url, result.task_id)
+    builder_starts = [
+        e
+        for e in events
+        if e["type"] == SUBJECTS["factory.agent.started"] and e.get("payload", {}).get("role") == "builder"
+    ]
+    assert builder_starts == []
+
+
+async def test_invalid_factory_toml_raises_before_nats(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "factory.toml").write_text("[[[")
+    (tmp_path / "ticket.md").write_text("# t\n")
+    with pytest.raises(ContractError, match="invalid factory.toml"):
+        await run_pipeline(
+            ticket=tmp_path / "ticket.md",
+            repo=repo,
+            nats_url="nats://127.0.0.1:1",
+            worktree_root=tmp_path / "wt",
+            max_turns=1,
+            timeout=5,
+            cleanup=True,
+            **_fakes(),
+        )
+    assert not (tmp_path / "wt").exists() or not any((tmp_path / "wt").rglob("*"))
+
+
+def test_main_maps_contract_error_to_exit_2(tmp_path: Path, monkeypatch, capsys):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "factory.toml").write_text("[[[")
+    ticket = tmp_path / "ticket.md"
+    ticket.write_text("# t\n")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["orchestrator", "--ticket", str(ticket), "--repo", str(repo)],
+    )
+    with pytest.raises(SystemExit) as excinfo:
+        main()
+    assert excinfo.value.code == 2
+    assert "invalid factory.toml" in capsys.readouterr().err

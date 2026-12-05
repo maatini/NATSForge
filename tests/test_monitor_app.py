@@ -315,7 +315,8 @@ def _flow_index(tmp_path: Path) -> tuple[EventIndex, str]:
             task_id,
             AGENT_ORCHESTRATOR,
             SUBJECTS["factory.task.created"],
-            {"ticketPath": str(ticket), "repo": str(tmp_path / "repo"), "worktree": worktree},
+            {"ticketPath": str(ticket), "repo": str(tmp_path / "repo"), "worktree": worktree,
+             "testCommand": ["go", "test", "./..."]},
         ),
         make_event(task_id, AGENT_PLANNER, SUBJECTS["factory.agent.started"], {"role": "planner"}),
         make_event(
@@ -434,6 +435,33 @@ def test_detail_shows_stage_cards(tmp_path: Path):
     assert "attempt 2" in page
     assert "Merge allowed: <strong>YES</strong>" in page
     assert '<details class="raw-events">' in page
+
+
+def test_stage_cards_start_collapsed(tmp_path: Path):
+    index, task_id = _flow_index(tmp_path)
+    page = TestClient(create_app(index=index, worktree_root=tmp_path)).get(
+        f"/tasks/{task_id}"
+    ).text
+    assert page.count("<details class=\"stage tone-") == 7
+    for tag in page.split("<details class=\"stage "):
+        if not tag.startswith("tone-"):
+            continue
+        opening = tag.split(">", 1)[0]
+        assert "open" not in opening
+
+
+def test_stage_card_documents_event_type_isolation_and_result(tmp_path: Path):
+    index, task_id = _flow_index(tmp_path)
+    page = TestClient(create_app(index=index, worktree_root=tmp_path)).get(
+        f"/tasks/{task_id}"
+    ).text
+    assert 'class="chip type">tool.call</span>' in page
+    assert 'class="chip type">gate.rejected</span>' in page
+    assert "Does not receive the ticket or the plan" in page
+    assert "Events replayed" in page
+    assert "go test ./..." in page
+    assert "<pre class=\"line-detail\">Read src/app.py</pre>" in page
+    assert "<pre class=\"result-body\">pytest failed: 3 failed</pre>" in page
 
 
 def test_flow_fragment_is_self_contained(tmp_path: Path):

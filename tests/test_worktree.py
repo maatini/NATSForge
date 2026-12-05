@@ -51,6 +51,28 @@ def test_git_diff_reports_worktree_changes(tmp_path: Path):
     assert "+x = 2" in diff
 
 
+def test_git_diff_omits_untracked_binary_files(tmp_path: Path):
+    repo = _init_repo(tmp_path / "repo", {"utils.py": "x = 1\n"})
+    wt = create_worktree(repo, "t-bin", tmp_path / "wt")
+    cache = wt / "__pycache__"
+    cache.mkdir()
+    (cache / "utils.cpython-311.pyc").write_bytes(b"\x16\x0d\x0d\n\x00\xff")
+    (wt / "tests").mkdir()
+    (wt / "tests" / "test_utils.py").write_text("def test_add():\n    assert True\n")
+    diff = git_diff(wt)
+    assert "tests/test_utils.py" in diff
+    assert "+def test_add()" in diff
+    assert "__pycache__" not in diff
+    assert ".pyc" not in diff
+
+
+def test_sample_target_has_bytecode_gitignore():
+    text = Path("examples/target/.gitignore").read_text()
+    assert "__pycache__/" in text
+    assert "*.py[cod]" in text
+    assert ".pytest_cache/" in text
+
+
 def test_remove_worktree_cleans_up(tmp_path: Path):
     repo = _init_repo(tmp_path / "repo", {"a.txt": "a\n"})
     wt = create_worktree(repo, "t-clean", tmp_path / "wt")

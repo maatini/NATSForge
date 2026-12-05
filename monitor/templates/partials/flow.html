@@ -1,4 +1,5 @@
 <div id="flow"
+     data-task-id="{{ task_id }}"
      {% if not view.completed %}hx-get="/tasks/{{ task_id }}/flow"
      hx-trigger="every 2s"
      hx-swap="outerHTML"{% endif %}>

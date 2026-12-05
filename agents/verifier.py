@@ -14,7 +14,8 @@ Isolation (enforced, not just documented):
 
 The verifier publishes `factory.verifier.started` and then exactly one
 of `factory.gate.passed` / `factory.gate.rejected`. The decision is
-deterministic: pytest, a non-empty diff, and file.changed coverage.
+deterministic: the frozen test command, a non-empty diff, and
+file.changed coverage.
 """
 
 from __future__ import annotations
@@ -22,7 +23,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
-import subprocess
 import sys
 from pathlib import Path
 
@@ -30,6 +30,7 @@ from dotenv import load_dotenv
 
 from events.schema import AGENT_VERIFIER, SUBJECTS, make_event
 from orchestrator.nats_client import connect_js, publish_event, replay_task_events
+from orchestrator.target_contract import is_green, run_command
 from orchestrator.worktree import git_diff
 
 
@@ -39,18 +40,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--worktree", required=True)
     parser.add_argument("--nats-url", required=True)
     parser.add_argument("--max-turns", type=int, default=20)
+    parser.add_argument("--test-command", action="append", required=True)
+    parser.add_argument("--green-exit", action="append", type=int)
     return parser.parse_args(argv)
-
-
-def run_pytest(worktree: Path) -> tuple[bool, str]:
-    proc = subprocess.run(
-        [sys.executable, "-m", "pytest", "-q"],
-        cwd=worktree,
-        text=True,
-        capture_output=True,
-    )
-    output = (proc.stdout or "") + (proc.stderr or "")
-    return proc.returncode == 0, output[-2000:]
 
 
 def _diff_paths(diff: str) -> set[str]:
@@ -83,7 +75,7 @@ def _path_covered(path: str, events: list) -> bool:
 
 def decide_gate(tests_ok: bool, diff: str, events: list) -> tuple[str, str]:
     if not tests_ok:
-        return "rejected", "pytest failed"
+        return "rejected", "tests failed"
     if not (diff or "").strip():
         return "rejected", "diff is empty"
     paths = _diff_paths(diff)
@@ -92,7 +84,7 @@ def decide_gate(tests_ok: bool, diff: str, events: list) -> tuple[str, str]:
     missing = [path for path in sorted(paths) if not _path_covered(path, events)]
     if missing:
         return "rejected", f"file.changed missing for {missing[0]}"
-    return "passed", "pytest passed; events cover the diff"
+    return "passed", "tests passed; events cover the diff"
 
 
 async def run_verifier(args: argparse.Namespace) -> int:
@@ -112,10 +104,13 @@ async def run_verifier(args: argparse.Namespace) -> int:
         )
         events = await replay_task_events(js, task_id)
         diff = git_diff(worktree)
-        tests_ok, test_output = run_pytest(worktree)
+        command = list(args.test_command)
+        greens = args.green_exit or [0]
+        exit_code, output = run_command(worktree, command)
+        tests_ok = is_green(exit_code, greens)
         gate, reason = decide_gate(tests_ok, diff, events)
         if not tests_ok:
-            reason = f"pytest failed:\n{test_output}"
+            reason = f"tests failed:\n{output[-2000:]}"
         subject = SUBJECTS["factory.gate.passed"] if gate == "passed" else SUBJECTS["factory.gate.rejected"]
         await publish_event(
             js,
@@ -123,7 +118,13 @@ async def run_verifier(args: argparse.Namespace) -> int:
                 task_id,
                 AGENT_VERIFIER,
                 subject,
-                {"reason": reason, "eventCount": len(events), "diffChars": len(diff)},
+                {
+                    "reason": reason,
+                    "eventCount": len(events),
+                    "diffChars": len(diff),
+                    "testCommand": command,
+                    "exitCode": exit_code,
+                },
             ),
         )
         return 0 if gate == "passed" else 1

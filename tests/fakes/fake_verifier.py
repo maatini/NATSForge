@@ -4,7 +4,7 @@ Isolation contract (same as the real verifier):
 - started as its own process
 - no --ticket argument
 - does not import agents.builder
-- decides the gate from the worktree diff + pytest, plus NATS replay
+- decides the gate from the worktree diff + the frozen test command, plus NATS replay
 """
 
 from __future__ import annotations
@@ -12,7 +12,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
-import subprocess
 import sys
 from pathlib import Path
 
@@ -22,6 +21,7 @@ if str(ROOT) not in sys.path:
 
 from events.schema import AGENT_VERIFIER, SUBJECTS, make_event
 from orchestrator.nats_client import connect_js, publish_event, replay_task_events
+from orchestrator.target_contract import is_green, run_command
 from orchestrator.worktree import git_diff
 
 
@@ -31,6 +31,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--worktree", required=True)
     parser.add_argument("--nats-url", required=True)
     parser.add_argument("--max-turns", type=int, default=20)
+    parser.add_argument("--test-command", action="append", required=True)
+    parser.add_argument("--green-exit", action="append", type=int)
     return parser.parse_args(argv)
 
 
@@ -53,22 +55,19 @@ async def run(args: argparse.Namespace) -> int:
         assert any(e["type"] == SUBJECTS["factory.agent.started"] for e in events)
 
         forced = os.environ.get("FAKE_GATE", "").lower()
-        proc = subprocess.run(
-            [sys.executable, "-m", "pytest", "-q"],
-            cwd=worktree,
-            text=True,
-            capture_output=True,
-        )
-        tests_ok = proc.returncode == 0
+        command = list(args.test_command)
+        greens = args.green_exit or [0]
+        exit_code, output = run_command(worktree, command)
+        tests_ok = is_green(exit_code, greens)
         if forced == "reject" or not tests_ok:
-            reason = forced or (proc.stdout + proc.stderr)[-800:]
+            reason = forced or (output[-800:] or "tests failed")
             await publish_event(
                 js,
                 make_event(
                     task_id,
                     AGENT_VERIFIER,
                     SUBJECTS["factory.gate.rejected"],
-                    {"reason": reason or "tests failed"},
+                    {"reason": reason, "testCommand": command, "exitCode": exit_code},
                 ),
             )
             return 1
@@ -78,7 +77,11 @@ async def run(args: argparse.Namespace) -> int:
                 task_id,
                 AGENT_VERIFIER,
                 SUBJECTS["factory.gate.passed"],
-                {"reason": "pytest passed; events and diff present"},
+                {
+                    "reason": "tests passed; events and diff present",
+                    "testCommand": command,
+                    "exitCode": exit_code,
+                },
             ),
         )
         return 0

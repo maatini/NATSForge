@@ -51,6 +51,8 @@ def test_verifier_cli_still_has_no_ticket():
             "/tmp/wt",
             "--nats-url",
             "nats://127.0.0.1:4222",
+            "--test-command",
+            "/bin/true",
         ]
     )
     assert not hasattr(args, "ticket")

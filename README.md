@@ -19,9 +19,9 @@ NATSForge nimmt eine Aufgabe und lässt sie automatisch bearbeiten. Die Aufgabe 
 Fünf Programme arbeiten nacheinander, in getrennten Prozessen. Ein sechstes (Researcher) ist optional davor:
 
 1. Der **Planner** schreibt einen Plan als Sidecar. Kein Code.
-2. Der **Tester** schreibt zuerst die Tests. Nur unter `tests/`.
+2. Der **Tester** schreibt zuerst die Tests. Nur unter den `write_roots` aus `factory.toml` (Default `tests/`).
 3. Der **Builder** schreibt den Code, der die Tests grün macht.
-4. Das **Gate** prüft deterministisch: pytest, Diff, `file.changed`.
+4. Das **Gate** prüft deterministisch: den konfigurierten Testbefehl, Diff, `file.changed`.
 5. Der **Reviewer** darf nur ablehnen. Schweigen gilt als Bestanden.
 
 Sie teilen kein Gedächtnis. Gate und Reviewer bekommen das Ticket nicht. Sie dürfen den Chat der anderen Agenten nicht sehen.
@@ -38,9 +38,9 @@ Am Ende stehen **Gate** und **Review**: `passed` oder `rejected`. Die Fabrik fü
 | Orchestrator | Das Steuerprogramm. Es startet die Stufen. |
 | Worktree | Eine isolierte Kopie des Projekts. Das Original bleibt unberührt. |
 | Planner | Schreibt den Plan. Kennt das Ticket. Schreibt keinen Code. |
-| Tester | Schreibt zuerst die Tests. Nur unter `tests/`. |
+| Tester | Schreibt zuerst die Tests. Nur unter den `write_roots` aus `factory.toml`. |
 | Builder | Schreibt den Code in dieser Kopie. Kennt Ticket und Plan. |
-| Gate | Deterministische Prüfung: pytest, Diff, Events. Kennt das Ticket nicht. |
+| Gate | Deterministische Prüfung: konfigurierter Testbefehl, Diff, Events. Kennt das Ticket nicht. |
 | Reviewer | Qualitätsblick. Kennt das Ticket nicht. Darf nur ablehnen. |
 | Researcher | Optional. Einziger Agent mit Web. Schreibt Research als Sidecar. |
 | Sidecar | Plan und Research unter `_meta/{taskId}/`. Nicht im git Diff. |
@@ -56,7 +56,7 @@ Planner, Tester und Builder kennen das Ticket. Gate und Reviewer nicht. Zwischen
   <img src="docs/diagram-isolation.svg" alt="Ticket-seitig links, Gate und Reviewer rechts. Die einzige Brücke ist NATS JetStream." width="100%">
 </p>
 
-Der Builder darf nur in seinem Worktree schreiben. Bash außerhalb dieser Kopie wird verweigert. `git commit`, `git push` und `git merge` sind im Builder-Bash gesperrt. Der Tester darf nur unter `tests/` schreiben. Plan und Research liegen neben dem Worktree, nicht darin.
+Der Builder darf nur in seinem Worktree schreiben. Bash außerhalb dieser Kopie wird verweigert. `git commit`, `git push` und `git merge` sind im Builder-Bash gesperrt. Der Tester darf nur unter den `write_roots` aus `factory.toml` schreiben (Default `tests/`). Plan und Research liegen neben dem Worktree, nicht darin.
 
 ## Dein erster Lauf
 
@@ -91,6 +91,8 @@ JetStream muss an sein. Fehlt der Stream `FACTORY`, legt der Orchestrator ihn an
 
 Das Zielprojekt ist `examples/target`. Dort fehlt `add()`. Das Sample-Ticket verlangt `add(a, b)` plus einen Test.
 
+Wie die Fabrik ein Ziel testet, steht in `factory.toml` im Repo-Root: `[gate].command` ist eine argv-Liste (ohne Shell), `[tester].write_roots` sind die erlaubten Schreibpfade. Fehlt die Datei, gilt der Python-Default: `python -m pytest -q`, grün bei Exit `0` und `5`, Writes nur unter `tests/`. Ein zweites Zielprojekt zeigt den Go-Pfad: [examples/target-go](examples/target-go) mit [examples/sample_ticket_go.md](examples/sample_ticket_go.md). Die Fabrik-Suite selbst braucht kein Go.
+
 Ohne API-Key, mit den mitgelieferten Fake-Agenten (gleiche Events, gleiche Gate-Logik, kein Sprachmodell):
 
 ```bash
@@ -111,7 +113,7 @@ taskId:        e54a8a5f-2f50-45d5-b9fa-49b93e7ee428
 gate:          passed
 review:        passed
 repairs:       0
-reason:        pytest passed; events and diff present
+reason:        tests passed; events and diff present
 worktree:      .../.factory-worktrees/e54a8a5f-2f50-45d5-b9fa-49b93e7ee428
 Merge allowed: yes
 ```
@@ -226,7 +228,7 @@ Jedes Event ist JSON. Das Feld `type` ist identisch mit dem NATS-Subject.
 
 Exit-Code `0` nur wenn das letzte Gate `passed` ist **und** `factory.review.passed` existiert. Jeder andere Fall (Reject, Timeout, Crash, grüner Tester) endet mit `1` und `Merge allowed: no`.
 
-Nach dem Tester muss pytest rot sein: Exit `0` (grün) oder `5` (keine Tests) wird abgelehnt, der Builder startet nicht. Collection-Fehler (zum Beispiel fehlendes `add()`, Exit `2`) zählen als rot.
+Nach dem Tester muss der Testbefehl rot sein: ein Exit-Code aus `green_exit_codes` wird abgelehnt, der Builder startet nicht. Beim Python-Default sind das `0` (grün) und `5` (keine Tests); Collection-Fehler (zum Beispiel fehlendes `add()`, Exit `2`) zählen als rot.
 
 Repair läuft nur nach einem Gate-Reject, und nur wenn der Builder schon einmal gelaufen ist. Reviewer-Reject beendet den Lauf ohne Repair.
 
@@ -236,12 +238,12 @@ Planner, Tester und Builder bekommen `--ticket`. Gate und Reviewer **nicht**. Si
 
 | Grenze | Umsetzung |
 | --- | --- |
-| Dateisystem | Builder arbeitet nur im git worktree. `Write`/`Edit` außerhalb und Bash mit cwd außerhalb werden per Hook und `can_use_tool` verweigert; `git commit`/`push`/`merge` im Builder-Bash sind gesperrt. Tester-Writes nur unter `tests/`. |
+| Dateisystem | Builder arbeitet nur im git worktree. `Write`/`Edit` außerhalb und Bash mit cwd außerhalb werden per Hook und `can_use_tool` verweigert; `git commit`/`push`/`merge` im Builder-Bash sind gesperrt. Tester-Writes nur unter den `write_roots` aus `factory.toml` (Default `tests/`). |
 | Sidecar | Plan und Research unter `{worktree_root}/_meta/{taskId}/`. Nicht im git Diff, nicht im Gate. |
 | Prozesse | Orchestrator startet jede Stufe mit `subprocess`. Getrennte PIDs, getrennte Claude-Sessions (`query()` startet immer frisch). |
 | Kontext | Gate und Reviewer haben kein `--ticket`, kein `--plan`, kein `--research`. Reviewer importiert weder Builder noch Tester noch Planner. |
 | Evidence | Keine internen Logs als Ersatz. Jeder Tool-Call und jede Dateiänderung wird sofort nach NATS publiziert (Retry). |
-| Gate | Deterministisch: pytest 0, nicht-leerer Diff, jede Diff-Datei hat `factory.file.changed`. Kein LLM. |
+| Gate | Deterministisch: konfigurierter Testbefehl grün, nicht-leerer Diff, jede Diff-Datei hat `factory.file.changed`. Kein LLM. |
 | Reviewer | Darf nur rejecten. Fehlende `REVIEW:`-Zeile oder fehlender API-Key gelten als Bestanden. |
 | Merge | Orchestrator mergt nicht. Er gibt nur aus, ob Gate und Review `passed` waren, und setzt den Exit-Code. |
 
@@ -272,13 +274,14 @@ Die Suite startet für Integrationsfälle einen eigenen `nats-server -js` auf ei
 ├── .env.example
 ├── orchestrator/
 │   ├── main.py               # CLI, Stufen, Repair, Gate-Exit
+│   ├── target_contract.py    # factory.toml: Testbefehl + write_roots
 │   ├── nats_client.py        # Stream, Publish-Retry, Replay
 │   └── worktree.py           # isolierte git worktrees + _meta
 ├── agents/
 │   ├── planner.py            # Plan-Sidecar, kein Code, kein Web
-│   ├── tester.py             # Tests zuerst, Writes nur tests/
+│   ├── tester.py             # Tests zuerst, Writes nur write_roots
 │   ├── builder.py            # Code, --plan Pflicht, kein Web
-│   ├── verifier.py           # Gate: pytest + Diff + Events
+│   ├── verifier.py           # Gate: Testbefehl + Diff + Events
 │   ├── reviewer.py           # Qualität, darf nur rejecten
 │   └── researcher.py         # optional, einziges Web
 ├── events/schema.py          # Event-Vertrag
@@ -291,7 +294,9 @@ Die Suite startet für Integrationsfälle einen eigenen `nats-server -js` auf ei
 ├── tests/fakes/              # Fake-Agenten für den Demo-Lauf
 └── examples/
     ├── sample_ticket.md
-    └── target/               # Mini-Projekt für den Demo-Lauf
+    ├── sample_ticket_go.md
+    ├── target/               # Mini-Projekt für den Demo-Lauf
+    └── target-go/            # Go-Sample mit factory.toml
 ```
 
 ## License

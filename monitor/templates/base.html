@@ -27,6 +27,53 @@
         setTimeout(function () { button.textContent = old; }, 1200);
       });
     });
+
+    function flowStorageKey() {
+      var flow = document.getElementById('flow');
+      var taskId = flow && flow.getAttribute('data-task-id');
+      if (!taskId) {
+        var parts = location.pathname.split('/');
+        taskId = parts[1] === 'tasks' ? parts[2] : '';
+      }
+      return taskId ? 'natsforge-flow-open:' + taskId : null;
+    }
+    function loadOpenStages() {
+      var key = flowStorageKey();
+      if (!key) return [];
+      try { return JSON.parse(sessionStorage.getItem(key) || '[]'); }
+      catch (err) { return []; }
+    }
+    function saveOpenStages(ids) {
+      var key = flowStorageKey();
+      if (key) sessionStorage.setItem(key, JSON.stringify(ids));
+    }
+    function openStage(id) {
+      var el = document.getElementById(id);
+      if (el && el.tagName === 'DETAILS') el.open = true;
+    }
+    function restoreOpenStages() {
+      loadOpenStages().forEach(openStage);
+      var hash = (location.hash || '').replace('#', '');
+      if (hash) openStage(hash);
+    }
+    document.addEventListener('toggle', function (event) {
+      var el = event.target;
+      if (!el.classList || !el.classList.contains('stage')) return;
+      var ids = loadOpenStages().filter(function (id) { return id !== el.id; });
+      if (el.open) ids.push(el.id);
+      saveOpenStages(ids);
+    }, true);
+    document.addEventListener('click', function (event) {
+      var link = event.target.closest('a.flow-num');
+      if (!link) return;
+      openStage((link.getAttribute('href') || '').replace('#', ''));
+    });
+    document.body.addEventListener('htmx:afterSwap', function (event) {
+      if (event.detail && event.detail.target && event.detail.target.id === 'flow') {
+        restoreOpenStages();
+      }
+    });
+    restoreOpenStages();
   </script>
 </body>
 </html>

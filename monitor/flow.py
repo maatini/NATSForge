@@ -83,6 +83,7 @@ class RunContext:
     repo: str | None = None
     worktree: str | None = None
     sidecar_dir: str | None = None
+    test_command: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -287,6 +288,7 @@ def build_flow(events: list[dict[str, Any]], *, worktree_root: Path | None = Non
     ticket_path: str | None = None
     repo: str | None = None
     worktree: str | None = None
+    test_command: tuple[str, ...] = ()
     created_at: str | None = None
     finished_at: str | None = None
     latest_plan: tuple[str, int | None] | None = None
@@ -399,6 +401,9 @@ def build_flow(events: list[dict[str, Any]], *, worktree_root: Path | None = Non
             ticket_path = str(payload.get("ticketPath") or "") or None
             repo = str(payload.get("repo") or "") or None
             worktree = str(payload.get("worktree") or "") or None
+            raw_command = payload.get("testCommand")
+            if isinstance(raw_command, list):
+                test_command = tuple(str(part) for part in raw_command)
 
         elif event_type == SUBJECTS["factory.agent.started"]:
             if role == "gate":
@@ -576,6 +581,7 @@ def build_flow(events: list[dict[str, Any]], *, worktree_root: Path | None = Non
         repo=repo,
         worktree=worktree,
         sidecar_dir=sidecar_dir,
+        test_command=test_command,
     )
     return Flow(
         context=context,

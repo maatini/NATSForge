@@ -135,7 +135,11 @@ def remove_worktree(repo: Path, worktree: Path, task_id: str) -> None:
 
 
 def git_diff(worktree: Path, path: str | None = None) -> str:
-    """Unstaged + untracked-as-diff view of the builder's changes."""
+    """Unstaged + untracked-as-diff view of the builder's changes.
+
+    Unreadable untracked files (bytecode, binaries) are omitted so the
+    gate does not demand file.changed coverage for pytest cache.
+    """
     worktree = worktree.resolve()
     args = ["git", "diff", "--no-color", "HEAD"]
     if path:
@@ -154,9 +158,9 @@ def git_diff(worktree: Path, path: str | None = None) -> str:
             continue
         file_path = worktree / rel
         try:
-            content = file_path.read_text()
+            content = file_path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
-            content = ""
+            continue
         diff += f"\ndiff --git a/{rel} b/{rel}\nnew file\n--- /dev/null\n+++ b/{rel}\n"
         for line in content.splitlines():
             diff += f"+{line}\n"

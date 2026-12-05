@@ -1,7 +1,8 @@
 """Tester agent.
 
-Writes failing tests under tests/ only. The orchestrator checks that
-pytest is RED after this process. Production code stays for the builder.
+Writes failing tests under the contract's write roots only. The
+orchestrator checks that the frozen test command is RED after this
+process. Production code stays for the builder.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import hashlib
 import os
 import re
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +21,7 @@ from dotenv import load_dotenv
 
 from events.schema import AGENT_TESTER, SUBJECTS, make_event, summarize_tool_input
 from orchestrator.nats_client import connect_js, publish_event
+from orchestrator.target_contract import write_allowed
 from orchestrator.worktree import git_diff, resolve_inside_worktree
 
 WRITE_TOOLS = {"Write", "Edit", "NotebookEdit"}
@@ -35,13 +38,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-turns", type=int, default=20)
     parser.add_argument("--plan", required=True)
     parser.add_argument("--research", default=None)
+    parser.add_argument("--write-root", action="append", required=True)
     return parser.parse_args(argv)
 
 
 def tool_is_allowed(
-    worktree: Path, tool_name: str, tool_input: dict[str, Any] | None
+    worktree: Path,
+    tool_name: str,
+    tool_input: dict[str, Any] | None,
+    write_roots: Sequence[str],
 ) -> tuple[bool, str]:
-    """Return (allowed, reason). Writes stay under tests/; Bash stays in the worktree."""
+    """Return (allowed, reason). Writes stay under write_roots; Bash stays in the worktree."""
     data = tool_input or {}
     if tool_name == "Bash":
         return _bash_is_allowed(worktree, data)
@@ -55,9 +62,9 @@ def tool_is_allowed(
     except ValueError:
         return False, f"write outside worktree denied: {path}"
     rel = resolved.relative_to(worktree.resolve()).as_posix()
-    if rel == "tests" or rel.startswith("tests/"):
+    if write_allowed(rel, write_roots):
         return True, ""
-    return False, f"tester write outside tests/ denied: {rel}"
+    return False, f"tester write outside write_roots denied: {rel}"
 
 
 def _bash_is_allowed(worktree: Path, data: dict[str, Any]) -> tuple[bool, str]:
@@ -92,7 +99,7 @@ def _file_change_payload(worktree: Path, rel_or_abs: str) -> dict[str, Any]:
     }
 
 
-def _make_hooks(js, task_id: str, worktree: Path):
+def _make_hooks(js, task_id: str, worktree: Path, write_roots: Sequence[str]):
     from claude_agent_sdk import HookMatcher
 
     async def on_pre_tool(input_data, tool_use_id, context):
@@ -111,7 +118,7 @@ def _make_hooks(js, task_id: str, worktree: Path):
                 },
             ),
         )
-        allowed, reason = tool_is_allowed(worktree, tool_name, tool_input)
+        allowed, reason = tool_is_allowed(worktree, tool_name, tool_input, write_roots)
         if not allowed:
             return {
                 "hookSpecificOutput": {
@@ -147,11 +154,11 @@ def _make_hooks(js, task_id: str, worktree: Path):
     }
 
 
-def _make_guard(worktree: Path):
+def _make_guard(worktree: Path, write_roots: Sequence[str]):
     from claude_agent_sdk.types import PermissionResultAllow, PermissionResultDeny
 
     async def can_use_tool(tool_name: str, input_data: dict, context):
-        allowed, reason = tool_is_allowed(worktree, tool_name, input_data)
+        allowed, reason = tool_is_allowed(worktree, tool_name, input_data, write_roots)
         if not allowed:
             return PermissionResultDeny(message=reason, interrupt=False)
         return PermissionResultAllow(updated_input=input_data)
@@ -159,8 +166,9 @@ def _make_guard(worktree: Path):
     return can_use_tool
 
 
-TESTER_SYSTEM = """You are the tester agent of a software-factory pipeline.
-Write failing tests only, under the tests/ directory.
+def tester_system(write_roots: Sequence[str]) -> str:
+    return f"""You are the tester agent of a software-factory pipeline.
+Write failing tests only, under: {', '.join(write_roots)}.
 Do not implement production code.
 Do not commit, push, or merge.
 """
@@ -194,13 +202,13 @@ async def run_tester(args: argparse.Namespace) -> int:
             prompt += f"\nResearch notes:\n{research_text}\n"
         options = ClaudeAgentOptions(
             cwd=str(worktree),
-            system_prompt=TESTER_SYSTEM,
+            system_prompt=tester_system(args.write_root),
             permission_mode="acceptEdits",
             max_turns=args.max_turns,
             allowed_tools=TESTER_ALLOWED_TOOLS,
             disallowed_tools=["WebSearch", "WebFetch"],
-            can_use_tool=_make_guard(worktree),
-            hooks=_make_hooks(js, task_id, worktree),
+            can_use_tool=_make_guard(worktree, args.write_root),
+            hooks=_make_hooks(js, task_id, worktree, args.write_root),
             model=os.environ.get("FACTORY_MODEL") or None,
             setting_sources=[],
         )

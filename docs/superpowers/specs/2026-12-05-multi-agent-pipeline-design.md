@@ -41,11 +41,11 @@ Sidecars: `{worktree_root}/_meta/{taskId}/plan.md` and optional `research.md`. `
 
 **Planner** (always): `--task-id --worktree --ticket --nats-url --max-turns --output [--research]`. Tools: Read, Glob, Grep. Writes `--output` in-process. Events: started, tool.call, `plan.published`, finished. Missing plan or crash → reject, no Tester.
 
-**Tester** (always): `--task-id --worktree --ticket --nats-url --max-turns --plan [--research]`. Tools: Read, Glob, Grep, Write, Edit, Bash. Write/Edit only under `{worktree}/tests/`. Same Bash git/cwd guard as Builder. Orchestrator requires pytest after Tester to be red. Exit 0 (all passing) or 5 (no tests collected) → reject, no Builder. Collection errors (for example missing `add()`, exit 2) count as red.
+**Tester** (always): `--task-id --worktree --ticket --nats-url --max-turns --plan [--research]`. Tools: Read, Glob, Grep, Write, Edit, Bash. Write/Edit only under the `write_roots` from `factory.toml` (see `2026-12-05-target-test-contract-design.md`). Same Bash git/cwd guard as Builder. Orchestrator requires the frozen test command to be non-green after Tester; default pytest greens are `0` and `5`. A green exit → reject, no Builder. Collection errors (for example missing `add()`, exit 2) count as red.
 
 **Builder:** add `--plan` (required), `--research` optional, `--repair-reason` optional. Tools unchanged.
 
-**Gate** (`agents/verifier.py`): LLM path removed. Pass iff pytest 0 **and** non-empty diff **and** every diff path has a `factory.file.changed` (path suffix match). No ticket/plan/research. Does not import builder.
+**Gate** (`agents/verifier.py`): LLM path removed. Pass iff the frozen test command is green **and** non-empty diff **and** every diff path has a `factory.file.changed` (path suffix match). The command and green exits come from `factory.toml` (see `2026-12-05-target-test-contract-design.md`). No ticket/plan/research. Does not import builder.
 
 **Reviewer:** `--task-id --worktree --nats-url --max-turns`. Tools: Read, Glob, Grep, Bash. `REVIEW: PASSED|REJECTED`. Missing line → pass. No API key → pass. Crash / no review event → orchestrator reject. Does not import builder/tester/planner.
 

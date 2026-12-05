@@ -1,5 +1,5 @@
-<article class="stage tone-{{ card.tone }}" id="stage-{{ card.number }}">
-  <header class="stage-head">
+<details class="stage tone-{{ card.tone }}" id="stage-{{ card.number }}">
+  <summary class="stage-head">
     <span class="stage-num">{{ card.number }}</span>
     <span class="stage-role">{{ card.role }}</span>
     {% if card.attempt > 1 %}<span class="chip">attempt {{ card.attempt }}</span>{% endif %}
@@ -7,16 +7,29 @@
     <span class="stage-dur">{{ card.duration }}</span>
     <span class="stage-meta">{{ card.started }}{% if card.finished %} → {{ card.finished }}{% endif %} · {{ card.event_count }} events</span>
     {% if card.source == "orchestrator" %}<span class="chip">orchestrator event</span>{% endif %}
-  </header>
+  </summary>
 
   <div class="stage-grid">
     <section class="block-order">
       <h4>Order</h4>
+      {% set isolation = card.isolation or ('Sees the worktree and the event stream. Does not receive the ticket or the plan.' if card.role in ['Gate', 'Reviewer'] else '') %}
+      {% if isolation %}<p class="hint">{{ isolation }}</p>{% endif %}
+      {% if card.facts %}
+      <dl class="facts">
+        {% for fact in card.facts %}
+        <div>
+          <dt>{{ fact.label }}</dt>
+          <dd>{{ fact.value }}</dd>
+        </div>
+        {% endfor %}
+      </dl>
+      {% endif %}
       <ul class="inputs">
         {% for item in card.inputs %}
         <li>
           <span class="label">{{ item.label }}</span>
           {% if item.chars %}<span class="muted">{{ item.chars }} chars</span>{% endif %}
+          {% if item.scope %}<span class="chip">{{ item.scope }}</span>{% endif %}
           {% if item.path %}
           <code title="{{ item.full }}">{{ item.path }}</code>
           <button class="copy" type="button" data-copy="{{ item.full }}">copy</button>
@@ -64,9 +77,11 @@
       <ul class="artifacts">
         {% for art in card.artifacts %}
         <li>
+          {% if art.time %}<span class="time">{{ art.time }}</span>{% endif %}
           <code title="{{ art.full }}">{{ art.path }}</code>
           {% if art.size %}<span class="muted">{{ art.size }}</span>{% endif %}
-          {% if art.hash %}<span class="chip">sha {{ art.hash }}</span>{% endif %}
+          {% if art.short_hash %}<span class="chip" title="{{ art.hash }}">sha {{ art.short_hash }}</span>{% endif %}
+          {% if art.scope %}<span class="chip">{{ art.scope }}</span>{% endif %}
           {% if art.full %}<button class="copy" type="button" data-copy="{{ art.full }}">copy</button>{% endif %}
         </li>
         {% endfor %}
@@ -78,14 +93,11 @@
 
     <section class="block-result">
       <h4>Result</h4>
-      <p><span class="badge tone-{{ card.tone }}">{{ card.status }}</span> {{ card.result }}</p>
+      <p><span class="badge tone-{{ card.tone }}">{{ card.status }}</span>{% if card.result and card.result != card.result_detail %} {{ card.result }}{% endif %}</p>
       {% if card.replayed %}<p class="muted">Read {{ card.replayed }} events from the stream.</p>{% endif %}
       {% if card.result_detail %}
-      <details>
-        <summary>Full result text</summary>
-        <pre>{{ card.result_detail }}</pre>
-      </details>
+      <pre class="result-body">{{ card.result_detail }}</pre>
       {% endif %}
     </section>
   </div>
-</article>
+</details>
