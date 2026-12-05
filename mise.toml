@@ -1,0 +1,32 @@
+min_version = "2025.1.0"
+
+[tools]
+python = "3.11"
+uv = "latest"
+
+[env]
+_.python.venv = { path = ".venv", create = true }
+_.file = { path = ".env", redact = true }
+PYTHONPATH = "{{ config_root }}"
+FACTORY_ROOT = "{{ config_root }}"
+
+[tasks.install]
+description = "Install Python dependencies into the project venv"
+alias = "i"
+run = "uv pip install -r requirements.txt"
+
+[tasks.test]
+description = "Run the factory unit and integration tests"
+run = "python -m pytest tests/ -q"
+
+[tasks.nats]
+description = "Start a local NATS server with JetStream enabled"
+run = "nats-server -js -m 8222"
+
+[tasks.run]
+description = "Run the sample ticket through the pipeline"
+run = "python -m orchestrator.main --ticket examples/sample_ticket.md --repo examples/target"
+
+[tasks.monitor]
+description = "Replay or follow factory events (pass extra args after --)"
+run = "python -m monitor.cli"
