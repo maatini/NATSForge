@@ -15,7 +15,9 @@ from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from monitor.flow import build_flow, format_duration
 from monitor.index import EventIndex
+from monitor.render import flow_view, role_label
 from monitor.sidecars import read_sidecar
 from orchestrator.nats_client import connect_js
 
@@ -104,6 +106,8 @@ def create_app(
     templates.env.filters["event_payload"] = lambda payload: json.dumps(
         payload or {}, indent=2, ensure_ascii=False
     )
+    templates.env.globals["format_duration"] = format_duration
+    templates.env.globals["role_label"] = role_label
     static_dir = MONITOR_DIR / "static"
     static_dir.mkdir(exist_ok=True)
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
@@ -119,6 +123,10 @@ def create_app(
     def _event_rows(events: list[dict]) -> str:
         template = templates.get_template("partials/event_row.html")
         return "".join(template.render({"event": event}) for event in events)
+
+    def _flow(task_id: str) -> dict:
+        flow = build_flow(idx.events(task_id), worktree_root=root)
+        return flow_view(flow)
 
     @app.get("/", response_class=HTMLResponse)
     async def home(request: Request) -> HTMLResponse:
@@ -154,11 +162,23 @@ def create_app(
             _ctx(
                 summary=summary,
                 events=events,
+                view=_flow(task_id),
+                task_id=task_id,
                 ticket=read_sidecar("ticket", events, root),
                 plan=read_sidecar("plan", events, root),
                 research=read_sidecar("research", events, root) if has_research else None,
                 has_research=has_research,
             ),
+        )
+
+    @app.get("/tasks/{task_id}/flow", response_class=HTMLResponse)
+    async def task_flow(request: Request, task_id: str) -> HTMLResponse:
+        if not idx.known(task_id):
+            return HTMLResponse("not found", status_code=404)
+        return templates.TemplateResponse(
+            request,
+            "partials/flow.html",
+            _ctx(view=_flow(task_id), task_id=task_id),
         )
 
     @app.get("/tasks/{task_id}/events", response_class=HTMLResponse)

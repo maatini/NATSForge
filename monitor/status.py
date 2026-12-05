@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
+
+from monitor.flow import parse_timestamp
 
 _ROLE_ORDER = ("planner", "tester", "builder", "gate", "reviewer")
 
@@ -28,6 +31,13 @@ class TaskSummary:
     event_count: int
     completed: bool
     roles: tuple[RoleState, ...]
+    ticket_name: str | None = None
+    attempt: int = 0
+    duration_s: float | None = None
+
+    @property
+    def merge_allowed(self) -> bool:
+        return self.gate == "passed" and self.review == "passed"
 
 
 def _canon(role: str) -> str:
@@ -55,6 +65,7 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:
     has_researcher = False
     open_roles: list[str] = []
     role_state: dict[str, str] = {name: "pending" for name in _ROLE_ORDER}
+    starts: dict[str, int] = {}
 
     for event in events:
         payload = event.get("payload") or {}
@@ -71,6 +82,7 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:
             worktree = payload.get("worktree")
         elif event_type == "factory.agent.started":
             role = _canon(str(payload.get("role") or agent_id))
+            starts[role] = starts.get(role, 0) + 1
             open_roles.append(role)
             role_state[role] = "running"
             if role == "reviewer" and review == "missing":
@@ -80,6 +92,7 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:
             _pop_role(open_roles, role)
             role_state[role] = "ok" if payload.get("status") == "ok" else "failed"
         elif event_type == "factory.verifier.started":
+            starts["gate"] = starts.get("gate", 0) + 1
             open_roles.append("gate")
             role_state["gate"] = "running"
         elif event_type == "factory.gate.passed":
@@ -115,6 +128,17 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:
 
     names = (("researcher",) if has_researcher else ()) + _ROLE_ORDER
     roles = tuple(RoleState(name=name, state=role_state.get(name, "pending")) for name in names)
+    if stage in {"researcher", *_ROLE_ORDER}:
+        # The builder attempt follows the repair counter; gate attempts follow starts.
+        attempt = repairs + 1 if stage == "builder" else max(1, starts.get(stage, 1))
+    else:
+        attempt = 0
+    start = parse_timestamp(created_at)
+    end = parse_timestamp(events[-1].get("timestamp")) if events else None
+    duration = None
+    if start is not None and end is not None:
+        delta = (end - start).total_seconds()
+        duration = delta if delta >= 0 else None
     return TaskSummary(
         task_id=task_id,
         created_at=created_at,
@@ -128,4 +152,7 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:
         event_count=len(events),
         completed=completed,
         roles=roles,
+        ticket_name=Path(ticket_path).name if ticket_path else None,
+        attempt=attempt,
+        duration_s=duration,
     )

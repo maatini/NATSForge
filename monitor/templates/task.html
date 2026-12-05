@@ -1,53 +1,57 @@
 {% extends "base.html" %}
-{% block title %}{{ summary.task_id }}{% endblock %}
+{% block title %}{{ summary.ticket_name or summary.task_id }}{% endblock %}
 {% block content %}
 <p><a href="/">All tasks</a></p>
-<h1>{{ summary.task_id }}</h1>
+<h1>{{ summary.ticket_name or ("Task " ~ summary.task_id[:8]) }}</h1>
 <p class="badges">
-  <span class="badge stage-{{ summary.stage }}">{{ summary.stage }}</span>
+  <span class="badge stage-{{ summary.stage }}">{{ summary.stage }}{% if summary.attempt > 1 %} · attempt {{ summary.attempt }}{% endif %}</span>
   <span class="badge gate-{{ summary.gate }}">gate {{ summary.gate }}</span>
   <span class="badge review-{{ summary.review }}">review {{ summary.review }}</span>
+  <span class="badge {{ 'gate-passed' if summary.merge_allowed else 'gate-rejected' }}">merge {{ 'allowed' if summary.merge_allowed else 'blocked' }}</span>
   <span class="badge">repairs {{ summary.repairs }}</span>
+  <span class="badge">{{ summary.event_count }} events</span>
+  {% if summary.duration_s is not none %}<span class="badge">{{ format_duration(summary.duration_s) }}</span>{% endif %}
 </p>
-<p class="meta">
-  {% if summary.ticket_path %}<span>ticket {{ summary.ticket_path }}</span>{% endif %}
-  {% if summary.worktree %}<span>worktree {{ summary.worktree }}</span>{% endif %}
-</p>
-<ol class="pipeline">
-  {% for role in summary.roles %}
-  <li class="role-{{ role.state }}">{{ role.name }} <span>{{ role.state }}</span></li>
-  {% endfor %}
-</ol>
+
+{% include "partials/run_context.html" %}
+{% include "partials/flow.html" %}
+
 <section class="sidecars">
-  <details>
+  <h2>Sources</h2>
+  <details id="ticket-text">
     <summary>Ticket</summary>
     {% if ticket %}<pre>{{ ticket }}</pre>{% else %}<p>file not found</p>{% endif %}
   </details>
-  <details>
+  <details id="plan-text">
     <summary>Plan</summary>
     {% if plan %}<pre>{{ plan }}</pre>{% else %}<p>file not found</p>{% endif %}
   </details>
   {% if has_research %}
-  <details>
+  <details id="research-text">
     <summary>Research</summary>
     {% if research %}<pre>{{ research }}</pre>{% else %}<p>file not found</p>{% endif %}
   </details>
   {% endif %}
 </section>
-<h2>Events</h2>
-<table class="events">
-  <thead>
-    <tr><th>Time</th><th>Type</th><th>Agent</th><th>Payload</th></tr>
-  </thead>
-  <tbody id="event-log"
-         hx-ext="sse"
-         sse-connect="/tasks/{{ summary.task_id }}/events/live?after={{ events|length - 1 }}"
-         sse-swap="factory.event"
-         sse-close="done"
-         hx-swap="beforeend">
-    {% for event in events %}
-      {% include "partials/event_row.html" %}
-    {% endfor %}
-  </tbody>
-</table>
+
+<details class="raw-events">
+  <summary>Raw events ({{ events|length }})</summary>
+  <div class="table-scroll">
+  <table class="events">
+    <thead>
+      <tr><th>Time</th><th>Type</th><th>Agent</th><th>Payload</th></tr>
+    </thead>
+    <tbody id="event-log"
+           hx-ext="sse"
+           sse-connect="/tasks/{{ summary.task_id }}/events/live?after={{ events|length - 1 }}"
+           sse-swap="factory.event"
+           sse-close="done"
+           hx-swap="beforeend">
+      {% for event in events %}
+        {% include "partials/event_row.html" %}
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</details>
 {% endblock %}

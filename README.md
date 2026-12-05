@@ -162,6 +162,17 @@ mise run ui
 
 Die UI liest nur JetStream `FACTORY` (plus Ticket/Plan/Research, wenn die Dateien noch da sind). Sie startet keine Agenten und ersetzt die CLI nicht.
 
+Die Detailseite zeigt zusätzlich eine abgeleitete Stufen-Historie statt nur einer flachen Event-Liste. Jede Stufe bekommt eine Karte mit vier Blöcken:
+
+| Block | Zeigt |
+| --- | --- |
+| Order | welcher Plan, welches Ticket, welche Research-Vorlage die Stufe erhalten hat |
+| Work | die Tool-Aufrufe und Dateiänderungen in Stream-Reihenfolge, als Satz gelesen |
+| Artifacts | Pfad, Diff-Größe und Diff-Hash jeder Dateiänderung |
+| Result | Status, Gate-/Review-Entscheidung und den vollständigen Begründungstext |
+
+Darüber stehen Lauf-Kontext (Ticket, Repo, Worktree, Sidecar) mit Pfad-Geltungsbereich (`outside worktree`, `git worktree`, `sidecar (inside worktree)`) und eine Kopier-Schaltfläche. Während ein Task läuft, aktualisiert sich der Stufenblock alle zwei Sekunden; nach `factory.task.completed` hört das Polling auf. Die rohe Event-Tabelle bleibt darunter aufklappbar und ist weiterhin die unveränderte Grundwahrheit.
+
 Beispiel-Replay:
 
 ```text

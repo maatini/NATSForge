@@ -148,3 +148,67 @@ def test_reviewer_started_sets_review_pending():
     assert summary.review == "pending"
     assert summary.stage == "reviewer"
     assert next(role for role in summary.roles if role.name == "reviewer").state == "running"
+
+
+def test_summary_exposes_ticket_name_duration_and_attempt():
+    events = [
+        make_event(
+            TID,
+            AGENT_ORCHESTRATOR,
+            SUBJECTS["factory.task.created"],
+            {"ticketPath": "/w/tickets/slugify.md"},
+            timestamp="2026-12-05T10:00:00+00:00",
+        ),
+        make_event(
+            TID,
+            AGENT_PLANNER,
+            SUBJECTS["factory.agent.started"],
+            {"role": "planner"},
+            timestamp="2026-12-05T10:00:05+00:00",
+        ),
+    ]
+    summary = summarize(TID, events)
+    assert summary.ticket_name == "slugify.md"
+    assert summary.attempt == 1
+    assert summary.duration_s == 5.0
+    assert summary.merge_allowed is False
+
+
+def test_summary_attempt_counts_repairs():
+    events = [
+        make_event(TID, AGENT_ORCHESTRATOR, SUBJECTS["factory.task.created"], {}),
+        make_event(TID, AGENT_BUILDER, SUBJECTS["factory.agent.started"], {"role": "builder"}),
+        make_event(
+            TID,
+            AGENT_BUILDER,
+            SUBJECTS["factory.agent.finished"],
+            {"role": "builder", "status": "ok"},
+        ),
+        make_event(TID, AGENT_VERIFIER, SUBJECTS["factory.verifier.started"], {}),
+        make_event(TID, AGENT_VERIFIER, SUBJECTS["factory.gate.rejected"], {"reason": "red"}),
+        make_event(
+            TID,
+            AGENT_ORCHESTRATOR,
+            SUBJECTS["factory.repair.started"],
+            {"attempt": 1, "reason": "red"},
+        ),
+    ]
+    summary = summarize(TID, events)
+    assert summary.stage == "builder"
+    assert summary.attempt == 2
+    assert summary.repairs == 1
+
+
+def test_summary_merge_allowed_only_with_both_passes():
+    events = [
+        make_event(TID, AGENT_ORCHESTRATOR, SUBJECTS["factory.task.created"], {}),
+        make_event(TID, AGENT_VERIFIER, SUBJECTS["factory.verifier.started"], {}),
+        make_event(TID, AGENT_VERIFIER, SUBJECTS["factory.gate.passed"], {"reason": "ok"}),
+        make_event(TID, AGENT_REVIEWER, SUBJECTS["factory.agent.started"], {"role": "reviewer"}),
+        make_event(TID, AGENT_REVIEWER, SUBJECTS["factory.review.passed"], {"reason": "ok"}),
+        make_event(TID, AGENT_ORCHESTRATOR, SUBJECTS["factory.task.completed"], {}),
+    ]
+    summary = summarize(TID, events)
+    assert summary.merge_allowed is True
+    assert summary.attempt == 0
+    assert summary.duration_s is not None

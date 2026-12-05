@@ -1,0 +1,46 @@
+<div id="flow"
+     {% if not view.completed %}hx-get="/tasks/{{ task_id }}/flow"
+     hx-trigger="every 2s"
+     hx-swap="outerHTML"{% endif %}>
+  <div class="flow-head">
+    <h2>Flow</h2>
+    <span class="muted">derived from factory events · {{ view.event_count }} events{% if view.duration %} · {{ view.duration }}{% endif %}</span>
+  </div>
+
+  {% if view.cards %}
+  <ol class="flow-list">
+    {% for card in view.cards %}
+    <li class="flow-row tone-{{ card.tone }}">
+      <a class="flow-num" href="#stage-{{ card.number }}">{{ card.number }}</a>
+      <span class="flow-role">{{ card.role }}</span>
+      <span class="badge tone-{{ card.tone }}">{{ card.status }}</span>
+      <span class="flow-dur">{{ card.duration }}</span>
+      <span class="flow-sum">{{ card.summary }}</span>
+      {% if card.attempt > 1 %}<span class="chip">attempt {{ card.attempt }}</span>{% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+
+  <div class="stages">
+    {% for card in view.cards %}
+      {% include "partials/stage_card.html" %}
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="muted">No stage events yet.</p>
+  {% endif %}
+
+  <p class="outcome tone-{{ view.outcome.tone }}">
+    <strong>Run {{ view.outcome.status }}</strong>
+    · Merge allowed: <strong>{{ view.outcome.merge_label }}</strong>
+    · gate {{ view.outcome.gate }}
+    · review {{ view.outcome.review }}
+    {% if view.orphans %}<span class="chip">{{ view.orphans }} events without a stage</span>{% endif %}
+  </p>
+  {% if view.outcome.reason %}
+  <details class="result-detail">
+    <summary>Completion reason</summary>
+    <pre>{{ view.outcome.reason }}</pre>
+  </details>
+  {% endif %}
+</div>

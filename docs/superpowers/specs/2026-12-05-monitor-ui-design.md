@@ -43,6 +43,8 @@ monitor/
   app.py                 # FastAPI app, lifespan, routes
   index.py               # EventIndex: replay + follow + queries
   status.py              # pure TaskSummary derivation from a task's events
+  flow.py                # stage segmentation of one task's event chain
+  render.py              # event lines and stage cards for the templates
   sidecars.py            # sandboxed ticket/plan/research reads
   templates/
     base.html
@@ -52,6 +54,10 @@ monitor/
     partials/
       task_table.html
       event_row.html
+      event_line.html
+      flow.html
+      run_context.html
+      stage_card.html
       nats_banner.html
   static/
     htmx.min.js          # HTMX 2.0.8, vendored
@@ -92,6 +98,7 @@ When `index` is passed, lifespan does not connect to NATS.
 | GET | `/` | Full list page (`index.html`) |
 | GET | `/partials/tasks` | `task_table.html` fragment (polling target) |
 | GET | `/tasks/{task_id}` | Full detail page, 404 if unknown |
+| GET | `/tasks/{task_id}/flow` | `flow.html` fragment, 404 if unknown |
 | GET | `/tasks/{task_id}/events` | Concatenated `event_row.html` for the task |
 | GET | `/tasks/{task_id}/events/live` | `text/event-stream` |
 | GET | `/static/*` | HTMX, SSE extension, CSS |
@@ -100,7 +107,7 @@ No JSON API. No POST/PUT/DELETE.
 
 List: short id (first 8 chars of `taskId`), stage, gate, review, repairs, event count, created timestamp, link. Newest `created_at` first. Polling every 2s. Empty copy: `No factory tasks yet.`
 
-Detail: full id, badges, ticket/worktree paths, pipeline strip, collapsible Ticket/Plan/Research, chronological event log with expandable JSON. Research block omitted without `factory.research.published`.
+Detail: full id, badges, run context with path scope, derived stage cards, collapsible Ticket/Plan/Research, chronological raw event table with expandable JSON. Research block omitted without `factory.research.published`. While the task runs, the stage-card block polls `/tasks/{task_id}/flow` every 2s and stops after `factory.task.completed`.
 
 ## 5. TaskSummary derivation
 
@@ -135,3 +142,25 @@ One `app.css`. System UI font, badge colors. No npm, no Tailwind, no CDN at runt
 ## 11. Out of scope
 
 Auth, LAN bind, Markdown rendering, worktree/diff browser, start/stop factory from the UI, replacing the CLI, Playwright, OpenTelemetry, Host, Wave 5, commit/push unless later GO, GitHub social preview, deleting `.nats-store`.
+
+## 12. Flow view (derived stage history)
+
+Added after the first slice. Pure derivation in `monitor/flow.py` + `monitor/render.py`; no event-schema change.
+
+`build_flow(events, worktree_root=...)` walks the stream in order and cuts it into `StageRun`s. A run opens on `factory.agent.started` (or `factory.verifier.started`), on `factory.repair.started` as a synthetic `repair` run, and on a stage event without a start. The next start closes the open run. `factory.task.completed` closes all open runs as `incomplete`. Stream order is authoritative; no sorting by timestamp.
+
+Each stage card answers five questions:
+
+| Block | Question | Source |
+| --- | --- | --- |
+| Order | What was the stage told? | `plan.published`, ticket use, `research.published` |
+| Work | What did it actually do? | `tool.call`, `file.changed` in stream order |
+| Artifacts | What did it leave? | `file.changed` path, `diffSize`, `diffHash` |
+| Result | How did it end? | `agent.finished`, `gate.*`, `review.*` |
+| Header | When, how long, which attempt? | first/last event of the run |
+
+Path scopes: a path inside the task worktree is labelled `git worktree`, a path inside `_meta/{taskId}` is labelled `sidecar (inside worktree)`, everything else is `outside worktree`. Displayed paths are shortened with a middle ellipsis; the full path stays in the `title` and in the copy button.
+
+Honesty markers: every tool line carries the hint that `factory.tool.call` fires in PreToolUse, so a denied call looks like an executed one. A reviewer pass without `agent.finished` is labelled as a fallback pass without model review.
+
+The raw event table stays below the flow, inside a horizontal scroll container. It remains the unrendered ground truth.

@@ -13,6 +13,8 @@ from events.schema import (
     AGENT_ORCHESTRATOR,
     AGENT_PLANNER,
     AGENT_RESEARCHER,
+    AGENT_REVIEWER,
+    AGENT_VERIFIER,
     SUBJECTS,
     make_event,
 )
@@ -300,3 +302,215 @@ def test_sse_done_after_completed():
         body = "".join(line + "\n" for line in response.iter_lines())
     assert "event: done" in body
     assert "factory.task.completed" in body
+
+
+def _flow_index(tmp_path: Path) -> tuple[EventIndex, str]:
+    index = EventIndex()
+    task_id = "flow-task"
+    ticket = tmp_path / "slugify.md"
+    ticket.write_text("# Add slugify")
+    worktree = str(tmp_path / "wt")
+    events = [
+        make_event(
+            task_id,
+            AGENT_ORCHESTRATOR,
+            SUBJECTS["factory.task.created"],
+            {"ticketPath": str(ticket), "repo": str(tmp_path / "repo"), "worktree": worktree},
+        ),
+        make_event(task_id, AGENT_PLANNER, SUBJECTS["factory.agent.started"], {"role": "planner"}),
+        make_event(
+            task_id,
+            AGENT_PLANNER,
+            SUBJECTS["factory.plan.published"],
+            {"path": str(tmp_path / "_meta" / task_id / "plan.md"), "chars": 1842},
+        ),
+        make_event(
+            task_id,
+            AGENT_PLANNER,
+            SUBJECTS["factory.agent.finished"],
+            {"role": "planner", "status": "ok"},
+        ),
+        make_event(
+            task_id,
+            AGENT_BUILDER,
+            SUBJECTS["factory.agent.started"],
+            {"role": "builder", "pid": 2799},
+        ),
+        make_event(
+            task_id,
+            AGENT_BUILDER,
+            SUBJECTS["factory.tool.call"],
+            {"tool": "Read", "summary": "Read src/app.py"},
+        ),
+        make_event(
+            task_id,
+            AGENT_BUILDER,
+            SUBJECTS["factory.tool.call"],
+            {"tool": "Edit", "summary": "Edit src/app.py"},
+        ),
+        make_event(
+            task_id,
+            AGENT_BUILDER,
+            SUBJECTS["factory.file.changed"],
+            {"path": "src/app.py", "diffSize": 412, "diffHash": "9f2c1a44"},
+        ),
+        make_event(
+            task_id,
+            AGENT_BUILDER,
+            SUBJECTS["factory.agent.finished"],
+            {"role": "builder", "status": "ok"},
+        ),
+        make_event(task_id, AGENT_VERIFIER, SUBJECTS["factory.verifier.started"], {"worktree": worktree}),
+        make_event(
+            task_id,
+            AGENT_VERIFIER,
+            SUBJECTS["factory.gate.rejected"],
+            {"reason": "pytest failed: 3 failed", "eventCount": 9},
+        ),
+        make_event(
+            task_id,
+            AGENT_ORCHESTRATOR,
+            SUBJECTS["factory.repair.started"],
+            {"attempt": 1, "reason": "pytest failed: 3 failed"},
+        ),
+        make_event(
+            task_id,
+            AGENT_BUILDER,
+            SUBJECTS["factory.agent.started"],
+            {"role": "builder", "pid": 2800},
+        ),
+        make_event(
+            task_id,
+            AGENT_BUILDER,
+            SUBJECTS["factory.agent.finished"],
+            {"role": "builder", "status": "ok"},
+        ),
+        make_event(task_id, AGENT_VERIFIER, SUBJECTS["factory.verifier.started"], {"worktree": worktree}),
+        make_event(
+            task_id,
+            AGENT_VERIFIER,
+            SUBJECTS["factory.gate.passed"],
+            {"reason": "pytest passed"},
+        ),
+        make_event(task_id, AGENT_REVIEWER, SUBJECTS["factory.agent.started"], {"role": "reviewer"}),
+        make_event(
+            task_id,
+            AGENT_REVIEWER,
+            SUBJECTS["factory.review.passed"],
+            {"reason": "looks good"},
+        ),
+        make_event(
+            task_id,
+            AGENT_ORCHESTRATOR,
+            SUBJECTS["factory.task.completed"],
+            {"gate": "passed", "review": "passed"},
+        ),
+    ]
+    for event in events:
+        index.ingest(event)
+    return index, task_id
+
+
+def test_flow_route_is_async():
+    app = create_app(index=EventIndex())
+    wanted = "/tasks/{task_id}/flow"
+    endpoints = [route.endpoint for route in app.routes if getattr(route, "path", None) == wanted]
+    assert len(endpoints) == 1
+    assert inspect.iscoroutinefunction(endpoints[0])
+
+
+def test_detail_shows_stage_cards(tmp_path: Path):
+    index, task_id = _flow_index(tmp_path)
+    client = TestClient(create_app(index=index, worktree_root=tmp_path))
+    page = client.get(f"/tasks/{task_id}").text
+    assert page.count('class="stage tone-') == 7
+    for block in ("Order", "Work", "Artifacts", "Result"):
+        assert f"<h4>{block}" in page
+    assert "Builder started · PID 2799" in page
+    assert "Reads src/app.py" in page
+    assert "Edits src/app.py" in page
+    assert "Changed src/app.py · diff 412 B · sha 9f2c1a44" in page
+    assert "Gate rejected · pytest failed: 3 failed" in page
+    assert "attempt 2" in page
+    assert "Merge allowed: <strong>YES</strong>" in page
+    assert '<details class="raw-events">' in page
+
+
+def test_flow_fragment_is_self_contained(tmp_path: Path):
+    index, task_id = _flow_index(tmp_path)
+    client = TestClient(create_app(index=index, worktree_root=tmp_path))
+    response = client.get(f"/tasks/{task_id}/flow")
+    assert response.status_code == 200
+    assert response.text.lstrip().startswith('<div id="flow"')
+    assert "<html" not in response.text.lower()
+    assert 'class="stage tone-' in response.text
+
+
+def test_running_flow_polls_and_completed_flow_stops(tmp_path: Path):
+    index = EventIndex()
+    task_id = "running-task"
+    index.ingest(make_event(task_id, AGENT_ORCHESTRATOR, SUBJECTS["factory.task.created"], {}))
+    index.ingest(make_event(task_id, AGENT_PLANNER, SUBJECTS["factory.agent.started"], {"role": "planner"}))
+    client = TestClient(create_app(index=index, worktree_root=tmp_path))
+    running = client.get(f"/tasks/{task_id}").text
+    assert f'hx-get="/tasks/{task_id}/flow"' in running
+    assert 'hx-trigger="every 2s"' in running
+
+    index.ingest(make_event(task_id, AGENT_ORCHESTRATOR, SUBJECTS["factory.task.completed"], {}))
+    done = client.get(f"/tasks/{task_id}").text
+    assert f'hx-get="/tasks/{task_id}/flow"' not in done
+    assert 'hx-trigger="every 2s"' not in done
+
+
+def test_flow_unknown_404():
+    assert _client().get("/tasks/nope/flow").status_code == 404
+
+
+def test_flow_escapes_gate_reason(tmp_path: Path):
+    index = EventIndex()
+    task_id = "flow-xss"
+    index.ingest(make_event(task_id, AGENT_ORCHESTRATOR, SUBJECTS["factory.task.created"], {}))
+    index.ingest(make_event(task_id, AGENT_VERIFIER, SUBJECTS["factory.verifier.started"], {}))
+    index.ingest(
+        make_event(
+            task_id,
+            AGENT_VERIFIER,
+            SUBJECTS["factory.gate.rejected"],
+            {"reason": "<script>alert(1)</script>"},
+        )
+    )
+    page = TestClient(create_app(index=index, worktree_root=tmp_path)).get(
+        f"/tasks/{task_id}"
+    ).text
+    assert "&lt;script&gt;" in page
+    assert "<script>alert(1)</script>" not in page
+
+
+def test_task_list_shows_ticket_merge_and_attempt(tmp_path: Path):
+    index = EventIndex()
+    task_id = "list-flow"
+    ticket = tmp_path / "slugify.md"
+    ticket.write_text("x")
+    index.ingest(
+        make_event(
+            task_id,
+            AGENT_ORCHESTRATOR,
+            SUBJECTS["factory.task.created"],
+            {"ticketPath": str(ticket)},
+        )
+    )
+    index.ingest(make_event(task_id, AGENT_BUILDER, SUBJECTS["factory.agent.started"], {"role": "builder"}))
+    index.ingest(
+        make_event(
+            task_id,
+            AGENT_ORCHESTRATOR,
+            SUBJECTS["factory.repair.started"],
+            {"attempt": 1, "reason": "red"},
+        )
+    )
+    home = TestClient(create_app(index=index, worktree_root=tmp_path)).get("/").text
+    assert ">Ticket<" in home
+    assert ">Merge<" in home
+    assert "slugify.md" in home
+    assert "attempt 2" in home
+    assert "gate-rejected" in home

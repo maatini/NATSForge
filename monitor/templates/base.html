@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}NATSForge{% endblock %}</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/static/app.css">
   <script src="/static/htmx.min.js" defer></script>
   <script src="/static/sse.js" defer></script>
@@ -16,5 +17,16 @@
   <main>
     {% block content %}{% endblock %}
   </main>
+  <script>
+    document.addEventListener('click', function (event) {
+      var button = event.target.closest('[data-copy]');
+      if (!button) return;
+      navigator.clipboard.writeText(button.dataset.copy).then(function () {
+        var old = button.textContent;
+        button.textContent = 'copied';
+        setTimeout(function () { button.textContent = old; }, 1200);
+      });
+    });
+  </script>
 </body>
 </html>
