@@ -13,6 +13,7 @@ from typing import Any
 
 from events.schema import SUBJECTS
 from monitor.flow import (
+    ROLE_ORDER,
     Flow,
     StageInput,
     StageRun,
@@ -493,6 +494,92 @@ def _run_facts(run: StageRun, *, test_command: Sequence[str] = ()) -> list[dict[
     return facts
 
 
+_FAILED_STATUSES = {"failed", "timeout", "rejected"}
+_GENERIC_DETAILS = {"crash", "error", "timeout"}
+
+
+def _stage_detail_lines(detail: str) -> list[str]:
+    """Keep the informative lines of a stage result.
+
+    The orchestrator republishes a bare status such as ``crash`` after the
+    agent already reported the real error. Drop that duplicate when other
+    lines carry the message.
+    """
+    lines = [line for line in detail.splitlines() if line.strip()]
+    if len(lines) <= 1:
+        return lines
+    kept = [
+        line
+        for line in lines
+        if line.strip().lower() not in _GENERIC_DETAILS
+        and not line.strip().startswith("crash (exit ")
+    ]
+    return kept or lines
+
+
+def _completion_detail(flow: Flow) -> str:
+    """Expand the recorded completion reason with failed and skipped stages.
+
+    The event payload carries the orchestrator's short reason. The flow knows
+    which stage failed and which stages never started, so the monitor can show
+    both without inventing data.
+    """
+    outcome = flow.outcome
+    if not outcome.reason:
+        return ""
+
+    verdict = "merge allowed" if outcome.merge_allowed else "merge blocked"
+    reason_lines = outcome.reason.splitlines() or [outcome.reason]
+    lines = [
+        f"gate {outcome.gate} · review {outcome.review} · {verdict}",
+        "",
+        f"Reason: {reason_lines[0]}",
+    ]
+    lines.extend(f"  {line}" for line in reason_lines[1:])
+
+    numbered = [
+        (number, run)
+        for number, run in enumerate(flow.runs, start=1)
+        if run.role != "repair"
+    ]
+    by_role: dict[str, list[tuple[int, StageRun]]] = {}
+    for number, run in numbered:
+        by_role.setdefault(run.role, []).append((number, run))
+    failed: list[tuple[int, StageRun]] = []
+    for runs in by_role.values():
+        agents = [entry for entry in runs if entry[1].source == "agent"]
+        number, run = agents[-1] if agents else runs[-1]
+        # Orchestrator-published gate outcomes are reported with the skipped stages.
+        if run.role == "gate" and run.source == "orchestrator":
+            continue
+        if run.status in _FAILED_STATUSES:
+            failed.append((number, run))
+    failed.sort(key=lambda entry: entry[0])
+
+    for number, run in failed:
+        duration = format_duration(run.duration_s)
+        suffix = f" after {duration}" if duration else ""
+        lines.extend(["", f"{role_label(run.role)} {run.status}{suffix} (stage {number})"])
+        detail = run.result_detail or run.result
+        lines.extend(f"  {line}" for line in _stage_detail_lines(detail))
+
+    skipped: list[str] = []
+    for role in ROLE_ORDER:
+        if role == "researcher":
+            continue  # optional stage; absence says nothing about the run
+        runs = [run for number, run in numbered if run.role == role]
+        if not runs:
+            skipped.append(f"{role_label(role)}: not started.")
+        elif role == "gate" and all(run.source == "orchestrator" for run in runs):
+            skipped.append(
+                f"Gate: no verifier process; the orchestrator published gate.{outcome.gate}."
+            )
+    if skipped:
+        lines.append("")
+        lines.extend(skipped)
+    return "\n".join(lines)
+
+
 def flow_view(flow: Flow) -> dict[str, Any]:
     """Template-ready view of a Flow. Strings stay pre-formatted."""
     context = flow.context
@@ -550,6 +637,7 @@ def flow_view(flow: Flow) -> dict[str, Any]:
         "gate": flow.outcome.gate,
         "review": flow.outcome.review,
         "reason": flow.outcome.reason,
+        "reason_detail": _completion_detail(flow),
         "merge_allowed": flow.outcome.merge_allowed,
         "merge_label": "YES" if flow.outcome.merge_allowed else "NO",
         "tone": "ok" if flow.outcome.merge_allowed else ("fail" if flow.outcome.completed else "run"),

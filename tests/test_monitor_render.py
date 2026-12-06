@@ -3,7 +3,9 @@
 from events.schema import (
     AGENT_BUILDER,
     AGENT_ORCHESTRATOR,
+    AGENT_PLANNER,
     AGENT_REVIEWER,
+    AGENT_TESTER,
     AGENT_VERIFIER,
     SUBJECTS,
     make_event,
@@ -329,6 +331,99 @@ def test_flow_view_documents_type_isolation_and_verdict_facts():
     assert facts["PID"] == "11"
     assert facts["Events replayed"] == "4"
     assert facts["Diff size"] == "99 chars"
+
+
+def test_flow_view_completion_reason_expands_failed_and_skipped_stages():
+    events = [
+        ev(
+            AGENT_ORCHESTRATOR,
+            "factory.task.created",
+            {"ticketPath": "/work/t.md", "worktree": "/work/wt"},
+        ),
+        ev(AGENT_PLANNER, "factory.agent.started", {"role": "planner"}),
+        ev(AGENT_PLANNER, "factory.agent.finished", {"role": "planner", "status": "ok"}),
+        ev(AGENT_TESTER, "factory.agent.started", {"role": "tester"}),
+        ev(
+            AGENT_TESTER,
+            "factory.agent.finished",
+            {
+                "role": "tester",
+                "status": "error",
+                "error": (
+                    "Claude Code returned an error result: "
+                    "Reached maximum number of turns (20) (exit code: 1)"
+                ),
+            },
+        ),
+        ev(
+            AGENT_ORCHESTRATOR,
+            "factory.agent.finished",
+            {"role": "tester", "status": "crash", "output": "tester exit 1"},
+        ),
+        ev(AGENT_ORCHESTRATOR, "factory.gate.rejected", {"reason": "tester exit 1"}),
+        ev(
+            AGENT_ORCHESTRATOR,
+            "factory.task.completed",
+            {"gate": "rejected", "review": "missing", "reason": "tester exit 1"},
+        ),
+    ]
+    detail = flow_view(build_flow(events))["outcome"]["reason_detail"]
+    assert detail.startswith("gate rejected · review missing · merge blocked")
+    assert "Reason: tester exit 1" in detail
+    assert "Tester failed" in detail
+    assert "Reached maximum number of turns (20)" in detail
+    assert "  crash" not in detail
+    assert "Builder: not started." in detail
+    assert "Gate: no verifier process; the orchestrator published gate.rejected." in detail
+    assert "Reviewer: not started." in detail
+
+
+def test_flow_view_completion_reason_names_orchestrator_only_failure():
+    events = [
+        ev(
+            AGENT_ORCHESTRATOR,
+            "factory.agent.finished",
+            {"role": "planner", "status": "crash", "output": "planner exit 1"},
+        ),
+        ev(AGENT_ORCHESTRATOR, "factory.gate.rejected", {"reason": "planner exit 1"}),
+        ev(
+            AGENT_ORCHESTRATOR,
+            "factory.task.completed",
+            {"gate": "rejected", "review": "missing", "reason": "planner exit 1"},
+        ),
+    ]
+    detail = flow_view(build_flow(events))["outcome"]["reason_detail"]
+    assert "Planner failed (stage 1)" in detail
+    assert "planner exit 1" in detail
+    assert "Tester: not started." in detail
+    assert "Gate: no verifier process; the orchestrator published gate.rejected." in detail
+    assert "Reviewer: not started." in detail
+
+
+def test_flow_view_completion_reason_names_verifier_reject_and_skips_reviewer():
+    events = [
+        ev(AGENT_VERIFIER, "factory.verifier.started", {"pid": 11}),
+        ev(
+            AGENT_VERIFIER,
+            "factory.gate.rejected",
+            {"reason": "pytest failed:\nE boom", "eventCount": 4},
+        ),
+        ev(
+            AGENT_ORCHESTRATOR,
+            "factory.task.completed",
+            {"gate": "rejected", "review": "missing", "reason": "pytest failed:"},
+        ),
+    ]
+    detail = flow_view(build_flow(events))["outcome"]["reason_detail"]
+    assert "Gate rejected" in detail
+    assert "E boom" in detail
+    assert "Reviewer: not started." in detail
+
+
+def test_flow_view_completion_detail_is_empty_without_reason():
+    view = flow_view(build_flow([ev(AGENT_ORCHESTRATOR, "factory.task.completed", {})]))
+    assert view["outcome"]["reason"] == ""
+    assert view["outcome"]["reason_detail"] == ""
 
 
 def test_flow_view_gate_facts_include_test_command():

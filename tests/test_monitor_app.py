@@ -14,6 +14,7 @@ from events.schema import (
     AGENT_PLANNER,
     AGENT_RESEARCHER,
     AGENT_REVIEWER,
+    AGENT_TESTER,
     AGENT_VERIFIER,
     SUBJECTS,
     make_event,
@@ -462,6 +463,69 @@ def test_stage_card_documents_event_type_isolation_and_result(tmp_path: Path):
     assert "go test ./..." in page
     assert "<pre class=\"line-detail\">Read src/app.py</pre>" in page
     assert "<pre class=\"result-body\">pytest failed: 3 failed</pre>" in page
+
+
+def _tester_crash_index() -> tuple[EventIndex, str]:
+    index = EventIndex()
+    task_id = "crash-task"
+    events = [
+        make_event(
+            task_id,
+            AGENT_ORCHESTRATOR,
+            SUBJECTS["factory.task.created"],
+            {"testCommand": ["python", "-m", "pytest", "-q"]},
+        ),
+        make_event(task_id, AGENT_PLANNER, SUBJECTS["factory.agent.started"], {"role": "planner"}),
+        make_event(
+            task_id,
+            AGENT_PLANNER,
+            SUBJECTS["factory.agent.finished"],
+            {"role": "planner", "status": "ok"},
+        ),
+        make_event(task_id, AGENT_TESTER, SUBJECTS["factory.agent.started"], {"role": "tester"}),
+        make_event(
+            task_id,
+            AGENT_TESTER,
+            SUBJECTS["factory.agent.finished"],
+            {
+                "role": "tester",
+                "status": "error",
+                "error": "Reached maximum number of turns (20) (exit code: 1)",
+            },
+        ),
+        make_event(
+            task_id,
+            AGENT_ORCHESTRATOR,
+            SUBJECTS["factory.agent.finished"],
+            {"role": "tester", "status": "crash", "output": "tester exit 1"},
+        ),
+        make_event(
+            task_id,
+            AGENT_ORCHESTRATOR,
+            SUBJECTS["factory.gate.rejected"],
+            {"reason": "tester exit 1"},
+        ),
+        make_event(
+            task_id,
+            AGENT_ORCHESTRATOR,
+            SUBJECTS["factory.task.completed"],
+            {"gate": "rejected", "review": "missing", "reason": "tester exit 1"},
+        ),
+    ]
+    for event in events:
+        index.ingest(event)
+    return index, task_id
+
+
+def test_completion_reason_shows_failed_stage_and_skipped_stages():
+    index, task_id = _tester_crash_index()
+    page = TestClient(create_app(index=index)).get(f"/tasks/{task_id}").text
+    assert "Completion reason" in page
+    assert "Reason: tester exit 1" in page
+    assert "Reached maximum number of turns (20)" in page
+    assert "Builder: not started." in page
+    assert "Gate: no verifier process" in page
+    assert "Reviewer: not started." in page
 
 
 def test_flow_fragment_is_self_contained(tmp_path: Path):

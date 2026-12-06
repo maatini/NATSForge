@@ -41,7 +41,7 @@
   {% if view.outcome.reason %}
   <details class="result-detail">
     <summary>Completion reason</summary>
-    <pre>{{ view.outcome.reason }}</pre>
+    <pre>{{ view.outcome.reason_detail or view.outcome.reason }}</pre>
   </details>
   {% endif %}
 </div>
