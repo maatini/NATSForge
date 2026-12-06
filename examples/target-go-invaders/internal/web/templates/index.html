@@ -1,0 +1,44 @@
+{{define "index"}}<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Space Invaders</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="https://unpkg.com/htmx.org@1.9.12" crossorigin="anonymous"></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="masthead">
+      <h1>Space Invaders</h1>
+      <p class="hint">Steuerung: ← / → oder A / D bewegen &middot; Leertaste oder ↑ schießen</p>
+    </header>
+
+    {{template "board" .}}
+  </main>
+
+  <!--
+    Hidden keyboard bridges. HTMX listens on the body and turns key events into
+    small POSTs; the game itself never runs in the browser.
+  -->
+  <div id="key-handlers" aria-hidden="true">
+    <div hx-post="/input/left-start"
+         hx-trigger="keydown[key=='ArrowLeft'||key=='a'||key=='A'] from:body"
+         hx-swap="none"></div>
+    <div hx-post="/input/left-stop"
+         hx-trigger="keyup[key=='ArrowLeft'||key=='a'||key=='A'] from:body"
+         hx-swap="none"></div>
+    <div hx-post="/input/right-start"
+         hx-trigger="keydown[key=='ArrowRight'||key=='d'||key=='D'] from:body"
+         hx-swap="none"></div>
+    <div hx-post="/input/right-stop"
+         hx-trigger="keyup[key=='ArrowRight'||key=='d'||key=='D'] from:body"
+         hx-swap="none"></div>
+    <div hx-post="/input/fire"
+         hx-trigger="keydown[key==' '||key=='ArrowUp'||key=='w'||key=='W'] from:body"
+         hx-swap="none"></div>
+  </div>
+</body>
+</html>
+{{end}}
