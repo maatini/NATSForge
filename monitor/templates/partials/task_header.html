@@ -1,0 +1,14 @@
+<h1>{{ summary.ticket_name or ("Task " ~ summary.task_id[:8]) }}</h1>
+<p class="badges" id="task-summary"
+   data-task-id="{{ task_id }}"
+   {% if not run_completed %}hx-get="/tasks/{{ task_id }}/summary"
+   hx-trigger="every 2s"
+   hx-swap="outerHTML"{% endif %}>
+  <span class="badge stage-{{ summary.stage }}">{{ summary.stage }}{% if summary.attempt > 1 %} · attempt {{ summary.attempt }}{% endif %}</span>
+  <span class="badge gate-{{ summary.gate }}">gate {{ summary.gate }}</span>
+  <span class="badge review-{{ summary.review }}">review {{ summary.review }}</span>
+  <span class="badge {{ 'gate-passed' if summary.merge_allowed else 'gate-rejected' }}">merge {{ 'allowed' if summary.merge_allowed else 'blocked' }}</span>
+  <span class="badge">repairs {{ summary.repairs }}</span>
+  <span class="badge">{{ summary.event_count }} events</span>
+  {% if summary.duration_s is not none %}<span class="badge">{{ format_duration(summary.duration_s) }}</span>{% endif %}
+</p>

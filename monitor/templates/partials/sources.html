@@ -1,0 +1,21 @@
+<section class="sidecars" id="sources"
+         data-task-id="{{ task_id }}"
+         {% if not run_completed %}hx-get="/tasks/{{ task_id }}/sources"
+         hx-trigger="every 2s"
+         hx-swap="outerHTML"{% endif %}>
+  <h2>Sources</h2>
+  <details id="ticket-text">
+    <summary>Ticket</summary>
+    {% if ticket %}<pre>{{ ticket }}</pre>{% else %}<p>file not found</p>{% endif %}
+  </details>
+  <details id="plan-text">
+    <summary>Plan</summary>
+    {% if plan %}<pre>{{ plan }}</pre>{% else %}<p>file not found</p>{% endif %}
+  </details>
+  {% if has_research or research %}
+  <details id="research-text">
+    <summary>Research</summary>
+    {% if research %}<pre>{{ research }}</pre>{% else %}<p>file not found</p>{% endif %}
+  </details>
+  {% endif %}
+</section>

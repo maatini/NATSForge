@@ -128,6 +128,19 @@ def create_app(
         flow = build_flow(idx.events(task_id), worktree_root=root)
         return flow_view(flow)
 
+    def _completed(events: list[dict]) -> bool:
+        return any(event.get("type") == "factory.task.completed" for event in events)
+
+    def _sidecars(events: list[dict]) -> dict:
+        has_research = any(event.get("type") == "factory.research.published" for event in events)
+        return {
+            "ticket": read_sidecar("ticket", events, root),
+            "plan": read_sidecar("plan", events, root),
+            "research": read_sidecar("research", events, root) if has_research else None,
+            "has_research": has_research,
+            "run_completed": _completed(events),
+        }
+
     @app.get("/", response_class=HTMLResponse)
     async def home(request: Request) -> HTMLResponse:
         return templates.TemplateResponse(
@@ -155,7 +168,6 @@ def create_app(
             )
         events = idx.events(task_id)
         summary = idx.summary(task_id)
-        has_research = any(event.get("type") == "factory.research.published" for event in events)
         return templates.TemplateResponse(
             request,
             "task.html",
@@ -164,10 +176,7 @@ def create_app(
                 events=events,
                 view=_flow(task_id),
                 task_id=task_id,
-                ticket=read_sidecar("ticket", events, root),
-                plan=read_sidecar("plan", events, root),
-                research=read_sidecar("research", events, root) if has_research else None,
-                has_research=has_research,
+                **_sidecars(events),
             ),
         )
 
@@ -179,6 +188,31 @@ def create_app(
             request,
             "partials/flow.html",
             _ctx(view=_flow(task_id), task_id=task_id),
+        )
+
+    @app.get("/tasks/{task_id}/summary", response_class=HTMLResponse)
+    async def task_summary(request: Request, task_id: str) -> HTMLResponse:
+        if not idx.known(task_id):
+            return HTMLResponse("not found", status_code=404)
+        events = idx.events(task_id)
+        return templates.TemplateResponse(
+            request,
+            "partials/task_header.html",
+            _ctx(
+                summary=idx.summary(task_id),
+                task_id=task_id,
+                run_completed=_completed(events),
+            ),
+        )
+
+    @app.get("/tasks/{task_id}/sources", response_class=HTMLResponse)
+    async def task_sources(request: Request, task_id: str) -> HTMLResponse:
+        if not idx.known(task_id):
+            return HTMLResponse("not found", status_code=404)
+        return templates.TemplateResponse(
+            request,
+            "partials/sources.html",
+            _ctx(task_id=task_id, **_sidecars(idx.events(task_id))),
         )
 
     @app.get("/tasks/{task_id}/events", response_class=HTMLResponse)

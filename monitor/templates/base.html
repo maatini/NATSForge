@@ -73,6 +73,22 @@
         restoreOpenStages();
       }
     });
+    document.body.addEventListener('htmx:sseClose', function (event) {
+      if (!event.detail || event.detail.type !== 'message') return;
+      // The run is complete: polling stops, so fetch the final state once.
+      [['flow', 'flow'], ['sources', 'sources'], ['task-summary', 'summary']].forEach(function (pair) {
+        var el = document.getElementById(pair[0]);
+        var taskId = el && el.getAttribute('data-task-id');
+        if (!taskId) return;
+        htmx.ajax('GET', '/tasks/' + taskId + '/' + pair[1], {target: el, swap: 'outerHTML'});
+      });
+    });
+    function syncEventCount() {
+      var count = document.querySelector('[data-event-count]');
+      var log = document.getElementById('event-log');
+      if (count && log) count.textContent = log.querySelectorAll('tr').length;
+    }
+    document.body.addEventListener('htmx:sseMessage', syncEventCount);
     restoreOpenStages();
   </script>
 </body>

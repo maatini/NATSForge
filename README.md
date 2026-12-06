@@ -192,7 +192,7 @@ Die Detailseite zeigt zusätzlich eine abgeleitete Stufen-Historie statt nur ein
 | Artifacts | Pfad, Diff-Größe und Diff-Hash jeder Dateiänderung |
 | Result | Status, Gate-/Review-Entscheidung und den vollständigen Begründungstext |
 
-Darüber stehen Lauf-Kontext (Ticket, Repo, Worktree, Sidecar) mit Pfad-Geltungsbereich (`outside worktree`, `git worktree`, `sidecar (inside worktree)`) und eine Kopier-Schaltfläche. Während ein Task läuft, aktualisiert sich der Stufenblock alle zwei Sekunden; nach `factory.task.completed` hört das Polling auf. Die rohe Event-Tabelle bleibt darunter aufklappbar und ist weiterhin die unveränderte Grundwahrheit.
+Darüber stehen Lauf-Kontext (Ticket, Repo, Worktree, Sidecar) mit Pfad-Geltungsbereich (`outside worktree`, `git worktree`, `sidecar (inside worktree)`) und eine Kopier-Schaltfläche. Während ein Task läuft, aktualisieren sich Stufenblock und Quellen (Ticket, Plan, Research) alle zwei Sekunden; nach `factory.task.completed` holt die Seite den Endstand einmalig und hört dann auf zu pollen. Die rohe Event-Tabelle bleibt darunter aufklappbar und ist weiterhin die unveränderte Grundwahrheit.
 
 Beispiel-Replay:
 

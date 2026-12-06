@@ -2,40 +2,15 @@
 {% block title %}{{ summary.ticket_name or summary.task_id }}{% endblock %}
 {% block content %}
 <p><a href="/">All tasks</a></p>
-<h1>{{ summary.ticket_name or ("Task " ~ summary.task_id[:8]) }}</h1>
-<p class="badges">
-  <span class="badge stage-{{ summary.stage }}">{{ summary.stage }}{% if summary.attempt > 1 %} · attempt {{ summary.attempt }}{% endif %}</span>
-  <span class="badge gate-{{ summary.gate }}">gate {{ summary.gate }}</span>
-  <span class="badge review-{{ summary.review }}">review {{ summary.review }}</span>
-  <span class="badge {{ 'gate-passed' if summary.merge_allowed else 'gate-rejected' }}">merge {{ 'allowed' if summary.merge_allowed else 'blocked' }}</span>
-  <span class="badge">repairs {{ summary.repairs }}</span>
-  <span class="badge">{{ summary.event_count }} events</span>
-  {% if summary.duration_s is not none %}<span class="badge">{{ format_duration(summary.duration_s) }}</span>{% endif %}
-</p>
+{% include "partials/task_header.html" %}
 
 {% include "partials/run_context.html" %}
 {% include "partials/flow.html" %}
 
-<section class="sidecars">
-  <h2>Sources</h2>
-  <details id="ticket-text">
-    <summary>Ticket</summary>
-    {% if ticket %}<pre>{{ ticket }}</pre>{% else %}<p>file not found</p>{% endif %}
-  </details>
-  <details id="plan-text">
-    <summary>Plan</summary>
-    {% if plan %}<pre>{{ plan }}</pre>{% else %}<p>file not found</p>{% endif %}
-  </details>
-  {% if has_research %}
-  <details id="research-text">
-    <summary>Research</summary>
-    {% if research %}<pre>{{ research }}</pre>{% else %}<p>file not found</p>{% endif %}
-  </details>
-  {% endif %}
-</section>
+{% include "partials/sources.html" %}
 
 <details class="raw-events">
-  <summary>Raw events ({{ events|length }})</summary>
+  <summary>Raw events (<span data-event-count>{{ events|length }}</span>)</summary>
   <div class="table-scroll">
   <table class="events">
     <thead>

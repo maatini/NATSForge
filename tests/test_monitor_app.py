@@ -33,6 +33,8 @@ def test_html_routes_are_async():
         "/",
         "/partials/tasks",
         "/tasks/{task_id}",
+        "/tasks/{task_id}/summary",
+        "/tasks/{task_id}/sources",
         "/tasks/{task_id}/events",
     }
     found = {route.path: route.endpoint for route in app.routes if getattr(route, "path", None) in wanted}
@@ -174,6 +176,108 @@ def test_detail_missing_plan_hint(tmp_path: Path):
     )
     client = TestClient(create_app(index=index, worktree_root=worktree_root))
     assert "file not found" in client.get(f"/tasks/{task_id}").text
+
+
+def test_summary_partial_tracks_events_and_stops_after_completion(tmp_path: Path):
+    index = EventIndex()
+    task_id = "summary-live"
+    index.ingest(make_event(task_id, AGENT_ORCHESTRATOR, SUBJECTS["factory.task.created"], {}))
+    client = TestClient(create_app(index=index, worktree_root=tmp_path))
+
+    running = client.get(f"/tasks/{task_id}/summary").text
+    assert f'hx-get="/tasks/{task_id}/summary"' in running
+    assert 'hx-trigger="every 2s"' in running
+    assert "1 events" in running
+
+    index.ingest(make_event(task_id, AGENT_PLANNER, SUBJECTS["factory.agent.started"], {"role": "planner"}))
+    running = client.get(f"/tasks/{task_id}/summary").text
+    assert "2 events" in running
+    assert "planner" in running
+
+    index.ingest(make_event(task_id, AGENT_ORCHESTRATOR, SUBJECTS["factory.task.completed"], {}))
+    done = client.get(f"/tasks/{task_id}/summary").text
+    assert f'hx-get="/tasks/{task_id}/summary"' not in done
+    assert "done" in done
+    assert "3 events" in done
+
+
+def test_summary_unknown_404():
+    assert _client().get("/tasks/nope/summary").status_code == 404
+
+
+def test_detail_syncs_raw_event_count():
+    index = EventIndex()
+    task_id = "raw-count"
+    index.ingest(make_event(task_id, AGENT_ORCHESTRATOR, SUBJECTS["factory.task.created"], {}))
+    page = _client(index).get(f"/tasks/{task_id}").text
+    assert '<span data-event-count>1</span>' in page
+    assert "htmx:sseMessage" in page
+
+
+def test_sources_partial_reloads_plan_after_publish(tmp_path: Path):
+    worktree_root = tmp_path / "worktrees"
+    task_id = "late-plan"
+    plan = worktree_root / "_meta" / task_id / "plan.md"
+    plan.parent.mkdir(parents=True)
+    plan.write_text("PLAN_ARRIVED_LATE")
+    index = EventIndex()
+    index.ingest(make_event(task_id, AGENT_ORCHESTRATOR, SUBJECTS["factory.task.created"], {}))
+    client = TestClient(create_app(index=index, worktree_root=worktree_root))
+
+    page = client.get(f"/tasks/{task_id}").text
+    assert f'hx-get="/tasks/{task_id}/sources"' in page
+    assert "PLAN_ARRIVED_LATE" not in page
+
+    index.ingest(
+        make_event(
+            task_id,
+            AGENT_PLANNER,
+            SUBJECTS["factory.plan.published"],
+            {"path": str(plan)},
+        )
+    )
+    partial = client.get(f"/tasks/{task_id}/sources").text
+    assert partial.lstrip().startswith('<section class="sidecars" id="sources"')
+    assert "PLAN_ARRIVED_LATE" in partial
+    assert f'hx-get="/tasks/{task_id}/sources"' in partial
+
+
+def test_sources_partial_adds_research_when_published(tmp_path: Path):
+    index = EventIndex()
+    task_id = "late-research"
+    index.ingest(make_event(task_id, AGENT_ORCHESTRATOR, SUBJECTS["factory.task.created"], {}))
+    client = TestClient(create_app(index=index, worktree_root=tmp_path))
+    assert ">Research<" not in client.get(f"/tasks/{task_id}/sources").text
+
+    index.ingest(
+        make_event(
+            task_id,
+            AGENT_RESEARCHER,
+            SUBJECTS["factory.research.published"],
+            {"path": str(tmp_path / "research.md")},
+        )
+    )
+    partial = client.get(f"/tasks/{task_id}/sources").text
+    assert ">Research<" in partial
+    assert "file not found" in partial
+
+
+def test_sources_stop_polling_after_completion(tmp_path: Path):
+    index = EventIndex()
+    task_id = "sources-done"
+    index.ingest(make_event(task_id, AGENT_ORCHESTRATOR, SUBJECTS["factory.task.created"], {}))
+    client = TestClient(create_app(index=index, worktree_root=tmp_path))
+    running = client.get(f"/tasks/{task_id}/sources").text
+    assert f'hx-get="/tasks/{task_id}/sources"' in running
+    assert 'hx-trigger="every 2s"' in running
+
+    index.ingest(make_event(task_id, AGENT_ORCHESTRATOR, SUBJECTS["factory.task.completed"], {}))
+    done = client.get(f"/tasks/{task_id}/sources").text
+    assert f'hx-get="/tasks/{task_id}/sources"' not in done
+
+
+def test_sources_unknown_404():
+    assert _client().get("/tasks/nope/sources").status_code == 404
 
 
 def test_research_block_omitted_without_event(tmp_path: Path):
