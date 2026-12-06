@@ -63,7 +63,10 @@ Der Builder darf nur in seinem Worktree schreiben. Bash außerhalb dieser Kopie 
 Du brauchst:
 
 - [mise](https://mise.jdx.dev/) (legt Python 3.11 und die venv an)
-- `nats-server` mit JetStream (`brew install nats-server`)
+- `git` (Worktrees und Diffs)
+- Docker mit Compose v2 (`docker compose`; `--wait` braucht v2.17 oder neuer) **oder** `nats-server` mit JetStream
+
+Das Projekt läuft auf Linux, macOS und Windows. Pfade, venv und Tasks kommen aus `mise.toml`; es gibt keine Homebrew- oder macOS-Pflicht.
 
 ### 1. Projekt einrichten
 
@@ -74,15 +77,29 @@ mise trust
 mise install
 mise run install          # uv pip install -r requirements.txt
 cp .env.example .env
+mise run doctor           # prüft Python, git, Docker/nats-server
 ```
+
+Unter Windows kopierst du stattdessen mit `copy .env.example .env` (cmd) oder `Copy-Item .env.example .env` (PowerShell).
 
 ### 2. NATS starten
 
-In einem eigenen Terminal:
+NATS läuft als Docker-Container. Die Compose-Datei `compose.yaml` pinnt das Image, aktiviert JetStream und wartet auf den Healthcheck:
 
 ```bash
-mise run nats
-# entspricht: nats-server -js -m 8222
+mise run nats          # docker compose up -d --wait
+mise run nats:status   # Container und Health
+mise run nats:logs     # Logs folgen
+mise run nats:down     # stoppen
+mise run nats:reset    # stoppen und JetStream-Volume löschen
+```
+
+Der Container bindet nur `127.0.0.1` (4222 NATS, 8222 Monitoring). Die JetStream-Daten liegen im benannten Volume `natsforge_jetstream`. Docker Desktop, Docker Engine unter Linux und WSL2 verhalten sich gleich.
+
+Ohne Docker geht der Host-Server weiterhin:
+
+```bash
+mise run nats:native   # nats-server -js -m 8222 -sd .nats-store
 ```
 
 JetStream muss an sein. Fehlt der Stream `FACTORY`, legt der Orchestrator ihn an (Limits-Retention, 7 Tage, max. 10.000 Messages, Subject `factory.>`).
@@ -91,7 +108,7 @@ JetStream muss an sein. Fehlt der Stream `FACTORY`, legt der Orchestrator ihn an
 
 Das Zielprojekt ist `examples/target`. Dort fehlt `add()`. Das Sample-Ticket verlangt `add(a, b)` plus einen Test.
 
-Wie die Fabrik ein Ziel testet, steht in `factory.toml` im Repo-Root: `[gate].command` ist eine argv-Liste (ohne Shell), `[tester].write_roots` sind die erlaubten Schreibpfade. Fehlt die Datei, gilt der Python-Default: `python -m pytest -q`, grün bei Exit `0` und `5`, Writes nur unter `tests/`. Ein zweites Zielprojekt zeigt den Go-Pfad: [examples/target-go](examples/target-go) mit [examples/sample_ticket_go.md](examples/sample_ticket_go.md). Die Fabrik-Suite selbst braucht kein Go.
+Wie die Fabrik ein Ziel testet, steht in `factory.toml` im Repo-Root: `[gate].command` ist eine argv-Liste (ohne Shell), `[tester].write_roots` sind die erlaubten Schreibpfade. Fehlt die Datei, gilt der Python-Default: `python -m pytest -q`, grün bei Exit `0` und `5`, Writes nur unter `tests/`. Ein zweites Zielprojekt zeigt den Go-Pfad: [examples/target-go](examples/target-go) mit [examples/sample_ticket_go.md](examples/sample_ticket_go.md). Die Fabrik-Suite selbst braucht kein Go. Der Java-Pfad liegt in [examples/target-spring](examples/target-spring) (Java 17, Maven) mit [examples/sample_ticket_spring_boot.md](examples/sample_ticket_spring_boot.md) und [examples/sample_ticket_spring_boot_diagonal_sequences.md](examples/sample_ticket_spring_boot_diagonal_sequences.md); dafür muss `mvn` im PATH liegen.
 
 Ohne API-Key, mit den mitgelieferten Fake-Agenten (gleiche Events, gleiche Gate-Logik, kein Sprachmodell):
 
@@ -153,6 +170,8 @@ python -m monitor.cli --task-id <taskId>
 python -m monitor.cli --task-id <taskId> --live     # Replay, dann Follow bis factory.task.completed
 python -m monitor.cli --task-id <taskId> --json
 ```
+
+Kurzform über mise: `mise run monitor -- --task-id <taskId> [--live]`.
 
 Dieselbe Event-Kette im Browser, localhost only:
 
@@ -271,7 +290,38 @@ mise run test
 # python -m pytest tests/ -q
 ```
 
-Die Suite startet für Integrationsfälle einen eigenen `nats-server -js` auf einem freien Port. Ein laufender NATS auf 4222 ist dafür nicht nötig.
+Die Suite startet für Integrationsfälle einen eigenen NATS auf einem freien Port. Ein laufender NATS auf 4222 ist dafür nicht nötig, und der Dev-Container aus `mise run nats` bleibt unberührt. Liegt `nats-server` im PATH, nutzt sie den Host-Prozess. Sonst startet sie `nats:2.11-alpine` in einem temporären Container — beim ersten Docker-Lauf wird das Image einmalig geladen — und leert den Stream `FACTORY` vor jedem Test.
+
+Das Backend erzwingst du mit `NATS_TEST_BACKEND=native` oder `NATS_TEST_BACKEND=docker`; ein anderes Image setzt `NATS_TEST_IMAGE`. Unter PowerShell lautet die Zeile `$env:NATS_TEST_BACKEND="docker"; mise run test`.
+
+## Plattformen
+
+| Host | Empfohlen |
+| --- | --- |
+| Linux | Docker Engine mit Compose-Plugin (oder `nats-server`) |
+| macOS | Docker Desktop, Colima oder `nats-server` |
+| Windows | Docker Desktop mit WSL2-Backend, mise und git nativ; alternativ WSL2 |
+
+`mise run doctor` prüft Python, git und das NATS-Backend und nennt den passenden Startbefehl.
+
+## mise-Tasks
+
+Alle Einstiegspunkte laufen über `mise run <task>` und verhalten sich auf Linux, macOS und Windows gleich.
+
+| Task | Was er tut |
+| --- | --- |
+| `install` (Alias `i`) | Python-Abhängigkeiten in die venv installieren |
+| `doctor` | Python, git, Docker/Compose und das NATS-Backend prüfen |
+| `nats` | NATS mit JetStream als Docker-Container starten, bis der Healthcheck grün ist |
+| `nats:status` | Container-Status und Health anzeigen |
+| `nats:logs` | Den Container-Logs folgen |
+| `nats:down` | Container stoppen, JetStream-Volume behalten |
+| `nats:reset` | Container stoppen und JetStream-Volume löschen |
+| `nats:native` | Host-`nats-server` als Fallback ohne Docker |
+| `test` | Fabrik-Suite ausführen (`pytest tests/ -q`) |
+| `run` | Sample-Ticket durch die Pipeline schicken |
+| `monitor` | Event-Kette in der Konsole, z. B. `mise run monitor -- --task-id <id>` |
+| `ui` | Monitor-UI auf `127.0.0.1:8765` starten |
 
 ## Projektstruktur
 
@@ -285,6 +335,9 @@ Die Suite startet für Integrationsfälle einen eigenen `nats-server -js` auf ei
 │   ├── diagram-events.svg
 │   └── superpowers/specs/    # Design-Lock
 ├── mise.toml                 # Python 3.11, venv, Tasks
+├── compose.yaml              # NATS JetStream als Docker-Container
+├── scripts/
+│   └── doctor.py             # Host-Voraussetzungen prüfen
 ├── requirements.txt
 ├── .env.example
 ├── orchestrator/
@@ -303,6 +356,7 @@ Die Suite startet für Integrationsfälle einen eigenen `nats-server -js` auf ei
 ├── monitor/
 │   ├── cli.py                # replay + --live
 │   ├── app.py                # HTMX UI (mise run ui)
+│   ├── serve.py              # plattformneutraler UI-Start
 │   ├── index.py              # Stream-Projektion
 │   ├── status.py             # Stage/Gate/Review aus Events
 │   └── sidecars.py           # Ticket/Plan/Research, sandboxed
@@ -310,8 +364,11 @@ Die Suite startet für Integrationsfälle einen eigenen `nats-server -js` auf ei
 └── examples/
     ├── sample_ticket.md
     ├── sample_ticket_go.md
+    ├── sample_ticket_spring_boot.md
+    ├── sample_ticket_spring_boot_diagonal_sequences.md
     ├── target/               # Mini-Projekt für den Demo-Lauf
-    └── target-go/            # Go-Sample mit factory.toml
+    ├── target-go/            # Go-Sample mit factory.toml
+    └── target-spring/        # Java-17-Sample mit factory.toml
 ```
 
 ## License

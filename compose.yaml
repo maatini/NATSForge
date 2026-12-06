@@ -1,0 +1,31 @@
+# NATS JetStream for local development and tests.
+#
+# Start:  mise run nats
+# Stop:   mise run nats:down
+# Reset:  mise run nats:reset
+#
+# The server listens on 127.0.0.1 only. JetStream data lives in the
+# named volume `jetstream`, so it works the same on Linux, macOS, and
+# Windows (Docker Desktop or WSL).
+
+name: natsforge
+
+services:
+  nats:
+    image: nats:2.11-alpine
+    command: ["-js", "-m", "8222", "-sd", "/data"]
+    ports:
+      - "127.0.0.1:4222:4222"
+      - "127.0.0.1:8222:8222"
+    volumes:
+      - jetstream:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8222/healthz"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+      start_period: 2s
+    restart: unless-stopped
+
+volumes:
+  jetstream:
