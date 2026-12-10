@@ -730,8 +730,8 @@ def _stepper(flow: Flow, cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
     to the last card of its role.
     """
     by_role: dict[str, dict[str, Any]] = {}
-    for card in cards:
-        by_role[str(card["role"]).lower()] = card
+    for entry in cards:
+        by_role[str(entry["role"]).lower()] = entry
     steps: list[dict[str, Any]] = []
 
     def add(label: str, card: dict[str, Any] | None, status: str) -> None:
