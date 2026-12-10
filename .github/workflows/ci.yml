@@ -36,9 +36,6 @@ jobs:
       - name: Fast tests with coverage floor
         run: python -m pytest tests/ -q -m "not integration" --cov --cov-fail-under=70
 
-      - name: Example tests (Reversi)
-        run: python -m pytest examples/target-reversi/tests -q
-
   integration:
     name: Integration tests (live NATS)
     runs-on: ubuntu-latest

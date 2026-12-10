@@ -145,11 +145,9 @@ JetStream muss an sein. Fehlt der Stream `FACTORY`, legt der Orchestrator ihn an
 
 Das Zielprojekt ist `examples/target`. Dort fehlt `add()`. Das Sample-Ticket verlangt `add(a, b)` plus einen Test.
 
-Wie die Fabrik ein Ziel testet, steht in `factory.toml` im Repo-Root: `[gate].command` ist eine argv-Liste (ohne Shell), `[tester].write_roots` sind die erlaubten Schreibpfade. Fehlt die Datei, gilt der Python-Default: `python -m pytest -q`, Gate grün nur bei Exit `0`, Tester-RED behandelt `0` und `5` (keine Tests gesammelt) als schon grün, Writes nur unter `tests/`. Weitere Beispielprojekte — gleiche Pipeline, anderes Ziel:
+Wie die Fabrik ein Ziel testet, steht in `factory.toml` im Repo-Root: `[gate].command` ist eine argv-Liste (ohne Shell), `[tester].write_roots` sind die erlaubten Schreibpfade. Fehlt die Datei, gilt der Python-Default: `python -m pytest -q`, Gate grün nur bei Exit `0`, Tester-RED behandelt `0` und `5` (keine Tests gesammelt) als schon grün, Writes nur unter `tests/`. Weiteres Beispielprojekt — gleiche Pipeline, anderes Ziel:
 
-- **Go:** [examples/target-go](examples/target-go) mit [examples/sample_ticket_go.md](examples/sample_ticket_go.md). Die Fabrik-Suite selbst braucht kein Go.
-- **Java/Spring** (Java 17, Maven; `mvn` muss im PATH liegen): [examples/target-spring](examples/target-spring) mit [examples/sample_ticket_spring_boot.md](examples/sample_ticket_spring_boot.md) und [examples/sample_ticket_spring_boot_diagonal_sequences.md](examples/sample_ticket_spring_boot_diagonal_sequences.md).
-- **Reversi** (spielbare Web-App in Python): [examples/target-reversi](examples/target-reversi) mit [examples/sample_ticket_reversi.md](examples/sample_ticket_reversi.md).
+- **Go:** [examples/invaders-go](examples/invaders-go) mit [examples/go-invaders.md](examples/go-invaders.md). Die Fabrik-Suite selbst braucht kein Go.
 
 Ohne API-Key, mit den mitgelieferten Fake-Agenten (gleiche Events, gleiche Gate-Logik, kein Sprachmodell):
 
@@ -579,17 +577,14 @@ Alle Einstiegspunkte laufen über `mise run <task>` und verhalten sich auf Linux
 │   └── templates/            # Jinja2-Templates (HTMX-Seiten)
 ├── tests/fakes/              # Fake-Agenten für den Demo-Lauf
 └── examples/
-    ├── go-invaders.md          # Ticket für das Go-Spiel (target-go-invaders)
+    ├── go-invaders.md          # Ticket für das Go-Spiel (invaders-go)
     ├── sample_ticket.md
     ├── sample_ticket_go.md
     ├── sample_ticket_spring_boot.md
     ├── sample_ticket_spring_boot_diagonal_sequences.md
     ├── sample_ticket_reversi.md
     ├── target/               # Mini-Projekt für den Demo-Lauf
-    ├── target-go/            # Go-Sample mit factory.toml
-    ├── target-go-invaders/   # spielbares Go-Web-Spiel mit factory.toml
-    ├── target-spring/        # Java-17-Sample mit factory.toml
-    └── target-reversi/       # Reversi-Web-App (Python/Flask)
+    └── invaders-go/          # Go-Sample mit factory.toml (Space Invaders)
 ```
 
 </details>
