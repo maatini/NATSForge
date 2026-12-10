@@ -60,6 +60,8 @@ Planner, Tester und Builder kennen das Ticket. Gate und Reviewer bekommen es nic
 
 Der Builder darf nur in seinem Worktree schreiben. `Write`/`Edit` und cwd-Checks sowie Bash-Regex sind Prozess-Policy, keine OS-Sandbox: Host-Bash kann weiterhin außerhalb schreiben und das Netz nutzen. `git commit`, `git push` und `git merge` sind im Builder-Bash gesperrt. Der Tester darf nur unter den `write_roots` aus `factory.toml` schreiben (Default `tests/`); der Builder darf diese Dateien danach nicht mehr per `Write`/`Edit` ändern. Plan und Research liegen neben dem Worktree, nicht darin. Der Reviewer hat kein Bash; `Read`/`Glob`/`Grep` sind auf den Worktree begrenzt. Threat Model: [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md).
 
+> **Spickzettel zum Ausdrucken:** [UI-Nutzung + MISE-Umgebung — PDF](docs/cheatsheet.pdf) · [HTML](docs/cheatsheet.html) (Monitor-UI, `mise run`-Tasks, Ports, Stolperfallen) und [Projekt-Verwendung — PDF](docs/cheatsheet-verwendung.pdf) · [HTML](docs/cheatsheet-verwendung.html) (Projekt initialisieren, Folgetickets anlegen, Fortschritt verfolgen, harte Regeln).
+
 ## Dein erster Lauf
 
 Du brauchst:
