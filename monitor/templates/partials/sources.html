@@ -1,21 +1,27 @@
 <section class="sidecars" id="sources"
          data-task-id="{{ task_id }}"
          {% if not run_completed %}hx-get="/tasks/{{ task_id }}/sources"
-         hx-trigger="every 2s"
+         hx-trigger="every 2s [document.visibilityState==='visible']"
          hx-swap="outerHTML"{% endif %}>
   <h2>Sources</h2>
   <details id="ticket-text">
-    <summary>Ticket</summary>
-    {% if ticket %}<pre>{{ ticket }}</pre>{% else %}<p>file not found</p>{% endif %}
+    <summary>Ticket{% if ticket %} ({{ ticket.splitlines()|length }} lines) <button class="copy" type="button" data-copy-target="ticket-src">copy text</button>{% endif %}</summary>
+    {% if ticket %}
+    <pre id="ticket-src" class="src-lines">{% for line in ticket.splitlines() %}<span class="src-line">{{ line or ' ' }}</span>{% endfor %}</pre>
+    {% else %}<p>file not found</p>{% endif %}
   </details>
   <details id="plan-text">
-    <summary>Plan</summary>
-    {% if plan %}<pre>{{ plan }}</pre>{% else %}<p>file not found</p>{% endif %}
+    <summary>Plan{% if plan %} ({{ plan.splitlines()|length }} lines) <button class="copy" type="button" data-copy-target="plan-src">copy text</button>{% endif %}</summary>
+    {% if plan %}
+    <pre id="plan-src" class="src-lines">{% for line in plan.splitlines() %}<span class="src-line">{{ line or ' ' }}</span>{% endfor %}</pre>
+    {% else %}<p>file not found</p>{% endif %}
   </details>
   {% if has_research or research %}
   <details id="research-text">
-    <summary>Research</summary>
-    {% if research %}<pre>{{ research }}</pre>{% else %}<p>file not found</p>{% endif %}
+    <summary>Research{% if research %} ({{ research.splitlines()|length }} lines) <button class="copy" type="button" data-copy-target="research-src">copy text</button>{% endif %}</summary>
+    {% if research %}
+    <pre id="research-src" class="src-lines">{% for line in research.splitlines() %}<span class="src-line">{{ line or ' ' }}</span>{% endfor %}</pre>
+    {% else %}<p>file not found</p>{% endif %}
   </details>
   {% endif %}
 </section>

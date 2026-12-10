@@ -1,11 +1,12 @@
 <section class="changes" id="changes"
          data-task-id="{{ task_id }}"
          {% if not completed %}hx-get="/tasks/{{ task_id }}/changes"
-         hx-trigger="every 2s"
+         hx-trigger="every 2s [document.visibilityState==='visible']"
          hx-swap="outerHTML"{% endif %}>
   <div class="changes-head">
     <h2>Changes &amp; apply</h2>
-    <span class="muted">{{ file_count }} files · gate {{ gate }} · review {{ review }}</span>
+    <span class="muted">{{ file_count }} files{% if additions or deletions %} · <span class="diff-add-count">+{{ additions }}</span> <span class="diff-del-count">−{{ deletions }}</span>{% endif %} · gate {{ gate }} · review {{ review }}</span>
+    {% if not completed %}<span class="muted updated" data-updated>updated {{ now_clock }}</span>{% endif %}
   </div>
 
   {% if result_message %}
@@ -19,18 +20,45 @@
   <p class="muted">Worktree <code>{{ worktree }}</code></p>
   {% endif %}
 
+  {% if completed and checklist %}
+  <ul class="checklist" aria-label="Apply preconditions">
+    {% for item in checklist %}
+    <li class="{{ 'ok' if item.ok else 'fail' }}">
+      <span aria-hidden="true">{{ '✓' if item.ok else '✗' }}</span>
+      <span>{{ item.label }}</span>
+      <span class="muted" title="{{ item.detail }}">{{ item.detail }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+
   {% if not files %}
   <p class="muted">No worktree changes found.</p>
   {% else %}
+  <div class="diff-tools">
+    <button class="button" type="button" data-expand-all>Expand all</button>
+    <button class="button" type="button" data-collapse-all>Collapse all</button>
+    <label class="check">
+      <input type="checkbox" data-wrap-toggle>
+      <span>no soft-wrap</span>
+    </label>
+  </div>
   <div class="file-list">
     {% for file in files %}
     <details class="file-diff">
       <summary>
         <span class="badge action-{{ file.action }}">{{ file.action }}</span>
         <code>{{ file.path }}</code>
+        {% if file.additions or file.deletions %}<span class="diff-add-count">+{{ file.additions }}</span><span class="diff-del-count">−{{ file.deletions }}</span>{% endif %}
         <span class="muted">{{ file.bytes }} B</span>
       </summary>
-      <pre>{{ file.diff }}</pre>
+      <div class="diff">
+        {% for line in file.diff_lines %}
+        <div class="diff-line kind-{{ line.kind }}">{{ line.text or ' ' }}</div>
+        {% else %}
+        <div class="diff-line kind-ctx"> </div>
+        {% endfor %}
+      </div>
     </details>
     {% endfor %}
   </div>

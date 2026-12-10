@@ -31,6 +31,13 @@ SINCE_LABELS = {
     "7d": "last 7 days",
     "30d": "last 30 days",
 }
+SORT_LABELS = {
+    "newest": "newest first",
+    "oldest": "oldest first",
+    "longest": "longest running",
+}
+# Active tasks older than this surface in the attention inbox.
+LONG_RUNNING_S = 15 * 60
 _SINCE_WINDOWS = {
     "24h": timedelta(hours=24),
     "7d": timedelta(days=7),
@@ -44,6 +51,7 @@ class TaskQuery:
     repo: str = ""
     since: str = "all"
     q: str = ""
+    sort: str = "newest"
 
     @classmethod
     def from_mapping(cls, values: Mapping[str, str]) -> "TaskQuery":
@@ -53,11 +61,15 @@ class TaskQuery:
         since = str(values.get("since") or "all").strip().lower()
         if since not in SINCE_LABELS:
             since = "all"
+        sort = str(values.get("sort") or "newest").strip().lower()
+        if sort not in SORT_LABELS:
+            sort = "newest"
         return cls(
             status=status,
             repo=str(values.get("repo") or "").strip(),
             since=since,
             q=str(values.get("q") or "").strip(),
+            sort=sort,
         )
 
     def params(self, **overrides: str) -> dict[str, str]:
@@ -66,9 +78,14 @@ class TaskQuery:
             "repo": self.repo,
             "since": self.since,
             "q": self.q,
+            "sort": self.sort,
         }
         values.update(overrides)
-        return {key: value for key, value in values.items() if value and value != "all"}
+        return {
+            key: value
+            for key, value in values.items()
+            if value and value not in ("all", "newest")
+        }
 
 
 def task_status(task: TaskSummary) -> str:
@@ -142,7 +159,18 @@ def dashboard_view(
         and _matches_time(task, query.since, now)
         and _matches_text(task, query.q)
     ]
-    scoped.sort(key=lambda item: item.created_at or "", reverse=True)
+    if query.sort == "oldest":
+        scoped.sort(key=lambda item: item.created_at or "")
+    elif query.sort == "longest":
+        scoped.sort(
+            key=lambda item: (
+                item.duration_s if item.duration_s is not None else -1.0,
+                item.created_at or "",
+            ),
+            reverse=True,
+        )
+    else:
+        scoped.sort(key=lambda item: item.created_at or "", reverse=True)
 
     counts = Counter(task_status(task) for task in scoped)
     counts["all"] = len(scoped)
@@ -194,13 +222,51 @@ def dashboard_view(
         }
         for key, label in SINCE_LABELS.items()
     ]
+    sort_options = [
+        {
+            "key": key,
+            "label": label,
+            "active": key == query.sort,
+            "href": "/?" + urlencode(query.params(sort=key)),
+        }
+        for key, label in SORT_LABELS.items()
+    ]
+
+    def _age_s(task: TaskSummary) -> float | None:
+        created = parse_timestamp(task.created_at)
+        if created is None:
+            return None
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        return (now - created).total_seconds()
+
+    inbox_human = [
+        task for task in scoped if task_status(task) == "human"
+    ][:5]
+    inbox_long = [
+        task
+        for task in scoped
+        if task_status(task) == "active"
+        and ((_age_s(task) or 0) >= LONG_RUNNING_S or (task.duration_s or 0) >= LONG_RUNNING_S)
+    ][:5]
+    inbox_failed = [
+        task for task in scoped if task_status(task) == "failed"
+    ][:5]
+    inbox = {
+        "human": inbox_human,
+        "long_running": inbox_long,
+        "failed": inbox_failed,
+        "total": len(inbox_human) + len(inbox_long) + len(inbox_failed),
+    }
     return {
         "tasks": selected,
         "query": query,
         "counts": dict(counts),
         "status_options": status_options,
         "since_options": since_options,
+        "sort_options": sort_options,
         "failures": failures,
+        "inbox": inbox,
         "repos": repos,
         "total": len(scoped),
         "unfiltered": not (query.repo or query.q or query.since != "all" or query.status != "all"),

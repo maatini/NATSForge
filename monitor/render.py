@@ -23,6 +23,7 @@ from monitor.flow import (
     format_clock,
     format_count,
     format_duration,
+    parse_timestamp,
     path_scope,
     shorten_path,
     shrink_in_text,
@@ -701,13 +702,95 @@ def _completion_detail(flow: Flow) -> str:
     return "\n".join(lines)
 
 
+_STEP_DONE = {"ok", "passed", "approved"}
+_STEP_FAIL = {"failed", "timeout", "rejected", "invalid", "cancelled"}
+
+
+def _step_state(status: str) -> tuple[str, str]:
+    """(symbol, tone) for one pipeline step."""
+    value = str(status or "").lower()
+    if value in _STEP_DONE:
+        return "✓", "ok"
+    if value in _STEP_FAIL:
+        return "✗", "fail"
+    if value in {"running", "repair"}:
+        return "▶", "run"
+    if value == "needs_human":
+        return "⏳", "run"
+    if value == "incomplete":
+        return "✗", "fail"
+    return "○", "muted"
+
+
+def _stepper(flow: Flow, cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Fixed pipeline stepper derived from the stage cards.
+
+    The pipeline is linear with repair loops, so a flat stepper (GitHub
+    Actions / Argo style) reads truer than a DAG graph. Each step links
+    to the last card of its role.
+    """
+    by_role: dict[str, dict[str, Any]] = {}
+    for card in cards:
+        by_role[str(card["role"]).lower()] = card
+    steps: list[dict[str, Any]] = []
+
+    def add(label: str, card: dict[str, Any] | None, status: str) -> None:
+        symbol, tone = _step_state(status)
+        steps.append(
+            {
+                "label": label,
+                "status": status,
+                "symbol": symbol,
+                "tone": tone,
+                "duration": card["duration"] if card else "",
+                "anchor": f"#stage-{card['number']}" if card else "",
+                "attempt": card["attempt"] if card else 0,
+            }
+        )
+
+    order = ["researcher", "planner", "tester", "builder", "gate", "reviewer"]
+    for role in order:
+        card = by_role.get(role)
+        if role == "researcher" and card is None:
+            continue
+        add(_ROLE_LABEL[role], card, str(card["status"]) if card else "pending")
+    outcome = flow.outcome
+    needs_human_step = outcome.review == "needs_human" or "human" in by_role
+    if needs_human_step:
+        human_status = (
+            "needs_human" if outcome.human == "missing" else outcome.human
+        )
+        add("Human", by_role.get("human"), human_status)
+    if outcome.merge_allowed:
+        apply_status = "ok"
+    elif outcome.completed:
+        apply_status = "rejected"
+    else:
+        apply_status = "pending"
+    add("Apply", None, apply_status)
+    return steps
+
+
 def flow_view(flow: Flow) -> dict[str, Any]:
     """Template-ready view of a Flow. Strings stay pre-formatted."""
     context = flow.context
     worktree = context.worktree
     sidecar = context.sidecar_dir
+    total_s = flow.duration_s or 0.0
+    created_dt = parse_timestamp(flow.created_at)
     cards: list[dict[str, Any]] = []
     for number, run in enumerate(flow.runs, start=1):
+        dur_pct = 0.0
+        off_pct = 0.0
+        if total_s > 0:
+            if run.duration_s:
+                dur_pct = round(min(100.0, 100.0 * run.duration_s / total_s), 1)
+            started_dt = parse_timestamp(run.started_at)
+            if started_dt is not None and created_dt is not None:
+                off_pct = round(
+                    max(0.0, min(100.0, 100.0 * (started_dt - created_dt).total_seconds() / total_s)),
+                    1,
+                )
         cards.append(
             {
                 "number": number,
@@ -716,6 +799,8 @@ def flow_view(flow: Flow) -> dict[str, Any]:
                 "status": run.status,
                 "tone": _run_tone(run.status),
                 "duration": format_duration(run.duration_s),
+                "duration_pct": dur_pct,
+                "offset_pct": off_pct,
                 "started": format_clock(run.started_at),
                 "finished": format_clock(run.finished_at),
                 "source": run.source,
@@ -796,6 +881,7 @@ def flow_view(flow: Flow) -> dict[str, Any]:
         "duration": format_duration(flow.duration_s),
         "created": format_clock(flow.created_at),
         "finished": format_clock(flow.finished_at),
+        "stepper": _stepper(flow, cards),
         "outcome": outcome,
         "context": {
             "ticket": _path_view(context.ticket_path, worktree=worktree, sidecar_dir=sidecar),

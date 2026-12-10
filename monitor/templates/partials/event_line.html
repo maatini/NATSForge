@@ -1,6 +1,6 @@
 {% set event_type = row.event_type or (row.event.type | replace('factory.', '', 1) if row.event else '') %}
 {% set tool_use_id = row.tool_use_id or (row.event.payload.toolUseId if row.event and row.event.payload else '') %}
-<li class="line tone-{{ row.tone }}">
+<li class="line tone-{{ row.tone }}" data-kind="{{ row.kind }}" data-tone="{{ row.tone }}">
   <span class="time">{{ row.time }}</span>
   {% if event_type %}<span class="chip type">{{ event_type }}</span>{% endif %}
   <span class="line-text" {% if row.detail %}title="{{ row.detail }}"{% endif %}>{{ row.text }}</span>

@@ -38,6 +38,14 @@
       {% endfor %}
     </select>
   </label>
+  <label>
+    <span>Sort</span>
+    <select name="sort">
+      {% for option in dashboard.sort_options %}
+      <option value="{{ option.key }}" {% if option.active %}selected{% endif %}>{{ option.label }}</option>
+      {% endfor %}
+    </select>
+  </label>
   <label class="grow">
     <span>Search</span>
     <input name="q" type="search" value="{{ dashboard.query.q }}" placeholder="task id, ticket, repo">
@@ -48,8 +56,24 @@
 <div id="task-table"
      hx-get="/partials/tasks"
      hx-include="#task-filters"
-     hx-trigger="every 2s"
+     hx-trigger="every 2s [document.visibilityState==='visible']"
      hx-swap="innerHTML">
   {% include "partials/task_table.html" %}
 </div>
+<script>
+  (function () {
+    var form = document.getElementById('task-filters');
+    if (!form) return;
+    function syncUrl() {
+      var params = new URLSearchParams();
+      new FormData(form).forEach(function (value, key) {
+        if (value && value !== 'all' && value !== 'newest') params.set(key, value);
+      });
+      var qs = params.toString();
+      history.replaceState(null, '', qs ? '/?' + qs : '/');
+    }
+    form.addEventListener('input', syncUrl);
+    form.addEventListener('change', syncUrl);
+  })();
+</script>
 {% endblock %}

@@ -9,8 +9,19 @@
   <div class="apply-result tone-fail"><strong>{{ run_error }}</strong></div>
   {% endif %}
 
-  <form class="run-form" method="post" action="/tasks">
+  <form class="run-form" method="post" action="/tasks" id="run-form">
     <input type="hidden" name="token" value="{{ command_token }}">
+    {% if examples %}
+    <label class="wide">
+      <span>Load an example ticket</span>
+      <select id="example-select">
+        <option value="">choose an example …</option>
+        {% for ex in examples %}
+        <option value="{{ loop.index0 }}">{{ ex.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    {% endif %}
     <label class="wide">
       <span>Ticket markdown</span>
       <textarea id="ticket" name="ticket" rows="10" required
@@ -26,29 +37,30 @@
     </label>
     <label>
       <span>Repository</span>
-      <select name="repo" required>
+      <select name="repo" id="run-repo" required>
         {% for repo in repos %}
-        <option value="{{ repo.name }}" {% if form.get('repo', '') == repo.name %}selected{% endif %}>{{ repo.name }} — {{ repo.path }}</option>
+        <option value="{{ repo.name }}" data-hint="{{ repo.test_hint or '' }}" {% if form.get('repo', '') == repo.name %}selected{% endif %}>{{ repo.name }} — {{ repo.path }}</option>
         {% endfor %}
       </select>
+      <span class="hint" id="repo-hint"></span>
     </label>
     <label>
       <span>Review mode</span>
-      <select name="review_mode">
+      <select name="review_mode" id="run-review-mode">
         <option value="strict" {% if form.get('review_mode', 'strict') != 'demo' %}selected{% endif %}>strict (live review)</option>
         <option value="demo" {% if form.get('review_mode', 'strict') == 'demo' %}selected{% endif %}>demo (no key needed)</option>
       </select>
     </label>
     <label>
       <span>Max turns</span>
-      <input name="max_turns" type="number" min="1" max="200" value="{{ form.get('max_turns', '20') }}">
+      <input name="max_turns" id="run-max-turns" type="number" min="1" max="200" value="{{ form.get('max_turns', '20') }}">
     </label>
     <label>
       <span>Timeout (s)</span>
-      <input name="timeout" type="number" min="10" max="86400" value="{{ form.get('timeout', '600') }}">
+      <input name="timeout" id="run-timeout" type="number" min="10" max="86400" value="{{ form.get('timeout', '600') }}">
     </label>
     <label class="check">
-      <input type="checkbox" name="researcher" value="on" {% if form.get('researcher') %}checked{% endif %}>
+      <input type="checkbox" name="researcher" id="run-researcher" value="on" {% if form.get('researcher') %}checked{% endif %}>
       <span>Researcher first</span>
     </label>
     <div class="wide run-form-actions">
@@ -58,20 +70,86 @@
   </form>
 </details>
 
+{% if examples %}
+<script>
+  window.__examples = {{ examples | tojson }};
+</script>
+{% endif %}
 <script>
   (function () {
-    var input = document.getElementById('ticket-file');
-    if (!input) return;
-    input.addEventListener('change', function () {
-      var file = this.files && this.files[0];
-      if (!file) return;
-      var reader = new FileReader();
-      reader.onload = function () {
-        document.getElementById('ticket').value = reader.result;
-        var name = document.getElementById('ticket-name');
-        if (name && !name.value) name.value = file.name;
-      };
-      reader.readAsText(file);
-    });
+    var examples = window.__examples || [];
+    function loadExample(index) {
+      var ex = examples[Number(index)];
+      if (!ex) return;
+      var ticket = document.getElementById('ticket');
+      var name = document.getElementById('ticket-name');
+      if (name && !name.value) name.value = ex.name;
+      if (!ticket) return;
+      fetch('/examples/' + encodeURIComponent(ex.name))
+        .then(function (res) { return res.text(); })
+        .then(function (text) { ticket.value = text; })
+        .catch(function () {});
+    }
+    var select = document.getElementById('example-select');
+    if (select) {
+      select.addEventListener('change', function () { loadExample(this.value); });
+    }
+    window.__loadExample = loadExample;
+
+    var file = document.getElementById('ticket-file');
+    if (file) {
+      file.addEventListener('change', function () {
+        var chosen = this.files && this.files[0];
+        if (!chosen) return;
+        var reader = new FileReader();
+        reader.onload = function () {
+          document.getElementById('ticket').value = reader.result;
+          var name = document.getElementById('ticket-name');
+          if (name && !name.value) name.value = chosen.name;
+        };
+        reader.readAsText(chosen);
+      });
+    }
+
+    var repoSelect = document.getElementById('run-repo');
+    var hint = document.getElementById('repo-hint');
+    function updateHint() {
+      if (!repoSelect || !hint) return;
+      var opt = repoSelect.options[repoSelect.selectedIndex];
+      var value = opt ? (opt.getAttribute('data-hint') || '') : '';
+      hint.textContent = value ? 'likely test command: ' + value : '';
+    }
+    if (repoSelect) {
+      repoSelect.addEventListener('change', updateHint);
+      updateHint();
+    }
+
+    var form = document.getElementById('run-form');
+    var KEY = 'natsforge-new-run';
+    function saved() {
+      try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { return {}; }
+    }
+    if (form) {
+      var state = saved();
+      if (!{{ 'true' if run_error else 'false' }}) {
+        if (state.repo && repoSelect) repoSelect.value = state.repo;
+        if (state.review_mode) document.getElementById('run-review-mode').value = state.review_mode;
+        if (state.max_turns) document.getElementById('run-max-turns').value = state.max_turns;
+        if (state.timeout) document.getElementById('run-timeout').value = state.timeout;
+        if (state.researcher) document.getElementById('run-researcher').checked = true;
+        updateHint();
+      }
+      form.addEventListener('submit', function () {
+        try {
+          localStorage.setItem(KEY, JSON.stringify({
+            repo: repoSelect ? repoSelect.value : '',
+            review_mode: document.getElementById('run-review-mode').value,
+            max_turns: document.getElementById('run-max-turns').value,
+            timeout: document.getElementById('run-timeout').value,
+            researcher: document.getElementById('run-researcher').checked
+          }));
+        } catch (e) {}
+      });
+    }
   })();
 </script>

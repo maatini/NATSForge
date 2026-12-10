@@ -19,7 +19,7 @@ Rules:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -173,6 +173,26 @@ def format_count(size: int | None) -> str:
     if size is None:
         return ""
     return f"{int(size):,}"
+
+
+def format_relative(value: str | None, *, now: datetime | None = None) -> str:
+    """Short age label ("just now", "3m ago"); "" when unknowable."""
+    parsed = parse_timestamp(value)
+    if parsed is None:
+        return ""
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    current = now or datetime.now(timezone.utc)
+    seconds = (current - parsed).total_seconds()
+    if seconds < 0:
+        return "just now"
+    if seconds < 60:
+        return "just now"
+    if seconds < 3600:
+        return f"{int(seconds // 60)}m ago"
+    if seconds < 86400:
+        return f"{int(seconds // 3600)}h ago"
+    return f"{int(seconds // 86400)}d ago"
 
 
 def first_line(value: str | None) -> str:

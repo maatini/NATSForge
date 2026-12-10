@@ -109,6 +109,34 @@ def diff_text(worktree: Path, rel: str, cap: int = DIFF_CAP) -> str | None:
     return _truncate_text(text, cap=cap)
 
 
+def diff_line_views(text: str) -> tuple[list[dict[str, str]], int, int]:
+    """Split a unified diff into classified lines plus +/- counts.
+
+    Classification is purely lexical (leading marker); the text itself is
+    passed through unchanged for the template to escape.
+    """
+    lines: list[dict[str, str]] = []
+    additions = 0
+    deletions = 0
+    for raw in text.splitlines():
+        if raw.startswith("@@"):
+            kind = "hunk"
+        elif raw.startswith(("---", "+++")):
+            kind = "meta"
+        elif raw.startswith("+"):
+            kind = "add"
+            additions += 1
+        elif raw.startswith("-"):
+            kind = "del"
+            deletions += 1
+        elif raw.startswith("\\"):
+            kind = "meta"
+        else:
+            kind = "ctx"
+        lines.append({"text": raw, "kind": kind})
+    return lines, additions, deletions
+
+
 def changed_file_views(worktree: Path) -> list[dict[str, Any]]:
     """Return template-ready views for the worktree delta."""
     views: list[dict[str, Any]] = []
@@ -129,11 +157,15 @@ def changed_file_views(worktree: Path) -> list[dict[str, Any]]:
         else:
             text = diff_text(worktree, rel) or ""
         encoded = text.encode("utf-8", errors="replace")
+        line_views, additions, deletions = diff_line_views(text)
         views.append(
             {
                 "path": rel,
                 "action": entry.action,
                 "diff": text,
+                "diff_lines": line_views,
+                "additions": additions,
+                "deletions": deletions,
                 "bytes": len(encoded),
             }
         )

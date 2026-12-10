@@ -45,7 +45,7 @@ from monitor.files import (
     task_repo,
     task_worktree,
 )
-from monitor.flow import build_flow, format_duration
+from monitor.flow import build_flow, format_duration, format_relative
 from monitor.human import (
     DECISIONS,
     decision_for,
@@ -186,11 +186,15 @@ def create_app(
         payload or {}, indent=2, ensure_ascii=False
     )
     templates.env.globals["format_duration"] = format_duration
+    templates.env.globals["relative_time"] = format_relative
     templates.env.globals["role_label"] = role_label
     templates.env.globals["artifact_text"] = lambda raw: read_task_artifact(root, raw)
     static_dir = MONITOR_DIR / "static"
     static_dir.mkdir(exist_ok=True)
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+    examples_dir = FACTORY_ROOT / "examples"
+    if examples_dir.is_dir():
+        app.mount("/examples", StaticFiles(directory=str(examples_dir)), name="examples")
     app.state.index = idx
     app.state.injected_index = injected
     app.state.worktree_root = root
@@ -242,8 +246,33 @@ def create_app(
             "repos": run_manager.repos(),
             "command_token": app.state.command_token,
             "control_token": app.state.control_token,
+            "now_clock": time.strftime("%H:%M:%S", time.localtime()),
             **extra,
         }
+
+    def _examples() -> list[dict]:
+        """Example ticket names shipped with the repo (texts served statically)."""
+        out: list[dict] = []
+        examples_dir = FACTORY_ROOT / "examples"
+        try:
+            paths = sorted(examples_dir.glob("*.md"))
+        except OSError:
+            return out
+        for path in paths[:8]:
+            out.append({"name": path.name})
+        return out
+
+    def _repair_ids(tasks) -> dict[str, bool]:
+        """Tasks the list may offer a repair action for (known, finished)."""
+        result: dict[str, bool] = {}
+        for task in tasks or []:
+            handle = run_manager.get(task.task_id)
+            result[task.task_id] = bool(
+                handle is not None
+                and not handle.active
+                and handle.ticket_path.is_file()
+            )
+        return result
 
     def _event_rows(events: list[dict]) -> str:
         template = templates.get_template("partials/event_row.html")
@@ -310,6 +339,16 @@ def create_app(
             and summary.review == "needs_human"
             and decision is None
         )
+        worktree = task_worktree(root, events)
+        repo = task_repo(events)
+        file_count = len(changed_file_views(worktree)) if worktree is not None else 0
+        changeset_short = ""
+        try:
+            changeset_short = str(
+                load_receipt(receipt_path(root, task_id)).changeset_hash or ""
+            )[:12]
+        except (ApplyError, OSError, ValueError):
+            changeset_short = ""
         return {
             "human": {
                 "request": request,
@@ -317,6 +356,9 @@ def create_app(
                 "can_decide": can_decide,
                 "awaiting": can_decide,
                 "summary_human": summary.human if summary else "missing",
+                "file_count": file_count,
+                "repo_label": Path(repo).name if repo else "",
+                "changeset_short": changeset_short,
             },
             "human_notice": notice,
             "human_notice_tone": notice_tone,
@@ -359,16 +401,67 @@ def create_app(
             receipt_exists=receipt_exists,
         )
         available = summary is not None and summary.merge_allowed and reason == ""
+        changeset_short = ""
+        receipt_target_ok = False
+        if receipt_exists:
+            try:
+                loaded = load_receipt(receipt_file)
+                changeset_short = str(loaded.changeset_hash or "")[:12]
+                receipt_target_ok = bool(
+                    repo is not None
+                    and Path(loaded.target).resolve() == Path(repo).resolve()
+                )
+            except (ApplyError, OSError, ValueError):
+                changeset_short = ""
+        gate_v = summary.gate if summary else "pending"
+        review_v = summary.review if summary else "missing"
+        human_v = summary.human if summary else "missing"
+        checklist = [
+            {"label": "Gate passed", "ok": gate_v == "passed", "detail": gate_v},
+            {
+                "label": "Review passed or human-approved",
+                "ok": bool(summary and summary.merge_allowed),
+                "detail": review_v if review_v != "needs_human" else f"needs_human · human {human_v}",
+            },
+            {
+                "label": "Receipt sealed",
+                "ok": receipt_exists,
+                "detail": f"changeset {changeset_short}" if changeset_short else ("sealed" if receipt_exists else "missing"),
+            },
+            {
+                "label": "Worktree available",
+                "ok": worktree is not None,
+                "detail": str(worktree) if worktree else "not recorded",
+            },
+            {
+                "label": "Target repo matches receipt",
+                "ok": receipt_target_ok,
+                "detail": str(repo) if repo else "not recorded",
+            },
+        ]
+        if review_v == "needs_human":
+            checklist.insert(
+                2,
+                {
+                    "label": "Human decision bound to receipt",
+                    "ok": human_v == "approved" and not binding_error,
+                    "detail": binding_error or human_v,
+                },
+            )
         return {
             "completed": bool(summary.completed) if summary else False,
             "merge_allowed": bool(summary.merge_allowed) if summary else False,
-            "gate": summary.gate if summary else "pending",
-            "review": summary.review if summary else "missing",
-            "human_state": summary.human if summary else "missing",
+            "gate": gate_v,
+            "review": review_v,
+            "human_state": human_v,
             "awaiting_human": bool(summary.awaiting_human) if summary else False,
             "worktree": str(worktree) if worktree else "",
             "repo": str(repo) if repo else "",
             "receipt_exists": receipt_exists,
+            "changeset_short": changeset_short,
+            "checklist": checklist,
+            "additions": sum(int(f.get("additions") or 0) for f in files),
+            "deletions": sum(int(f.get("deletions") or 0) for f in files),
             "available": available,
             "reason": reason,
             "files": files,
@@ -467,6 +560,75 @@ def create_app(
             }
         }
 
+    def _next_action(task_id: str, changes: dict) -> dict | None:
+        """One primary next step for the operator, derived from evidence."""
+        summary = idx.summary(task_id)
+        if summary is None:
+            return None
+        run = _run_view(task_id, completed=_completed(idx.events(task_id))).get("run")
+        if summary.awaiting_human:
+            return {
+                "tone": "run",
+                "text": "Waiting for your decision — the reviewer asked for a human.",
+                "links": [{"href": "#human-decision", "label": "Decide now", "primary": True}],
+            }
+        if run and run.get("paused"):
+            return {
+                "tone": "run",
+                "text": "Run paused — resume or cancel it in the console.",
+                "links": [{"href": "#run-console", "label": "Open console", "primary": True}],
+            }
+        if run and run.get("active"):
+            if run.get("queued"):
+                text = "Queued — waiting for the worker to pick up the run."
+            else:
+                text = f"Running in stage {summary.stage}"
+                duration_label = format_duration(summary.duration_s)
+                if duration_label:
+                    text += f" · {duration_label} elapsed"
+                text += "."
+            return {
+                "tone": "run",
+                "text": text,
+                "links": [
+                    {"href": "#flow", "label": "View flow", "primary": True},
+                    {"href": "#run-console", "label": "Console", "primary": False},
+                ],
+            }
+        if summary.merge_allowed and changes.get("available"):
+            return {
+                "tone": "ok",
+                "text": "Ready to apply — gate and review passed and the receipt is sealed.",
+                "links": [{"href": "#changes", "label": "Review & apply", "primary": True}],
+            }
+        if summary.merge_allowed:
+            return {
+                "tone": "run",
+                "text": f"Merge allowed, but apply is not available yet: {changes.get('reason') or 'see Changes & apply'}.",
+                "links": [{"href": "#changes", "label": "Open Changes & apply", "primary": True}],
+            }
+        if summary.completed or summary.cancelled:
+            if summary.gate != "passed":
+                blocked = f"gate {summary.gate}"
+            elif summary.review != "passed":
+                blocked = f"review {summary.review}"
+            else:
+                blocked = "blocked"
+            links = [{"href": "#flow", "label": "See flow result", "primary": True}]
+            if run and run.get("can_repair"):
+                links = [{"href": "#run-console", "label": "Repair as new run", "primary": True}]
+            verb = "Cancelled" if summary.cancelled else "Run finished"
+            return {
+                "tone": "fail",
+                "text": f"{verb} blocked ({blocked}). Repair it as a new run with a reason, or inspect the flow.",
+                "links": links,
+            }
+        return {
+            "tone": "run",
+            "text": "Starting — events will appear in the flow below.",
+            "links": [{"href": "#flow", "label": "View flow", "primary": True}],
+        }
+
     def _console(
         request: Request,
         task_id: str,
@@ -509,10 +671,17 @@ def create_app(
 
     @app.get("/", response_class=HTMLResponse)
     async def home(request: Request) -> HTMLResponse:
+        dashboard = _dashboard(request)
         return templates.TemplateResponse(
             request,
             "index.html",
-            _ctx(dashboard=_dashboard(request), run_form=None, run_error=None),
+            _ctx(
+                dashboard=dashboard,
+                run_form=None,
+                run_error=None,
+                examples=_examples(),
+                repair_ids=_repair_ids(dashboard.get("tasks")),
+            ),
         )
 
     @app.post("/tasks")
@@ -532,13 +701,16 @@ def create_app(
                 timeout=submitted["timeout"],
             )
         except RunRequestError as exc:
+            dashboard = _dashboard(request)
             return templates.TemplateResponse(
                 request,
                 "index.html",
                 _ctx(
-                    dashboard=_dashboard(request),
+                    dashboard=dashboard,
                     run_form=submitted,
                     run_error=str(exc),
+                    examples=_examples(),
+                    repair_ids=_repair_ids(dashboard.get("tasks")),
                 ),
                 status_code=400,
             )
@@ -546,10 +718,14 @@ def create_app(
 
     @app.get("/partials/tasks", response_class=HTMLResponse)
     async def task_partial(request: Request) -> HTMLResponse:
+        dashboard = _dashboard(request)
         return templates.TemplateResponse(
             request,
             "partials/task_table.html",
-            _ctx(dashboard=_dashboard(request)),
+            _ctx(
+                dashboard=dashboard,
+                repair_ids=_repair_ids(dashboard.get("tasks")),
+            ),
         )
 
     @app.get("/tasks/{task_id}", response_class=HTMLResponse)
@@ -569,6 +745,7 @@ def create_app(
             )
         events = idx.events(task_id)
         summary = idx.summary(task_id)
+        changes = _changes_view(task_id)
         return templates.TemplateResponse(
             request,
             "task.html",
@@ -577,9 +754,10 @@ def create_app(
                 events=events,
                 view=_flow(task_id),
                 task_id=task_id,
+                next_action=_next_action(task_id, changes),
                 **_sidecars(events),
                 **_human_view(task_id),
-                **_changes_view(task_id),
+                **changes,
                 **_run_view(task_id, completed=_completed(events)),
             ),
         )

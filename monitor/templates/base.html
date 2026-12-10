@@ -13,7 +13,12 @@
   {% include "partials/nats_banner.html" %}
   <header class="top">
     <a href="/">NATSForge</a>
+    <span class="nats-status {{ 'ok' if nats_ok else 'down' }}" role="status">
+      <span aria-hidden="true">●</span> NATS {{ 'connected' if nats_ok else 'disconnected' }}
+    </span>
+    <button class="button notify-btn" type="button" id="notify-toggle" hidden>Notify me</button>
   </header>
+  <p class="sr-only" aria-live="polite" id="live-status"></p>
   <main>
     {% block content %}{% endblock %}
   </main>
@@ -137,6 +142,164 @@
     }
     document.body.addEventListener('htmx:sseMessage', syncEventCount);
     restoreOpenSections();
+
+    /* --- updated stamps, copy-target, diff tools, filters --- */
+    function stampUpdated(root) {
+      var now = new Date();
+      var pad = function (n) { return String(n).padStart(2, '0'); };
+      var label = 'updated ' + pad(now.getHours()) + ':' + pad(now.getMinutes()) + ':' + pad(now.getSeconds());
+      (root || document).querySelectorAll('[data-updated]').forEach(function (el) {
+        el.textContent = label;
+      });
+    }
+    document.body.addEventListener('htmx:afterSwap', function (event) {
+      stampUpdated(event.detail && event.detail.target);
+      updateAttention();
+      applyAllFilters();
+    });
+
+    document.addEventListener('click', function (event) {
+      var targetBtn = event.target.closest('[data-copy-target]');
+      if (targetBtn) {
+        event.preventDefault();
+        var pre = document.getElementById(targetBtn.getAttribute('data-copy-target'));
+        if (pre && navigator.clipboard) {
+          navigator.clipboard.writeText(pre.innerText).then(function () {
+            var old = targetBtn.textContent;
+            targetBtn.textContent = 'copied';
+            setTimeout(function () { targetBtn.textContent = old; }, 1200);
+          });
+        }
+        return;
+      }
+      var expand = event.target.closest('[data-expand-all]');
+      if (expand) {
+        var section = expand.closest('.changes');
+        if (section) section.querySelectorAll('details.file-diff').forEach(function (d) { d.open = true; });
+        return;
+      }
+      var collapse = event.target.closest('[data-collapse-all]');
+      if (collapse) {
+        var section2 = collapse.closest('.changes');
+        if (section2) section2.querySelectorAll('details.file-diff').forEach(function (d) { d.open = false; });
+      }
+    });
+    document.addEventListener('change', function (event) {
+      if (event.target.matches('[data-wrap-toggle]')) {
+        var section = event.target.closest('.changes');
+        if (section) section.classList.toggle('nowrap', event.target.checked);
+      }
+      if (event.target.matches('[data-filter-mode], [data-filter-failures]')) applyAllFilters();
+    });
+    document.addEventListener('input', function (event) {
+      if (event.target.matches('[data-filter-text]')) applyAllFilters();
+    });
+
+    function applyAllFilters() {
+      document.querySelectorAll('[data-filterbar]').forEach(applyFilterbar);
+    }
+    function applyFilterbar(bar) {
+      var scope = bar.parentElement;
+      var textInput = bar.querySelector('[data-filter-text]');
+      var modeInput = bar.querySelector('[data-filter-mode]');
+      var failInput = bar.querySelector('[data-filter-failures]');
+      var query = textInput ? textInput.value.toLowerCase() : '';
+      var mode = modeInput ? modeInput.value : 'all';
+      var failuresOnly = !!(failInput && failInput.checked);
+      var items = [];
+      var isFlow = !!scope.querySelector('.line');
+      if (isFlow && scope.querySelector('.line')) {
+        items = Array.from(scope.querySelectorAll('.line'));
+      } else {
+        items = Array.from(scope.querySelectorAll('tbody tr[data-event-type]'));
+      }
+      var visible = 0;
+      items.forEach(function (item) {
+        var show = true;
+        if (isFlow) {
+          var kind = item.getAttribute('data-kind') || '';
+          var tone = item.getAttribute('data-tone') || '';
+          if (mode === 'failures' && tone !== 'fail') show = false;
+          if (mode === 'tool' && kind !== 'tool') show = false;
+          if (mode === 'file' && kind !== 'file') show = false;
+          if (mode === 'verdict' && kind !== 'gate' && kind !== 'review') show = false;
+        } else {
+          var type = (item.getAttribute('data-event-type') || '').toLowerCase();
+          var agent = (item.getAttribute('data-agent') || '').toLowerCase();
+          if (failuresOnly && !/(rejected|failed|cancelled|timeout|error)/.test(type)) show = false;
+          if (query && type.indexOf(query) === -1 && agent.indexOf(query) === -1) show = false;
+        }
+        if (show && query && isFlow && item.textContent.toLowerCase().indexOf(query) === -1) show = false;
+        item.style.display = show ? '' : 'none';
+        if (show) visible += 1;
+      });
+      var counter = bar.querySelector('[data-filter-count]');
+      if (counter && items.length) {
+        counter.textContent = visible + ' of ' + items.length + ' shown';
+      }
+    }
+
+    /* --- attention: title badge, aria-live, browser notifications --- */
+    var baseTitle = document.title.replace(/^\(\d+\)\s*/, '');
+    var attentionWas = false;
+    var notifyEnabled = false;
+    try { notifyEnabled = localStorage.getItem('natsforge-notify') === '1'; } catch (e) {}
+    var notifyBtn = document.getElementById('notify-toggle');
+    if (notifyBtn && 'Notification' in window) {
+      notifyBtn.hidden = false;
+      function paintNotify() {
+        notifyBtn.textContent = notifyEnabled ? 'Notifications on' : 'Notify me';
+        notifyBtn.setAttribute('aria-pressed', notifyEnabled ? 'true' : 'false');
+      }
+      paintNotify();
+      notifyBtn.addEventListener('click', function () {
+        if (!notifyEnabled) {
+          Notification.requestPermission().then(function (perm) {
+            notifyEnabled = perm === 'granted';
+            try { localStorage.setItem('natsforge-notify', notifyEnabled ? '1' : '0'); } catch (e) {}
+            paintNotify();
+            updateAttention(true);
+          });
+        } else {
+          notifyEnabled = false;
+          try { localStorage.setItem('natsforge-notify', '0'); } catch (e) {}
+          paintNotify();
+        }
+      });
+    }
+    function needsHumanNow() {
+      return !!document.querySelector('.decision-form, .needs-attention');
+    }
+    function updateAttention(force) {
+      var needs = needsHumanNow();
+      document.title = needs ? '(1) ' + baseTitle : baseTitle;
+      if (needs && (!attentionWas || force)) {
+        var live = document.getElementById('live-status');
+        if (live) live.textContent = 'A run is waiting for your human decision.';
+        if (notifyEnabled && 'Notification' in window && Notification.permission === 'granted') {
+          try { new Notification('NATSForge: decision needed', { body: 'A run is waiting for your human decision.' }); } catch (e) {}
+        }
+      }
+      attentionWas = needs;
+    }
+    updateAttention();
+    stampUpdated(document);
+
+    /* --- example CTA (empty dashboard state) --- */
+    document.addEventListener('click', function (event) {
+      var cta = event.target.closest('[data-example-cta]');
+      if (!cta) return;
+      var details = document.getElementById('new-run');
+      if (details) details.open = true;
+      if (typeof window.__loadExample === 'function' && (window.__examples || []).length) {
+        window.__loadExample(0);
+        var mode = document.getElementById('run-review-mode');
+        if (mode) mode.value = 'demo';
+        var name = document.getElementById('ticket-name');
+        if (name && window.__examples[0]) name.value = window.__examples[0].name;
+      }
+      if (details) details.scrollIntoView({ block: 'start' });
+    });
   </script>
 </body>
 </html>

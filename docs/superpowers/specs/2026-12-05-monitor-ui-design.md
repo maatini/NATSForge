@@ -166,3 +166,20 @@ Path scopes: a path inside the task worktree is labelled `git worktree`, a path 
 Honesty markers: every tool line carries the hint that `factory.tool.call` fires in PreToolUse, so a denied call looks like an executed one. A reviewer pass without `agent.finished` is labelled as a fallback pass without model review.
 
 The raw event table stays below the flow, inside a horizontal scroll container. It remains the unrendered ground truth.
+
+## 13. Operator guidance improvements (2026-12-10, P0–P2)
+
+Pure projections over existing evidence; no schema change, no new store:
+
+- **Next-action bar** at the top of the task page: one derived next step (decide / apply / repair / watch) with anchor links. Derived in `monitor/app.py` from summary + run handle + changes view.
+- **Pipeline stepper** above the flow list plus per-stage waterfall bars (offset/duration share of the run). Deliberately a flat stepper, not a DAG graph: the pipeline is linear with repair loops, so a graph would invent structure.
+- **Apply checklist** (gate, review/human binding, sealed receipt, worktree, receipt target) replaces the single reason sentence; the reason stays as the fallback line.
+- **Human-decision context**: repo, sealed changeset short hash and file count are shown *before* deciding, with a diff anchor.
+- **Diff ergonomics**: +/- line classification and totals in `monitor/files.py`, expand/collapse all, no-wrap toggle.
+- **Attention inbox** on the dashboard (waiting humans, long-running, recent failures), status sort (newest/oldest/longest), relative ages, repair action in the list for known finished runs.
+- **Filters** for flow lines (mode + text) and raw events (text + failures only).
+- **Live transparency**: `updated` stamps, NATS status in the header, polling paused while the tab is hidden (`document.visibilityState` trigger condition), `aria-live` announcements plus optional browser notifications and a title badge when a human decision is pending.
+- **New-run presets**: example tickets from `examples/*.md`, detected test-command hint per repo, last-used values in `localStorage`, example CTA in the empty dashboard state. Dashboard filter state is mirrored into the URL via `history.replaceState`.
+- **Sources**: line numbers and copy-text buttons (plain text stays unrendered).
+
+Explicit non-goals (considered, rejected): SPA framework / build step, DAG graph view, side-by-side diff, xterm console, and per-stage cost/token badges — usage data is not part of the event schema, so the UI must not invent it.

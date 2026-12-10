@@ -3,6 +3,7 @@
 {% block content %}
 <p><a href="/">All tasks</a></p>
 {% include "partials/task_header.html" %}
+{% include "partials/next_action.html" %}
 
 {% include "partials/run_context.html" %}
 {% if run %}{% include "partials/run_console.html" %}{% endif %}
@@ -14,6 +15,17 @@
 
 <details class="raw-events">
   <summary>Raw events (<span data-event-count>{{ events|length }}</span>)</summary>
+  <div class="filterbar" data-filterbar>
+    <label>
+      <span>Filter events</span>
+      <input type="search" data-filter-text placeholder="type or agent">
+    </label>
+    <label class="check">
+      <input type="checkbox" data-filter-failures>
+      <span>failures only</span>
+    </label>
+    <span class="muted" data-filter-count></span>
+  </div>
   <div class="table-scroll">
   <table class="events">
     <thead>

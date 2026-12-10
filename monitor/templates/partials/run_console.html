@@ -1,9 +1,10 @@
 <section class="run-console" id="run-console" data-task-id="{{ run.task_id }}"
          {% if run.active and not run.completed %}hx-get="/tasks/{{ run.task_id }}/console"
-         hx-trigger="every 2s"
+         hx-trigger="every 2s [document.visibilityState==='visible']"
          hx-swap="outerHTML"{% endif %}>
   <div class="console-head">
     <h2>Run console</h2>
+    <span class="muted updated" data-updated>updated {{ now_clock }}</span>
     <span class="badge tone-{{ 'run' if run.active else ('ok' if run.exit_code == 0 else 'fail') }}">{{ run.status }}</span>
     {% if run.repair_of %}<span class="badge">repair of {{ run.repair_of[:8] }}</span>{% endif %}
     <span class="muted">{{ run.started }} · repo <code>{{ run.repo }}</code>{% if run.pid %} · PID {{ run.pid }}{% endif %}</span>

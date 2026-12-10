@@ -1,0 +1,10 @@
+{% if next_action %}
+<div class="next-action tone-{{ next_action.tone }}" role="status">
+  <span class="next-action-text"><strong>Next:</strong> {{ next_action.text }}</span>
+  <span class="next-action-links">
+    {% for link in next_action.links %}
+    <a class="button{% if link.primary %} primary{% endif %}" href="{{ link.href }}">{{ link.label }}</a>
+    {% endfor %}
+  </span>
+</div>
+{% endif %}

@@ -16,6 +16,15 @@
     <span class="badge review-needs_human">review needs_human</span>
     <span class="reason-text">{{ human.request.reason or "No reason recorded." }}</span>
   </p>
+  {% if human.file_count or human.repo_label or human.changeset_short %}
+  <p class="decision-context">
+    Sealed changeset
+    {% if human.changeset_short %} <code title="changeset hash">{{ human.changeset_short }}</code>{% endif %}
+    {% if human.file_count %} · {{ human.file_count }} file{{ '' if human.file_count == 1 else 's' }}{% endif %}
+    {% if human.repo_label %} · target <code>{{ human.repo_label }}</code>{% endif %}
+    · <a href="#changes">see diff</a>
+  </p>
+  {% endif %}
 
   {% if human.decision %}
   <p>

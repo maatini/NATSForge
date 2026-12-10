@@ -1,14 +1,34 @@
 <div id="flow"
      data-task-id="{{ task_id }}"
      {% if not view.completed %}hx-get="/tasks/{{ task_id }}/flow"
-     hx-trigger="every 2s"
+     hx-trigger="every 2s [document.visibilityState==='visible']"
      hx-swap="outerHTML"{% endif %}>
   <div class="flow-head">
     <h2>Flow</h2>
     <span class="muted">derived from factory events · {{ view.event_count }} events{% if view.duration %} · {{ view.duration }}{% endif %}</span>
+    {% if not view.completed %}<span class="muted updated" data-updated>updated {{ now_clock }}</span>{% endif %}
   </div>
 
+  {% include "partials/stepper.html" %}
+
   {% if view.cards %}
+  <div class="filterbar" data-filterbar>
+    <label>
+      <span>Show</span>
+      <select data-filter-mode>
+        <option value="all">all lines</option>
+        <option value="failures">failures only</option>
+        <option value="tool">tool calls</option>
+        <option value="file">file changes</option>
+        <option value="verdict">gate / review</option>
+      </select>
+    </label>
+    <label>
+      <span>Search</span>
+      <input type="search" data-filter-text placeholder="text in lines">
+    </label>
+    <span class="muted" data-filter-count></span>
+  </div>
   <ol class="flow-list">
     {% for card in view.cards %}
     <li class="flow-row tone-{{ card.tone }}">
@@ -16,6 +36,11 @@
       <span class="flow-role">{{ card.role }}</span>
       <span class="badge tone-{{ card.tone }}">{{ card.status }}</span>
       <span class="flow-dur">{{ card.duration }}</span>
+      {% if card.duration_pct %}
+      <span class="waterfall" title="{{ card.role }}: {{ card.duration }} ({{ card.duration_pct }}% of the run)">
+        <span class="waterfall-bar tone-{{ card.tone }}" style="left:{{ card.offset_pct }}%;width:{{ card.duration_pct }}%"></span>
+      </span>
+      {% endif %}
       <span class="flow-sum">{{ card.summary }}</span>
       {% if card.attempt > 1 %}<span class="chip">attempt {{ card.attempt }}</span>{% endif %}
     </li>

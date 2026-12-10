@@ -198,7 +198,7 @@ def test_summary_partial_tracks_events_and_stops_after_completion(tmp_path: Path
 
     running = client.get(f"/tasks/{task_id}/summary").text
     assert f'hx-get="/tasks/{task_id}/summary"' in running
-    assert 'hx-trigger="every 2s"' in running
+    assert "every 2s [document.visibilityState" in running
     assert "1 events" in running
 
     index.ingest(make_event(task_id, AGENT_PLANNER, SUBJECTS["factory.agent.started"], {"role": "planner"}))
@@ -281,7 +281,7 @@ def test_sources_stop_polling_after_completion(tmp_path: Path):
     client = TestClient(create_app(index=index, worktree_root=tmp_path))
     running = client.get(f"/tasks/{task_id}/sources").text
     assert f'hx-get="/tasks/{task_id}/sources"' in running
-    assert 'hx-trigger="every 2s"' in running
+    assert "every 2s [document.visibilityState" in running
 
     index.ingest(make_event(task_id, AGENT_ORCHESTRATOR, SUBJECTS["factory.task.completed"], {}))
     done = client.get(f"/tasks/{task_id}/sources").text
@@ -662,12 +662,12 @@ def test_running_flow_polls_and_completed_flow_stops(tmp_path: Path):
     client = TestClient(create_app(index=index, worktree_root=tmp_path))
     running = client.get(f"/tasks/{task_id}").text
     assert f'hx-get="/tasks/{task_id}/flow"' in running
-    assert 'hx-trigger="every 2s"' in running
+    assert "every 2s [document.visibilityState" in running
 
     index.ingest(make_event(task_id, AGENT_ORCHESTRATOR, SUBJECTS["factory.task.completed"], {}))
     done = client.get(f"/tasks/{task_id}").text
     assert f'hx-get="/tasks/{task_id}/flow"' not in done
-    assert 'hx-trigger="every 2s"' not in done
+    assert "every 2s" not in done
 
 
 def test_flow_unknown_404():

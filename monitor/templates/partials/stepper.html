@@ -1,0 +1,14 @@
+{% if view.stepper %}
+<ol class="stepper" aria-label="Pipeline progress">
+  {% for step in view.stepper %}
+  <li class="step tone-{{ step.tone }}">
+    {% if step.anchor %}<a class="step-link" href="{{ step.anchor }}">{% else %}<span class="step-link">{% endif %}
+    <span class="step-symbol" aria-hidden="true">{{ step.symbol }}</span>
+    <span class="step-label">{{ step.label }}{% if step.attempt > 1 %} {{ step.attempt }}{% endif %}</span>
+    <span class="step-status">{{ step.status }}</span>
+    {% if step.duration %}<span class="step-dur">{{ step.duration }}</span>{% endif %}
+    {% if step.anchor %}</a>{% else %}</span>{% endif %}
+  </li>
+  {% endfor %}
+</ol>
+{% endif %}

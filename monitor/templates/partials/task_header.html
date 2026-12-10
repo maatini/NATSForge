@@ -2,7 +2,7 @@
 <p class="badges" id="task-summary"
    data-task-id="{{ task_id }}"
    {% if not run_completed %}hx-get="/tasks/{{ task_id }}/summary"
-   hx-trigger="every 2s"
+   hx-trigger="every 2s [document.visibilityState==='visible']"
    hx-swap="outerHTML"{% endif %}>
   <span class="badge stage-{{ summary.stage }}">{{ summary.stage }}{% if summary.attempt > 1 %} · attempt {{ summary.attempt }}{% endif %}</span>
   <span class="badge gate-{{ summary.gate }}">gate {{ summary.gate }}</span>
