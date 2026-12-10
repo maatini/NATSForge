@@ -8,6 +8,7 @@ Eine kleine Software-Fabrik. Du schreibst, was gebaut werden soll. Getrennte Age
 
 **Die Regel:** Nur was auf [NATS JetStream](https://docs.nats.io/nats-concepts/jetstream) steht, zählt als Beweis.
 
+> [!CAUTION]
 > **Grenzen:** NATSForge ist ein lokaler Prototyp. Die Evidence macht Abweichungen am geprüften Stand sichtbar (Gate-/Review-Hash), ist aber **nicht authentifiziert**: keine NATS-Auth, keine Signaturen, kein WORM-Archiv. Ein lokaler Client kann jedes Subject publizieren. Agenten laufen als Host-Prozesse, es gibt keine OS-Sandbox. Für Mehrbenutzer- und Produktivbetrieb ist das nicht geeignet.
 
 [![CI](https://github.com/maatini/NATSForge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/maatini/NATSForge/actions/workflows/ci.yml)
@@ -29,23 +30,22 @@ mise run nats     # NATS JetStream lokal auf 127.0.0.1:4222
 mise run ui       # http://127.0.0.1:8765/ — Fortschritt live verfolgen
 ```
 
-Ein erster Lauf geht ganz ohne API-Key: die mitgelieferten Fake-Agenten fahren dieselbe Pipeline mit deterministischem Gate und Reviewer ([Dein erster Lauf, Schritt 3](#dein-erster-lauf)). Ein echter Key in `.env` (`ANTHROPIC_API_KEY`) ersetzt die Fake-Module ([Schritt 4](#dein-erster-lauf)).
+> [!TIP]
+> **Komplett ohne API-Key:** Die mitgelieferten Fake-Agenten fahren dieselbe Pipeline mit deterministischem Gate und Reviewer ([Dein erster Lauf, Schritt 3](#dein-erster-lauf)). Ein echter Key in `.env` (`ANTHROPIC_API_KEY`) ersetzt die Fake-Module ([Schritt 4](#dein-erster-lauf)).
 
-## Inhalt
+## Wo finde ich was?
 
-- [101 — so funktioniert es](#101--so-funktioniert-es)
-- [Dein erster Lauf](#dein-erster-lauf)
-- [Monitor-UI](#monitor-ui)
-- [Flags](#flags)
-- [Ergebnis übernehmen](#ergebnis-übernehmen)
-- [Isolation im Detail](#isolation-im-detail)
-- [Konfiguration (Sandbox, Review, Apply)](#konfiguration-sandbox-review-apply)
-- [Grenzen & Hinweise](#grenzen--hinweise)
-- [Tests](#tests)
-- [Plattformen](#plattformen)
-- [mise-Tasks](#mise-tasks)
-- [Projektstruktur](#projektstruktur)
-- [License](#license)
+| Ich will … | Abschnitt |
+| --- | --- |
+| in wenigen Minuten ohne KI ausprobieren | [Schnellstart](#schnellstart--ohne-ki-in-wenigen-minuten) |
+| Begriffe und Pipeline verstehen | [101 — so funktioniert es](#101--so-funktioniert-es) |
+| meinen ersten echten Lauf fahren | [Dein erster Lauf](#dein-erster-lauf) |
+| die Monitor-UI bedienen und Läufe steuern | [Monitor-UI](#monitor-ui) |
+| ein Ergebnis in mein Repo übernehmen (`--apply`) | [Ergebnis übernehmen](#ergebnis-übernehmen) |
+| alle Flags und Umgebungsvariablen nachschlagen | [Flags](#flags) · [Konfiguration](#konfiguration-sandbox-review-apply) |
+| wissen, was (noch) nicht geht | [Grenzen & Hinweise](#grenzen--hinweise) · [Isolation im Detail](#isolation-im-detail) |
+| Tests fahren, Plattformen und `mise`-Tasks prüfen | [Tests](#tests) · [Plattformen](#plattformen) · [mise-Tasks](#mise-tasks) |
+| alles auf Papier (A4) | [Spickzettel im 101-Abschnitt](#101--so-funktioniert-es) · [Projektstruktur](#projektstruktur) |
 
 ## 101 — so funktioniert es
 
@@ -145,7 +145,11 @@ JetStream muss an sein. Fehlt der Stream `FACTORY`, legt der Orchestrator ihn an
 
 Das Zielprojekt ist `examples/target`. Dort fehlt `add()`. Das Sample-Ticket verlangt `add(a, b)` plus einen Test.
 
-Wie die Fabrik ein Ziel testet, steht in `factory.toml` im Repo-Root: `[gate].command` ist eine argv-Liste (ohne Shell), `[tester].write_roots` sind die erlaubten Schreibpfade. Fehlt die Datei, gilt der Python-Default: `python -m pytest -q`, Gate grün nur bei Exit `0`, Tester-RED behandelt `0` und `5` (keine Tests gesammelt) als schon grün, Writes nur unter `tests/`. Ein zweites Zielprojekt zeigt den Go-Pfad: [examples/target-go](examples/target-go) mit [examples/sample_ticket_go.md](examples/sample_ticket_go.md). Die Fabrik-Suite selbst braucht kein Go. Der Java-Pfad liegt in [examples/target-spring](examples/target-spring) (Java 17, Maven) mit [examples/sample_ticket_spring_boot.md](examples/sample_ticket_spring_boot.md) und [examples/sample_ticket_spring_boot_diagonal_sequences.md](examples/sample_ticket_spring_boot_diagonal_sequences.md); dafür muss `mvn` im PATH liegen. Das vierte Beispiel ist eine spielbare Reversi-Web-App in Python: [examples/target-reversi](examples/target-reversi) mit [examples/sample_ticket_reversi.md](examples/sample_ticket_reversi.md).
+Wie die Fabrik ein Ziel testet, steht in `factory.toml` im Repo-Root: `[gate].command` ist eine argv-Liste (ohne Shell), `[tester].write_roots` sind die erlaubten Schreibpfade. Fehlt die Datei, gilt der Python-Default: `python -m pytest -q`, Gate grün nur bei Exit `0`, Tester-RED behandelt `0` und `5` (keine Tests gesammelt) als schon grün, Writes nur unter `tests/`. Weitere Beispielprojekte — gleiche Pipeline, anderes Ziel:
+
+- **Go:** [examples/target-go](examples/target-go) mit [examples/sample_ticket_go.md](examples/sample_ticket_go.md). Die Fabrik-Suite selbst braucht kein Go.
+- **Java/Spring** (Java 17, Maven; `mvn` muss im PATH liegen): [examples/target-spring](examples/target-spring) mit [examples/sample_ticket_spring_boot.md](examples/sample_ticket_spring_boot.md) und [examples/sample_ticket_spring_boot_diagonal_sequences.md](examples/sample_ticket_spring_boot_diagonal_sequences.md).
+- **Reversi** (spielbare Web-App in Python): [examples/target-reversi](examples/target-reversi) mit [examples/sample_ticket_reversi.md](examples/sample_ticket_reversi.md).
 
 Ohne API-Key, mit den mitgelieferten Fake-Agenten (gleiche Events, gleiche Gate-Logik, kein Sprachmodell):
 
@@ -236,6 +240,9 @@ mise run ui:queue    # Terminal 2: UI im Queue-Modus
 
 Beide Prozesse schreiben nur `_tickets/`, `_runs/<taskId>.log`, `_runs/<taskId>.json` und `_worker/commands.json`; Worktrees und Ziel-Repos bleiben unberührt.
 
+<details>
+<summary><b>Steuerung, Human-in-the-Loop, Benachrichtigungen und Stufen-Historie im Detail anzeigen</b></summary>
+
 Die Run console steuert den Lauf: **Pause** und **Resume** schicken `SIGSTOP`/`SIGCONT` an die Prozessgruppe, **Cancel** sendet `SIGTERM` und nach fünf Sekunden `SIGKILL`. Beim `SIGTERM` beendet der Orchestrator zuerst die von ihm gestarteten Agenten- und Test-Prozessgruppen, damit keine Waisen zurückbleiben. Jede Aktion wird als `factory.task.paused`, `factory.task.resumed` bzw. `factory.task.cancelled` protokolliert. **Repair as new run** startet denselben Tickettext als neuen Lauf mit `--repair-reason` und `--repair-of`; der Orchestrator veröffentlicht `factory.repair.started` (mit `manual: true`) und gibt die Begründung an den ersten Builder-Versuch weiter. Das Run-Register `{worktree-root}/_runs/<taskId>.json` hält Status, PID, Ticket, Repo und Log-Pfad über einen UI-Neustart hinweg und markiert verwaiste Läufe als `lost`; es ist Betriebszustand, keine Evidence.
 
 Die Startseite ist ein kleines Dashboard: Status (laufend, wartet auf Mensch, fehlgeschlagen, fertig, abgebrochen), Repo, Zeitraum und Freitext filtern die Liste; fehlgeschlagene Läufe werden nach `gate rejected`, `review rejected` usw. gruppiert. Das ist eine reine Projektion auf dem bestehenden `EventIndex` und schreibt nichts.
@@ -257,7 +264,12 @@ Die Detailseite zeigt zusätzlich eine abgeleitete Stufen-Historie statt nur ein
 
 Darüber stehen Lauf-Kontext (Ticket, Repo, Worktree, Sidecar) mit Pfad-Geltungsbereich (`outside worktree`, `git worktree`, `sidecar (inside worktree)`) und eine Kopier-Schaltfläche. Während ein Task läuft, aktualisieren sich Stufenblock und Quellen (Ticket, Plan, Research) alle zwei Sekunden; nach `factory.task.completed` oder `factory.task.cancelled` holt die Seite den Endstand einmalig und hört dann auf zu pollen. Die rohe Event-Tabelle bleibt darunter aufklappbar und ist weiterhin die unveränderte Grundwahrheit.
 
+</details>
+
 ### Beispiel: die Event-Kette eines Laufs
+
+<details>
+<summary><b>Beispiel-Events und JSON-Format anzeigen</b></summary>
 
 ```text
 factory.task.created       agent=orchestrator
@@ -290,7 +302,12 @@ Jedes Event ist JSON. Das Feld `type` ist identisch mit dem NATS-Subject.
 }
 ```
 
+</details>
+
 ## Flags
+
+<details>
+<summary><b>Alle Orchestrator-Flags anzeigen</b></summary>
 
 | Flag | Bedeutung |
 | --- | --- |
@@ -315,6 +332,8 @@ Jedes Event ist JSON. Das Feld `type` ist identisch mit dem NATS-Subject.
 | `--max-repairs` | Extra Builder+Gate nach Gate-Reject. Default `2` bzw. `FACTORY_MAX_REPAIRS` |
 
 Exit-Code `0` nur wenn das letzte Gate `passed` ist **und** `factory.review.passed` existiert. `unavailable`, Reject, `needs_human`, Timeout, Crash und ein schon grüner Tester enden mit `1` und `Merge allowed: no`.
+
+</details>
 
 ## Ergebnis übernehmen
 
@@ -343,6 +362,9 @@ Planner, Tester und Builder bekommen `--ticket`. Gate und Reviewer **nicht**. Da
 
 ## Isolation im Detail
 
+<details>
+<summary><b>Isolations-Grenzen, Gate- und Review-Bindung im Detail anzeigen</b></summary>
+
 Das ist **Prozess-Policy**, keine vollständige Sandbox. Details und Grenzen: [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md).
 
 | Grenze | Umsetzung |
@@ -364,7 +386,12 @@ Das ist **Prozess-Policy**, keine vollständige Sandbox. Details und Grenzen: [d
 
 Design: [docs/superpowers/specs/2026-12-05-multi-agent-pipeline-design.md](docs/superpowers/specs/2026-12-05-multi-agent-pipeline-design.md), Hardening: [docs/superpowers/specs/2026-12-06-hardening-design.md](docs/superpowers/specs/2026-12-06-hardening-design.md).
 
+</details>
+
 ## Konfiguration (Sandbox, Review, Apply)
+
+<details>
+<summary><b>Alle Umgebungsvariablen und Apply-/Notify-Flags anzeigen</b></summary>
 
 Die CLI-Flags des Orchestrators stehen unter [Flags](#flags); diese Tabelle listet die Umgebungsvariablen sowie die Flags der Notify- und Apply-CLIs.
 
@@ -389,6 +416,8 @@ Die CLI-Flags des Orchestrators stehen unter [Flags](#flags); diese Tabelle list
 | Apply `--receipt` / `--task-id` | Pflicht | Standalone-Apply ohne Receipt bricht ab. |
 | Apply `--dry-run` | aus | Prüft und druckt, schreibt nicht. |
 
+</details>
+
 ## Grenzen & Hinweise
 
 - Agenten laufen als Host-Prozesse; `FACTORY_SANDBOX=docker` isoliert nur den Testbefehl — keine OS-Sandbox für Agenten oder deren Bash.
@@ -402,6 +431,11 @@ Die CLI-Flags des Orchestrators stehen unter [Flags](#flags); diese Tabelle list
 Nicht in diesem Baum (Erweiterungen): containerisierte Agenten, NATS-Auth, signierte Hash-Ketten, WORM-Archiv, `duplicate_window` auf einem bestehenden Stream, OS-Bash-Confinement (Landlock, Seatbelt, gVisor).
 
 ## Tests
+
+434 Tests ohne NATS (schnell), 492 inkl. Integration mit echtem NATS.
+
+<details>
+<summary><b>Testbefehle, Coverage-Floor und NATS-Backend im Detail anzeigen</b></summary>
 
 ```bash
 mise run test              # ~17 s: 434 Tests ohne NATS
@@ -426,7 +460,12 @@ Tests, die die Fixture `nats_url` anfordern, werden automatisch mit `integration
 
 Das Backend erzwingst du mit `NATS_TEST_BACKEND=native` oder `NATS_TEST_BACKEND=docker`; ein anderes Image setzt `NATS_TEST_IMAGE`. Unter PowerShell lautet die Zeile `$env:NATS_TEST_BACKEND="docker"; mise run test`.
 
+</details>
+
 ## Plattformen
+
+<details>
+<summary><b>Plattform-Übersicht anzeigen</b></summary>
 
 | Host | Empfohlen |
 | --- | --- |
@@ -436,7 +475,12 @@ Das Backend erzwingst du mit `NATS_TEST_BACKEND=native` oder `NATS_TEST_BACKEND=
 
 `mise run doctor` prüft Python, git und das NATS-Backend und nennt den passenden Startbefehl.
 
+</details>
+
 ## mise-Tasks
+
+<details>
+<summary><b>Alle `mise run`-Tasks anzeigen</b></summary>
 
 Alle Einstiegspunkte laufen über `mise run <task>` und verhalten sich auf Linux, macOS und Windows gleich.
 
@@ -463,7 +507,12 @@ Alle Einstiegspunkte laufen über `mise run <task>` und verhalten sich auf Linux
 | `worker` | Durabler Consumer für `factory.command.requested` |
 | `notify` | Durabler Consumer für Gate-/Review-/Human-Benachrichtigungen |
 
+</details>
+
 ## Projektstruktur
+
+<details>
+<summary><b>Dateibaum des Repos anzeigen</b></summary>
 
 ```text
 .
@@ -542,6 +591,8 @@ Alle Einstiegspunkte laufen über `mise run <task>` und verhalten sich auf Linux
     ├── target-spring/        # Java-17-Sample mit factory.toml
     └── target-reversi/       # Reversi-Web-App (Python/Flask)
 ```
+
+</details>
 
 ## License
 
