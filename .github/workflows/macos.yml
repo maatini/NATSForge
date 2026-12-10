@@ -1,0 +1,36 @@
+name: macOS fast tests
+
+# Nightly/manually triggered platform check on a hosted macOS runner.
+# Deliberately separate from the push CI: macOS arm64 runners are
+# capacity-constrained and jobs may never be acquired by a runner,
+# which must not turn every push red. Lint/type-check stay with the
+# ubuntu quality job; this workflow only re-runs the fast suite.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  macos-fast:
+    name: Fast tests (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Fast tests (no NATS)
+        run: python -m pytest tests/ -q -m "not integration"

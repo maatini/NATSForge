@@ -532,7 +532,7 @@ Alle Einstiegspunkte laufen über `mise run <task>` und verhalten sich auf Linux
 │   ├── cheatsheet-verwendung.html
 │   ├── natsforge-og-1280.jpg
 │   └── superpowers/          # specs/ (Design-Lock) und plans/
-├── .github/workflows/ci.yml  # ruff, mypy, Coverage-Floor, pytest (ubuntu + macOS)
+├── .github/workflows/ci.yml  # ruff, mypy, Coverage-Floor, pytest (ubuntu, push); macos.yml # macOS fast tests (nightly)
 ├── mise.toml                 # Python 3.11, venv, Tasks
 ├── compose.yaml              # NATS JetStream als Docker-Container
 ├── scripts/
