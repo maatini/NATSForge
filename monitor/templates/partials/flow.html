@@ -9,6 +9,9 @@
     {% if not view.completed %}<span class="muted updated" data-updated>updated {{ now_clock }}</span>{% endif %}
   </div>
 
+  {% set progress = view.progress %}
+  {% include "partials/progress_bar.html" %}
+
   {% include "partials/stepper.html" %}
 
   {% if view.cards %}
@@ -35,7 +38,7 @@
       <a class="flow-num" href="#stage-{{ card.number }}">{{ card.number }}</a>
       <span class="flow-role">{{ card.role }}</span>
       <span class="badge tone-{{ card.tone }}">{{ card.status }}</span>
-      <span class="flow-dur">{{ card.duration }}</span>
+      <span class="flow-dur">{{ card.elapsed or card.duration }}</span>
       {% if card.duration_pct %}
       <span class="waterfall" title="{{ card.role }}: {{ card.duration }} ({{ card.duration_pct }}% of the run)">
         <span class="waterfall-bar tone-{{ card.tone }}" style="left:{{ card.offset_pct }}%;width:{{ card.duration_pct }}%"></span>

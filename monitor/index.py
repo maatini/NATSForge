@@ -74,6 +74,15 @@ class EventIndex:
     def known(self, task_id: str) -> bool:
         return task_id in self._events
 
+    def drop(self, task_id: str) -> None:
+        """Forget a task until the next rebuild. No-op when unknown."""
+        if task_id not in self._events:
+            return
+        del self._events[task_id]
+        self._rev += 1
+        if self._changed is not None:
+            self._changed.set()
+
     async def wait_for_event(self, task_id: str, after: int) -> dict[str, Any] | None:
         changed = self._ensure_changed()
         while True:

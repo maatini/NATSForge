@@ -9,6 +9,46 @@ from monitor.index import EventIndex
 from orchestrator.nats_client import connect_js, publish_event
 
 
+def test_drop_removes_task_and_bumps_revision():
+    index = EventIndex()
+    index.ingest(make_event("keep", AGENT_ORCHESTRATOR, SUBJECTS["factory.task.created"], {}))
+    index.ingest(make_event("gone", AGENT_ORCHESTRATOR, SUBJECTS["factory.task.created"], {}))
+    index.ingest(
+        make_event("gone", AGENT_ORCHESTRATOR, SUBJECTS["factory.agent.started"], {"role": "planner"})
+    )
+    rev = index._rev
+    index.drop("gone")
+    assert not index.known("gone")
+    assert index.events("gone") == []
+    assert index.summary("gone") is None
+    assert index.known("keep")
+    assert index._rev == rev + 1
+    index.drop("gone")
+    assert index._rev == rev + 1
+
+
+async def test_rebuild_after_purge_does_not_resurrect_dropped_task(monkeypatch):
+    index = EventIndex()
+    gone = make_event(
+        "gone", AGENT_ORCHESTRATOR, SUBJECTS["factory.command.requested"], {}
+    )
+    keep = make_event(
+        "keep", AGENT_ORCHESTRATOR, SUBJECTS["factory.task.created"], {}
+    )
+    index.ingest(gone)
+    index.ingest(keep)
+    index.drop("gone")
+
+    async def replay(js, **kwargs):
+        # purge_task removed scoped events and matching command.requested.
+        return [keep]
+
+    monkeypatch.setattr("monitor.index.replay_all_events", replay)
+    await index.rebuild(object())
+    assert not index.known("gone")
+    assert index.known("keep")
+
+
 def test_ingest_groups_by_task():
     index = EventIndex()
     older = make_event(

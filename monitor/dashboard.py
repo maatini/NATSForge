@@ -15,7 +15,7 @@ from typing import Any, Iterable, Mapping
 from urllib.parse import urlencode
 
 from monitor.flow import parse_timestamp
-from monitor.status import TaskSummary
+from monitor.status import TaskSummary, progress_view
 
 STATUS_LABELS = {
     "all": "all",
@@ -260,6 +260,7 @@ def dashboard_view(
     }
     return {
         "tasks": selected,
+        "progress": {task.task_id: progress_view(task, now=now) for task in selected},
         "query": query,
         "counts": dict(counts),
         "status_options": status_options,

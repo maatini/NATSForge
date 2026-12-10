@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -23,11 +24,13 @@ from monitor.flow import (
     format_clock,
     format_count,
     format_duration,
+    format_relative,
     parse_timestamp,
     path_scope,
     shorten_path,
     shrink_in_text,
 )
+from monitor.status import STALE_AFTER_S
 
 _ROLE_LABEL = {
     "researcher": "Researcher",
@@ -771,21 +774,116 @@ def _stepper(flow: Flow, cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return steps
 
 
-def flow_view(flow: Flow) -> dict[str, Any]:
+def _flow_progress(
+    flow: Flow,
+    steps: list[dict[str, Any]],
+    cards: list[dict[str, Any]],
+    *,
+    now: datetime | None,
+    last_event_dt: datetime | None,
+) -> dict[str, Any]:
+    """Progress-bar derivation twin of monitor.status.progress_view.
+
+    The Apply step is excluded so the flow bar and the header/dashboard
+    bars (derived from role states) show the same numbers on one page.
+    Without an injected ``now`` the last event timestamp stands in, so a
+    running stage reports elapsed up to its latest event.
+    """
+    core = [step for step in steps if step["label"] != "Apply"]
+    total = len(core)
+    finished = sum(1 for step in core if step["tone"] in {"ok", "fail"})
+    awaiting = flow.outcome.review == "needs_human" and flow.outcome.human == "missing"
+    settled = flow.outcome.completed and not awaiting
+    percent = 100 if settled else (round(100 * finished / total) if total else 0)
+    if settled:
+        # The bar reads 100%; the step count must not contradict it.
+        finished = total
+    running = next((step for step in core if step["tone"] == "run"), None)
+    if flow.outcome.cancelled:
+        current_label = "Cancelled"
+    elif awaiting:
+        current_label = "Human decision"
+    elif settled:
+        current_label = "Done" if flow.outcome.merge_allowed else "Finished"
+    elif running is not None:
+        current_label = str(running["label"])
+    else:
+        current_label = "Queued"
+    running_card = next(
+        (card for card in reversed(cards) if card["status"] == "running"), None
+    )
+    elapsed = str(running_card["elapsed"]) if running_card else ""
+    effective_now = now or last_event_dt
+    idle_s: float | None = None
+    if not settled and effective_now is not None and last_event_dt is not None:
+        if effective_now.tzinfo is None:
+            effective_now = effective_now.replace(tzinfo=timezone.utc)
+        last_dt = last_event_dt
+        if last_dt.tzinfo is None:
+            last_dt = last_dt.replace(tzinfo=timezone.utc)
+        delta = (effective_now - last_dt).total_seconds()
+        idle_s = delta if delta >= 0 else None
+    stale = bool(
+        not settled
+        and not awaiting
+        and idle_s is not None
+        and idle_s >= STALE_AFTER_S
+    )
+    return {
+        "percent": percent,
+        "finished_steps": finished,
+        "total_steps": total,
+        "active": not settled,
+        "current_label": current_label,
+        "stage": current_label.lower(),
+        "tone": "ok"
+        if flow.outcome.merge_allowed
+        else ("fail" if settled else "run"),
+        "elapsed_s": None,
+        "elapsed": elapsed,
+        "idle_s": idle_s,
+        "idle_label": format_relative(
+            last_event_dt.isoformat() if last_event_dt else None, now=effective_now
+        ),
+        "idle_duration": format_duration(idle_s),
+        "stale": stale,
+        "last_event_at": last_event_dt.isoformat() if last_event_dt else "",
+    }
+
+
+def flow_view(flow: Flow, *, now: datetime | None = None) -> dict[str, Any]:
     """Template-ready view of a Flow. Strings stay pre-formatted."""
     context = flow.context
     worktree = context.worktree
     sidecar = context.sidecar_dir
     total_s = flow.duration_s or 0.0
     created_dt = parse_timestamp(flow.created_at)
+    last_event_dt: datetime | None = None
+    for run in flow.runs:
+        for event in run.events:
+            stamp = parse_timestamp(event.get("timestamp"))
+            if stamp is not None and (last_event_dt is None or stamp >= last_event_dt):
+                last_event_dt = stamp
+    effective_now = now or last_event_dt or created_dt
     cards: list[dict[str, Any]] = []
     for number, run in enumerate(flow.runs, start=1):
         dur_pct = 0.0
         off_pct = 0.0
+        started_dt = parse_timestamp(run.started_at)
+        elapsed = ""
+        if run.status == "running" and started_dt is not None and effective_now is not None:
+            start_dt = started_dt
+            ref = effective_now
+            if start_dt.tzinfo is None:
+                start_dt = start_dt.replace(tzinfo=timezone.utc)
+            if ref.tzinfo is None:
+                ref = ref.replace(tzinfo=timezone.utc)
+            delta = (ref - start_dt).total_seconds()
+            if delta >= 0:
+                elapsed = format_duration(delta)
         if total_s > 0:
             if run.duration_s:
                 dur_pct = round(min(100.0, 100.0 * run.duration_s / total_s), 1)
-            started_dt = parse_timestamp(run.started_at)
             if started_dt is not None and created_dt is not None:
                 off_pct = round(
                     max(0.0, min(100.0, 100.0 * (started_dt - created_dt).total_seconds() / total_s)),
@@ -799,6 +897,7 @@ def flow_view(flow: Flow) -> dict[str, Any]:
                 "status": run.status,
                 "tone": _run_tone(run.status),
                 "duration": format_duration(run.duration_s),
+                "elapsed": elapsed,
                 "duration_pct": dur_pct,
                 "offset_pct": off_pct,
                 "started": format_clock(run.started_at),
@@ -875,13 +974,17 @@ def flow_view(flow: Flow) -> dict[str, Any]:
         "cancelled": flow.outcome.cancelled,
         "status": published,
     }
+    stepper = _stepper(flow, cards)
     return {
         "completed": flow.outcome.completed,
         "event_count": flow.event_count,
         "duration": format_duration(flow.duration_s),
         "created": format_clock(flow.created_at),
         "finished": format_clock(flow.finished_at),
-        "stepper": _stepper(flow, cards),
+        "stepper": stepper,
+        "progress": _flow_progress(
+            flow, stepper, cards, now=effective_now, last_event_dt=last_event_dt
+        ),
         "outcome": outcome,
         "context": {
             "ticket": _path_view(context.ticket_path, worktree=worktree, sidecar_dir=sidecar),

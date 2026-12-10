@@ -8,6 +8,7 @@ inspect another agent's in-process logs.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from collections.abc import AsyncIterator
 from typing import Any
@@ -30,10 +31,12 @@ from events.schema import (
     STREAM_MAX_MSGS,
     STREAM_NAME,
     STREAM_SUBJECTS,
+    SUBJECTS,
     event_json,
     event_subject,
     parse_event,
 )
+from orchestrator.policy import is_valid_task_id
 
 logger = logging.getLogger(__name__)
 
@@ -236,6 +239,70 @@ async def replay_task_events(
     if scoped and legacy:
         return _merge_events(scoped, legacy)
     return scoped or legacy
+
+
+def _stream_seq(msg) -> int | None:
+    try:
+        seq = msg.metadata.sequence.stream
+    except (AttributeError, TypeError):
+        return None
+    if not isinstance(seq, int) or seq <= 0:
+        return None
+    return seq
+
+
+async def _delete_global_commands(js, task_id: str) -> None:
+    """Drop ``factory.command.requested`` messages for ``task_id`` by seq."""
+    sub = await js.pull_subscribe(
+        SUBJECTS["factory.command.requested"],
+        stream=STREAM_NAME,
+        config=ConsumerConfig(
+            deliver_policy=DeliverPolicy.ALL,
+            ack_policy=AckPolicy.NONE,
+            filter_subject=SUBJECTS["factory.command.requested"],
+            mem_storage=True,
+        ),
+    )
+    try:
+        idle_rounds = 0
+        while idle_rounds < 2:
+            try:
+                msgs = await sub.fetch(64, timeout=0.5)
+            except (TimeoutError, nats.errors.TimeoutError):
+                idle_rounds += 1
+                continue
+            if not msgs:
+                idle_rounds += 1
+                continue
+            idle_rounds = 0
+            for msg in msgs:
+                try:
+                    event = parse_event(msg.data)
+                except (ValueError, TypeError):
+                    continue
+                if event.get("taskId") != task_id:
+                    continue
+                seq = _stream_seq(msg)
+                if seq is None:
+                    continue
+                await js.delete_msg(STREAM_NAME, seq)
+    finally:
+        with contextlib.suppress(Exception):
+            await sub.unsubscribe()
+
+
+async def purge_task(js, task_id: str) -> None:
+    """Remove one task's evidence from stream FACTORY.
+
+    Scoped events live under ``factory.<taskId>.>`` and are purged by
+    subject. ``factory.command.requested`` stays global, so matching
+    messages are deleted by stream sequence. An invalid id is refused so
+    we never purge ``factory.>``.
+    """
+    if not is_valid_task_id(task_id):
+        raise ValueError("task id is not valid")
+    await js.purge_stream(STREAM_NAME, subject=_task_subject(task_id))
+    await _delete_global_commands(js, task_id)
 
 
 async def follow_task_events(

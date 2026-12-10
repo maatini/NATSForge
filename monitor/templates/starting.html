@@ -7,6 +7,7 @@
 {% include "partials/run_console.html" %}
 {% if run and not run.active %}
 <p class="hint">The process exited before publishing events; the console above shows why.</p>
+{% include "partials/task_delete.html" %}
 {% endif %}
 <script>
   (function poll(attempt) {

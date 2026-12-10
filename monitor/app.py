@@ -15,6 +15,7 @@ import sys
 import time
 from collections.abc import Sequence
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -58,7 +59,7 @@ from monitor.render import flow_view, role_label
 from monitor.runs import RunManager, RunRequestError
 from monitor.sidecars import read_sidecar
 from orchestrator.apply import ApplyError, HumanApproval, apply_changes, load_receipt
-from orchestrator.nats_client import connect_js, publish_event
+from orchestrator.nats_client import connect_js, publish_event, purge_task
 
 load_dotenv()
 
@@ -274,13 +275,26 @@ def create_app(
             )
         return result
 
+    def _can_delete(task_id: str) -> bool:
+        """Settled runs only: a live process or unfinished CLI run stays."""
+        handle = run_manager.get(task_id)
+        if handle is not None:
+            return not handle.active
+        summary = idx.summary(task_id)
+        if summary is None:
+            return False
+        return summary.completed or summary.cancelled
+
+    def _delete_ids(tasks) -> dict[str, bool]:
+        return {task.task_id: _can_delete(task.task_id) for task in tasks or []}
+
     def _event_rows(events: list[dict]) -> str:
         template = templates.get_template("partials/event_row.html")
         return "".join(template.render({"event": event}) for event in events)
 
     def _flow(task_id: str) -> dict:
         flow = build_flow(idx.events(task_id), worktree_root=root)
-        return flow_view(flow)
+        return flow_view(flow, now=datetime.now(timezone.utc))
 
     def _completed(events: list[dict]) -> bool:
         return any(event.get("type") == "factory.task.completed" for event in events)
@@ -556,6 +570,7 @@ def create_app(
                 "repo": str(handle.repo),
                 "ticket": str(handle.ticket_path),
                 "log_path": str(handle.log_path),
+                "preflight_warnings": handle.extra.get("preflightWarnings") or [],
                 "tail": run_manager.tail(task_id),
             }
         }
@@ -586,6 +601,12 @@ def create_app(
                 duration_label = format_duration(summary.duration_s)
                 if duration_label:
                     text += f" · {duration_label} elapsed"
+                progress = summary.progress
+                if progress.get("stale"):
+                    text += (
+                        f" · no new events for {progress['idle_duration']}"
+                        " — agent may be thinking or stuck"
+                    )
                 text += "."
             return {
                 "tone": "run",
@@ -681,6 +702,7 @@ def create_app(
                 run_error=None,
                 examples=_examples(),
                 repair_ids=_repair_ids(dashboard.get("tasks")),
+                delete_ids=_delete_ids(dashboard.get("tasks")),
             ),
         )
 
@@ -711,6 +733,7 @@ def create_app(
                     run_error=str(exc),
                     examples=_examples(),
                     repair_ids=_repair_ids(dashboard.get("tasks")),
+                    delete_ids=_delete_ids(dashboard.get("tasks")),
                 ),
                 status_code=400,
             )
@@ -725,6 +748,7 @@ def create_app(
             _ctx(
                 dashboard=dashboard,
                 repair_ids=_repair_ids(dashboard.get("tasks")),
+                delete_ids=_delete_ids(dashboard.get("tasks")),
             ),
         )
 
@@ -741,7 +765,11 @@ def create_app(
             return templates.TemplateResponse(
                 request,
                 "starting.html",
-                _ctx(task_id=task_id, **_run_view(task_id)),
+                _ctx(
+                    task_id=task_id,
+                    can_delete=_can_delete(task_id),
+                    **_run_view(task_id),
+                ),
             )
         events = idx.events(task_id)
         summary = idx.summary(task_id)
@@ -755,6 +783,7 @@ def create_app(
                 view=_flow(task_id),
                 task_id=task_id,
                 next_action=_next_action(task_id, changes),
+                can_delete=_can_delete(task_id),
                 **_sidecars(events),
                 **_human_view(task_id),
                 **changes,
@@ -877,6 +906,51 @@ def create_app(
             status_code=204,
             headers={"HX-Redirect": f"/tasks/{handle.task_id}"},
         )
+
+    @app.post("/tasks/{task_id}/delete")
+    async def task_delete(request: Request, task_id: str):
+        form = await request.form()
+        if not _token_matches(form, app.state.control_token):
+            return HTMLResponse("invalid control token", status_code=400)
+        if not idx.known(task_id) and not run_manager.knows(task_id):
+            return HTMLResponse("not found", status_code=404)
+        if not idx.nats_ok:
+            return HTMLResponse(
+                "NATS is disconnected; cannot delete evidence.",
+                status_code=503,
+            )
+        handle = run_manager.get(task_id)
+        if handle is not None and handle.active:
+            return HTMLResponse("Cancel the run before deleting it.", status_code=400)
+        summary = idx.summary(task_id)
+        if (
+            handle is None
+            and summary is not None
+            and not summary.completed
+            and not summary.cancelled
+        ):
+            return HTMLResponse("Cancel the run before deleting it.", status_code=400)
+        try:
+            nc, js = await connect_js(app.state.nats_url)
+        except Exception:
+            return HTMLResponse(
+                "NATS is disconnected; cannot delete evidence.",
+                status_code=503,
+            )
+        try:
+            await purge_task(js, task_id)
+        except ValueError as exc:
+            return HTMLResponse(str(exc), status_code=400)
+        except Exception as exc:
+            return HTMLResponse(f"Could not purge evidence: {exc}", status_code=503)
+        finally:
+            await nc.close()
+        idx.drop(task_id)
+        try:
+            run_manager.forget(task_id)
+        except RunRequestError as exc:
+            return HTMLResponse(str(exc), status_code=400)
+        return Response(status_code=204, headers={"HX-Redirect": "/"})
 
     @app.post("/tasks/{task_id}/decision", response_class=HTMLResponse)
     async def task_decision(request: Request, task_id: str) -> Response:

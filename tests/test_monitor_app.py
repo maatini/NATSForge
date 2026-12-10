@@ -217,6 +217,20 @@ def test_summary_unknown_404():
     assert _client().get("/tasks/nope/summary").status_code == 404
 
 
+def test_summary_partial_is_single_root_without_heading(tmp_path: Path):
+    index = EventIndex()
+    task_id = "summary-single-root"
+    index.ingest(make_event(task_id, AGENT_ORCHESTRATOR, SUBJECTS["factory.task.created"], {}))
+    client = TestClient(create_app(index=index, worktree_root=tmp_path))
+    fragment = client.get(f"/tasks/{task_id}/summary").text
+    # The poller swaps this fragment outerHTML every 2s; a heading sibling
+    # of the polling root would accumulate one extra copy per poll.
+    assert "<h1" not in fragment
+    assert fragment.lstrip().startswith('<p class="badges" id="task-summary"')
+    page = client.get(f"/tasks/{task_id}").text
+    assert page.count("<h1>") == 1
+
+
 def test_detail_syncs_raw_event_count():
     index = EventIndex()
     task_id = "raw-count"

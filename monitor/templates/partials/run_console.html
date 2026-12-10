@@ -13,6 +13,13 @@
   <p class="apply-result tone-{{ run.notice_tone }}">{{ run.notice }}</p>
   {% endif %}
   <p class="hint">Ticket <code>{{ run.ticket }}</code> · log <code>{{ run.log_path }}</code></p>
+  {% if run.preflight_warnings %}
+  <div class="preflight-warnings">
+    {% for warning in run.preflight_warnings %}
+    <p class="apply-result tone-warn">Preflight warning: {{ warning }}</p>
+    {% endfor %}
+  </div>
+  {% endif %}
   {% if run.queued %}
   <p class="hint">Queued: waiting for <code>python -m orchestrator.worker</code> to pick up the command.</p>
   {% endif %}

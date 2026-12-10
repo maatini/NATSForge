@@ -2,6 +2,8 @@
 {% block title %}{{ summary.ticket_name or summary.task_id }}{% endblock %}
 {% block content %}
 <p><a href="/">All tasks</a></p>
+<h1>{{ summary.ticket_name or ("Task " ~ summary.task_id[:8]) }}</h1>
+{% include "partials/task_delete.html" %}
 {% include "partials/task_header.html" %}
 {% include "partials/next_action.html" %}
 

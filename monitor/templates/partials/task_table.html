@@ -53,6 +53,11 @@
       <td>
         <span class="badge stage-{{ task.stage }}">{{ task.stage }}</span>
         {% if task.attempt > 1 %}<span class="chip">attempt {{ task.attempt }}</span>{% endif %}
+        {% set prog = dashboard.progress.get(task.task_id) if dashboard.progress else None %}
+        {% if prog and prog.active %}
+        <span class="progress-track progress-mini" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ prog.percent }}" aria-label="Progress: {{ prog.current_label }}, {{ prog.percent }} percent"><span class="progress-fill tone-{{ prog.tone }}" style="width: {{ prog.percent }}%"></span></span>
+        <span class="muted">{{ prog.percent }}%{% if prog.elapsed %} · {{ prog.elapsed }} in stage{% endif %}</span>
+        {% endif %}
       </td>
       <td><span class="badge gate-{{ task.gate }}">{{ task.gate }}</span></td>
       <td><span class="badge review-{{ task.review }}">{{ task.review }}</span></td>
@@ -76,6 +81,11 @@
           <input type="hidden" name="token" value="{{ control_token }}">
           <button class="button" type="submit" title="Start a new run with this ticket and a repair reason">Repair</button>
         </form>
+        {% endif %}
+        {% if delete_ids and delete_ids.get(task.task_id) %}
+        {% with task_id=task.task_id, can_delete=true %}
+        {% include "partials/task_delete.html" %}
+        {% endwith %}
         {% endif %}
       </td>
     </tr>

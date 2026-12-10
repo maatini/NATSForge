@@ -1,0 +1,14 @@
+{% if progress %}
+<span class="progress tone-{{ progress.tone }}{% if progress.active %} is-active{% endif %}{% if progress.stale %} is-stale{% endif %}">
+  <span class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ progress.percent }}" aria-label="Run progress: {{ progress.current_label }}, {{ progress.percent }} percent">
+    <span class="progress-fill tone-{{ progress.tone }}" style="width: {{ progress.percent }}%"></span>
+  </span>
+  <span class="progress-meta">
+    <strong>{{ progress.current_label }}</strong>
+    <span>{{ progress.percent }}% · {{ progress.finished_steps }}/{{ progress.total_steps }} stages</span>
+    {% if progress.elapsed %}<span>· {{ progress.elapsed }} in stage</span>{% endif %}
+    {% if progress.active and progress.idle_label %}<span>· last event {{ progress.idle_label }}</span>{% endif %}
+    {% if progress.stale %}<span class="progress-stale">no new events for {{ progress.idle_duration }} — may be thinking or stuck</span>{% endif %}
+  </span>
+</span>
+{% endif %}

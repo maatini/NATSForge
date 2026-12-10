@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from monitor.flow import parse_timestamp
+from monitor.flow import format_duration, format_relative, parse_timestamp
 
 _ROLE_ORDER = ("planner", "tester", "builder", "gate", "reviewer")
+
+# No event for this long while a stage owns the run: the agent is probably
+# still thinking between tool calls, or it is stuck. Either way the UI must
+# say so instead of looking frozen.
+STALE_AFTER_S = 120.0
 
 
 @dataclass(frozen=True)
@@ -37,6 +43,13 @@ class TaskSummary:
     cancelled: bool = False
     paused: bool = False
     human: str = "missing"
+    last_event_at: str | None = None
+    stage_started_at: str | None = None
+
+    @property
+    def progress(self) -> dict[str, Any]:
+        """Progress-bar view against the wall clock (see progress_view)."""
+        return progress_view(self)
 
     @property
     def merge_allowed(self) -> bool:
@@ -82,8 +95,12 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:
     open_roles: list[str] = []
     role_state: dict[str, str] = {name: "pending" for name in _ROLE_ORDER}
     starts: dict[str, int] = {}
+    last_event_at: str | None = None
+    stage_started_at: str | None = None
 
     for event in events:
+        if event.get("timestamp"):
+            last_event_at = str(event["timestamp"])
         payload = event.get("payload") or {}
         agent_id = str(event.get("agentId") or "")
         event_type = event.get("type")
@@ -101,6 +118,7 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:
             starts[role] = starts.get(role, 0) + 1
             open_roles.append(role)
             role_state[role] = "running"
+            stage_started_at = last_event_at
             if role == "reviewer" and review == "missing":
                 review = "pending"
         elif event_type == "factory.agent.finished":
@@ -111,6 +129,7 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:
             starts["gate"] = starts.get("gate", 0) + 1
             open_roles.append("gate")
             role_state["gate"] = "running"
+            stage_started_at = last_event_at
         elif event_type == "factory.gate.passed":
             gate = "passed"
             role_state["gate"] = "ok"
@@ -132,6 +151,7 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:
             review_request_id = str(event.get("eventId") or "")
             role_state["reviewer"] = "waiting"
             role_state.setdefault("human", "pending")
+            stage_started_at = last_event_at
             _pop_role(open_roles, "reviewer")
             if human == "missing":
                 open_roles.append("human")
@@ -158,6 +178,7 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:
             if "builder" not in open_roles:
                 open_roles.append("builder")
             role_state["builder"] = "running"
+            stage_started_at = last_event_at
         elif event_type == "factory.task.completed":
             completed = True
         elif event_type == "factory.task.cancelled":
@@ -214,4 +235,112 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:
         cancelled=cancelled,
         paused=paused,
         human=human,
+        last_event_at=last_event_at,
+        stage_started_at=stage_started_at,
     )
+
+
+_STAGE_LABEL = {
+    "researcher": "Researcher",
+    "planner": "Planner",
+    "tester": "Tester",
+    "builder": "Builder",
+    "gate": "Gate",
+    "reviewer": "Reviewer",
+    "human": "Human decision",
+}
+
+
+def progress_view(
+    summary: TaskSummary, *, now: datetime | None = None
+) -> dict[str, Any]:
+    """Progress-bar derivation for one task (pure; ``now`` is injectable).
+
+    ``percent`` counts roles that reached a terminal state (ok/failed) of
+    all roles; a settled run (completed and not waiting for a human) reads
+    100. ``active`` keeps the (striped) bar moving while the run can still
+    publish events. ``stale`` flags a running stage that has published
+    nothing for ``STALE_AFTER_S`` — agent thinking is normal between tool
+    calls, silence past the threshold is worth naming. Paused and
+    awaiting-human runs are legitimately idle and never stale.
+    """
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    total = len(summary.roles)
+    finished = sum(1 for role in summary.roles if role.state in {"ok", "failed"})
+    awaiting = summary.awaiting_human
+    settled = summary.completed and not awaiting
+    if settled:
+        percent = 100
+    elif total:
+        percent = round(100 * finished / total)
+    else:
+        percent = 0
+    active = not settled
+    if settled:
+        # The bar reads 100%; the step count must not contradict it.
+        finished = total
+
+    if summary.cancelled:
+        current_label = "Cancelled"
+        tone = "fail"
+    elif awaiting:
+        current_label = "Human decision"
+        tone = "run"
+    elif settled:
+        current_label = "Done" if summary.merge_allowed else "Finished"
+        tone = "ok" if summary.merge_allowed else "fail"
+    elif summary.paused:
+        current_label = "Paused"
+        tone = "run"
+    elif summary.stage in _STAGE_LABEL:
+        current_label = _STAGE_LABEL[summary.stage]
+        tone = "run"
+    else:
+        current_label = "Queued"
+        tone = "run"
+
+    elapsed_s: float | None = None
+    if active and summary.stage not in {"queued", "done", "cancelled"}:
+        started = parse_timestamp(summary.stage_started_at)
+        if started is not None:
+            if started.tzinfo is None:
+                started = started.replace(tzinfo=timezone.utc)
+            delta = (current - started).total_seconds()
+            elapsed_s = delta if delta >= 0 else None
+
+    idle_s: float | None = None
+    if active:
+        last = parse_timestamp(summary.last_event_at)
+        if last is not None:
+            if last.tzinfo is None:
+                last = last.replace(tzinfo=timezone.utc)
+            delta = (current - last).total_seconds()
+            idle_s = delta if delta >= 0 else None
+
+    stale = bool(
+        active
+        and not awaiting
+        and not summary.paused
+        and idle_s is not None
+        and idle_s >= STALE_AFTER_S
+    )
+    return {
+        "percent": percent,
+        "finished_steps": finished,
+        "total_steps": total,
+        "active": active,
+        "current_label": current_label,
+        "stage": summary.stage,
+        "tone": tone,
+        "elapsed_s": elapsed_s,
+        "elapsed": format_duration(elapsed_s),
+        "idle_s": idle_s,
+        "idle_label": format_relative(summary.last_event_at, now=current)
+        if summary.last_event_at
+        else "",
+        "idle_duration": format_duration(idle_s),
+        "stale": stale,
+        "last_event_at": summary.last_event_at or "",
+    }

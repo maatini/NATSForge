@@ -165,9 +165,12 @@ table.events { font-size: 0.82rem; min-width: 34rem; }
 }
 .button:hover { border-color: var(--muted); }
 .button.primary { background: #173b2c; border-color: var(--ok); color: var(--ok); }
+.button.danger { color: var(--fail); border-color: #5a2024; }
+.button.danger:hover { border-color: var(--fail); }
 .apply-result { margin: 0.5rem 0; padding: 0.5rem 0.7rem; border-radius: 6px; }
 .apply-result.tone-ok { background: #14271f; color: var(--ok); }
 .apply-result.tone-fail { background: #2c1517; color: var(--fail); }
+.apply-result.tone-warn { background: #2c2415; color: #e8b64c; }
 .apply-result pre { margin: 0.4rem 0 0; }
 
 /* New run form and process console */
@@ -285,8 +288,10 @@ a.chip:hover, a.chip.active { color: var(--fg); border-color: var(--muted); }
   .banner { background: #f9dbdb; color: #7a1d1d; }
   .button { background: #e8ecf2; }
   .button.primary { background: #d9f0e3; }
+  .button.danger { background: #f9e2e2; }
   .apply-result.tone-ok { background: #dcf2e6; }
   .apply-result.tone-fail { background: #f9e2e2; }
+  .apply-result.tone-warn { background: #fdf3d7; color: #7a5b12; }
   .line { border-bottom-color: #e3e7ee; }
 }
 
@@ -337,6 +342,40 @@ a.chip:hover, a.chip.active { color: var(--fg); border-color: var(--muted); }
 .step.tone-muted .step-symbol { color: var(--muted); }
 .step-label { font-weight: 600; font-size: 0.85rem; }
 .step-status, .step-dur { font-size: 0.72rem; color: var(--muted); }
+
+/* Run progress bar (header, flow, dashboard mini) */
+.progress { display: block; margin-top: 0.5rem; }
+.progress-track {
+  display: block; position: relative; height: 0.55rem; border-radius: 999px;
+  background: #1b1f27; overflow: hidden;
+}
+.progress-fill {
+  position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px;
+  background: var(--run); transition: width 0.6s ease;
+}
+.progress-fill.tone-ok { background: var(--ok); }
+.progress-fill.tone-fail { background: var(--fail); }
+.progress.is-active .progress-fill {
+  background-image: repeating-linear-gradient(
+    45deg, rgba(255, 255, 255, 0.18) 0 0.5rem, transparent 0.5rem 1rem
+  );
+  background-size: 1.42rem 100%;
+  animation: progress-stripes 1s linear infinite;
+}
+@keyframes progress-stripes { to { background-position: 1.42rem 0; } }
+.progress-meta {
+  display: flex; gap: 0.45rem; flex-wrap: wrap; align-items: baseline;
+  font-size: 0.8rem; color: var(--muted); margin-top: 0.3rem;
+}
+.progress-meta strong { color: var(--fg); }
+.progress-stale { color: #e8b64c; font-weight: 600; }
+.progress-mini { min-width: 5rem; margin-top: 0.3rem; }
+.step.tone-run .step-symbol { animation: step-pulse 1.2s ease-in-out infinite alternate; }
+@keyframes step-pulse { from { opacity: 0.45; } to { opacity: 1; } }
+@media (prefers-color-scheme: light) {
+  .progress-track { background: #dfe4ec; }
+  .progress-stale { color: #7a5b12; }
+}
 
 /* Waterfall bars in the flow list */
 .waterfall {

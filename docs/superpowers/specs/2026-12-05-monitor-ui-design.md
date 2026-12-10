@@ -25,7 +25,7 @@ Success for the first slice: with a fake pipeline run on the test NATS, the list
 ## 2. Rulings
 
 - NATS JetStream remains the only evidence source. `EventIndex` is a projection: discarded on process exit, rebuilt from a full replay, then followed with `DeliverPolicy.NEW`.
-- The UI is read-only on NATS. It does not publish, ack in a way that deletes, or create streams other than the existing `ensure_stream` on connect (same helper as the CLI).
+- The UI publishes run-control and human-decision events. An explicit **Delete** is irreversible operator hygiene: it purges `factory.<taskId>.>` plus matching `factory.command.requested`, drops the in-memory index immediately, and removes local `_runs` / `_tickets` / `_meta` / worktree artifacts. It does not un-apply a receipt in the target repo. Active and queued runs must be cancelled first. `mise run nats:reset` remains the whole-stream hammer. The UI still does not ack in a way that deletes, and it does not create streams other than the existing `ensure_stream` on connect.
 - CLI `python -m monitor.cli` is unchanged in flags and output.
 - Bind `127.0.0.1` only. No authentication.
 - Agent isolation is unchanged. Gate and Reviewer still do not receive the ticket. The UI shows ticket/plan to the human operator.

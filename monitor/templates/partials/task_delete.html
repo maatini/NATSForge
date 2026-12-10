@@ -1,0 +1,7 @@
+{% if can_delete %}
+<form class="inline-form run-delete" hx-post="/tasks/{{ task_id }}/delete"
+      hx-confirm="Delete this task? Evidence and local artifacts are permanently removed. An applied receipt in the target repo is not undone.">
+  <input type="hidden" name="token" value="{{ control_token }}">
+  <button class="button danger" type="submit" title="Remove this task from JetStream and local artifacts">Delete</button>
+</form>
+{% endif %}
