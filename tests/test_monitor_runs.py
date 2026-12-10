@@ -126,6 +126,41 @@ async def test_start_rejects_empty_ticket_unknown_repo_and_bad_limits(tmp_path: 
         await manager.start(ticket="x", repo="target-a", timeout="1")
 
 
+async def test_start_blocked_when_marker_repo_has_no_factory_toml(tmp_path: Path):
+    manager = _manager(tmp_path)
+    events: list = []
+    manager.publisher = _collect(events)
+    (tmp_path / "factory" / "examples" / "target-a" / "go.mod").write_text(
+        "module example.com/x\n"
+    )
+    with pytest.raises(RunRequestError, match=r"factory\.toml"):
+        await manager.start(ticket="# Go\n", repo="target-a")
+    assert events == []
+    assert manager.active_count() == 0
+    tickets = tmp_path / "wt" / "_tickets"
+    assert not tickets.exists() or not list(tickets.glob("*.md"))
+
+
+async def test_start_warns_when_go_ticket_targets_empty_repo(tmp_path: Path):
+    manager = _manager(tmp_path, "print('hello from run')")
+    events: list = []
+    manager.publisher = _collect(events)
+    handle = await manager.start(
+        ticket="# Space Invaders\nImplementierung mit Go + HTMX\n",
+        repo="target-a",
+    )
+    assert handle.process is not None
+    await asyncio.wait_for(handle.process.wait(), timeout=10)
+    warnings = handle.extra.get("preflightWarnings") or []
+    assert any("Go" in warning for warning in warnings)
+    assert "preflight warning" in manager.tail(handle.task_id)
+    assert any(
+        "Go" in warning for warning in events[0][2]["preflightWarnings"]
+    )
+    data = await _wait_register(manager, handle.task_id, "exited")
+    assert any("Go" in warning for warning in data["preflightWarnings"])
+
+
 async def test_start_limits_parallel_runs(tmp_path: Path):
     manager = RunManager(
         factory_root=_factory(tmp_path),

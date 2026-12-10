@@ -51,9 +51,11 @@ from orchestrator.outputs import write_output
 from orchestrator.policy import is_valid_task_id
 from orchestrator.sandbox import run_process
 from orchestrator.target_contract import (
+    ContractError,
     gate_cli_flags,
     is_green,
     load_contract,
+    preflight,
     run_command,
     tester_cli_flags,
 )
@@ -375,6 +377,15 @@ class Pipeline:
         self.task_id = task_id
         # Raises before any NATS connection or worktree is created.
         self.contract = load_contract(self.repo)
+        try:
+            ticket_text = self.ticket.read_text(encoding="utf-8")[:200_000]
+        except (OSError, UnicodeDecodeError):
+            ticket_text = ""
+        pf_errors, pf_warnings = preflight(self.repo, ticket_text)
+        if pf_errors:
+            raise ContractError("; ".join(pf_errors))
+        for warning in pf_warnings:
+            print(f"preflight warning: {warning}", file=sys.stderr)
         self.nats_url = nats_url
         self.max_turns = max_turns
         self.timeout = timeout

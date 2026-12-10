@@ -14,6 +14,7 @@ from orchestrator.target_contract import (
     gate_cli_flags,
     is_green,
     load_contract,
+    preflight,
     run_command,
     write_allowed,
 )
@@ -225,14 +226,94 @@ def test_gate_cli_flags_include_ignored_allow():
     assert flags[-4:] == ["--ignored-allow", "target/", "--ignored-allow", "*.class"]
 
 
-def test_example_target_spring_allows_target_dir():
-    contract = load_contract(Path("examples/target-spring"))
-    assert contract.ignored_allow == ("target/",)
-    assert "--ignored-allow" in gate_cli_flags(contract)
-
-
-def test_example_target_go_contract():
-    contract = load_contract(Path("examples/target-go"))
+def test_example_invaders_go_contract():
+    contract = load_contract(Path("examples/invaders-go"))
     assert contract.command == ("go", "test", "./...")
     assert contract.green_exit_codes == (0,)
     assert contract.write_roots == (".",)
+
+
+def _factory_toml(command_toml: str) -> str:
+    return f'[gate]\ncommand = {command_toml}\n\n[tester]\nwrite_roots = ["."]\n'
+
+
+def test_preflight_go_marker_without_factory_toml_is_error(tmp_path: Path):
+    (tmp_path / "go.mod").write_text("module example.com/x\n")
+    errors, warnings = preflight(tmp_path)
+    assert errors
+    assert "factory.toml" in errors[0]
+    assert "go.mod" in errors[0]
+    assert warnings == ()
+
+
+def test_preflight_maven_marker_without_factory_toml_is_error(tmp_path: Path):
+    (tmp_path / "pom.xml").write_text("<project/>\n")
+    errors, _warnings = preflight(tmp_path)
+    assert errors
+    assert "pom.xml" in errors[0]
+
+
+def test_preflight_invalid_factory_toml_is_error(tmp_path: Path):
+    (tmp_path / "factory.toml").write_text("[[[")
+    errors, warnings = preflight(tmp_path)
+    assert errors
+    assert "factory.toml" in errors[0]
+    assert warnings == ()
+
+
+def test_preflight_missing_gate_binary_is_error(tmp_path: Path):
+    (tmp_path / "factory.toml").write_text(
+        _factory_toml('["definitely-missing-gate-binary-xyz", "test"]')
+    )
+    errors, _warnings = preflight(tmp_path)
+    assert errors
+    assert "definitely-missing-gate-binary-xyz" in errors[0]
+
+
+def test_preflight_missing_repo_is_error(tmp_path: Path):
+    errors, _warnings = preflight(tmp_path / "nope")
+    assert errors
+    assert "does not exist" in errors[0]
+
+
+def test_preflight_empty_repo_without_factory_toml_warns(tmp_path: Path):
+    errors, warnings = preflight(tmp_path)
+    assert errors == ()
+    assert warnings
+    assert "empty" in warnings[0]
+
+
+def test_preflight_go_ticket_without_factory_toml_warns(tmp_path: Path):
+    (tmp_path / "README.md").write_text("demo\n")
+    errors, warnings = preflight(
+        tmp_path, "# Space Invaders\nImplementierung mit Go + HTMX\n"
+    )
+    assert errors == ()
+    assert any("Go" in warning for warning in warnings)
+
+
+def test_preflight_python_repo_without_factory_toml_is_clean(tmp_path: Path):
+    (tmp_path / "pyproject.toml").write_text("[project]\nname = 'x'\n")
+    errors, warnings = preflight(tmp_path, "# Python ticket\n")
+    assert errors == ()
+    assert warnings == ()
+
+
+def test_preflight_marker_with_valid_factory_toml_is_clean(tmp_path: Path):
+    (tmp_path / "go.mod").write_text("module example.com/x\n")
+    (tmp_path / "factory.toml").write_text(
+        _factory_toml(f'["{sys.executable}", "-m", "pytest", "-q"]')
+    )
+    errors, warnings = preflight(tmp_path, "# Go ticket\n")
+    assert errors == ()
+    assert warnings == ()
+
+
+def test_preflight_relative_gate_command_checks_repo_file(tmp_path: Path):
+    (tmp_path / "factory.toml").write_text(_factory_toml('["./mvnw", "test"]'))
+    errors, _warnings = preflight(tmp_path)
+    assert errors
+    (tmp_path / "mvnw").write_text("#!/bin/sh\n")
+    errors, warnings = preflight(tmp_path)
+    assert errors == ()
+    assert warnings == ()

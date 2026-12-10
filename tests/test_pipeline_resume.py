@@ -33,6 +33,7 @@ from orchestrator.pipeline import (
     StateError,
     ensure_checkpoint_matches,
 )
+from orchestrator.target_contract import ContractError
 from orchestrator.worktree import create_worktree, ensure_git_repo
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -87,6 +88,37 @@ def _pipeline(repo: Path, worktree_root: Path, task_id: str) -> Pipeline:
         task_id=task_id,
         **_fakes(),
     )
+
+
+def test_pipeline_rejects_go_marker_repo_without_factory_toml(tmp_path: Path):
+    repo = _copy_target(tmp_path)
+    (repo / "go.mod").write_text("module example.com/x\n")
+    with pytest.raises(ContractError, match="factory.toml"):
+        _pipeline(repo, tmp_path / "wt", "preflight-reject-1")
+
+
+def test_pipeline_warns_on_go_ticket_without_factory_toml(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    repo = _copy_target(tmp_path)
+    ticket = tmp_path / "go-ticket.md"
+    ticket.write_text("# Space Invaders\nImplementierung mit Go + HTMX\n")
+    pipeline = Pipeline(
+        ticket=ticket,
+        repo=repo,
+        nats_url="nats://127.0.0.1:1",
+        worktree_root=tmp_path / "wt",
+        max_turns=5,
+        timeout=5,
+        cleanup=False,
+        task_id="preflight-warn-1",
+        **_fakes(),
+    )
+    captured = capsys.readouterr()
+    assert "preflight warning" in captured.err
+    assert "Go" in captured.err
+    # Warning only: the frozen contract stays the Python default.
+    assert pipeline.contract.command[1:] == ("-m", "pytest", "-q")
 
 
 async def _events(nats_url: str, task_id: str) -> list[dict]:

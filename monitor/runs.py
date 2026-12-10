@@ -18,6 +18,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import sys
 import time
@@ -25,10 +26,13 @@ import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from events.schema import SUBJECTS, utc_now_iso
 from orchestrator.policy import allowed_repo_roots, bounded_int, is_valid_task_id
 from orchestrator.run_register import read_register, write_register
+from orchestrator.target_contract import preflight
+from orchestrator.worktree import remove_worktree, worktree_path
 
 TICKET_CAP = 200_000
 LOG_TAIL_CAP = 64 * 1024
@@ -269,6 +273,7 @@ class RunManager:
                     "researcher": bool(data.get("researcher")),
                     "maxTurns": data.get("maxTurns") or 20,
                     "timeout": data.get("timeout") or 600,
+                    "preflightWarnings": data.get("preflightWarnings") or [],
                     "restored": True,
                 },
             )
@@ -297,6 +302,7 @@ class RunManager:
             "researcher": bool(handle.extra.get("researcher")),
             "maxTurns": handle.extra.get("maxTurns"),
             "timeout": handle.extra.get("timeout"),
+            "preflightWarnings": handle.extra.get("preflightWarnings") or [],
             "launcher": handle.launcher,
         }
 
@@ -569,6 +575,51 @@ class RunManager:
             repair_of=task_id,
         )
 
+    def forget(self, task_id: str) -> None:
+        """Remove local run artifacts. Refuses while the process is still live."""
+        if not is_valid_task_id(task_id):
+            raise RunRequestError("The task id is not valid.")
+        handle = self.get(task_id)
+        if handle is not None and handle.active:
+            raise RunRequestError("Cancel the run before deleting it.")
+        repo = handle.repo if handle is not None else self.worktree_root
+        worktree = worktree_path(self.worktree_root, task_id)
+        try:
+            remove_worktree(repo, worktree, task_id)
+        except OSError:
+            pass
+        if worktree.exists():
+            shutil.rmtree(worktree, ignore_errors=True)
+        for path in (
+            self.register_path(task_id),
+            self.worktree_root / "_runs" / f"{task_id}.log",
+        ):
+            try:
+                path.unlink()
+            except OSError:
+                pass
+        tickets = self.worktree_root / "_tickets"
+        if tickets.is_dir():
+            for path in tickets.glob(f"{task_id}-*.md"):
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+        if handle is not None:
+            log_path = handle.log_path
+            if log_path.is_file():
+                try:
+                    log_path.unlink()
+                except OSError:
+                    pass
+            ticket_path = handle.ticket_path
+            if ticket_path.is_file() and ticket_path.name.startswith(f"{task_id}-"):
+                try:
+                    ticket_path.unlink()
+                except OSError:
+                    pass
+        self._runs.pop(task_id, None)
+
     # -- start ----------------------------------------------------------
 
     async def start(
@@ -592,6 +643,9 @@ class RunManager:
                 f"The ticket is too large ({len(text):,} chars, limit {TICKET_CAP:,})."
             )
         target = self._find_repo(str(repo or ""))
+        pf_errors, pf_warnings = preflight(target.path, text)
+        if pf_errors:
+            raise RunRequestError("Preflight failed: " + "; ".join(pf_errors))
         review = str(review_mode or "strict")
         if review not in REVIEW_MODES:
             raise RunRequestError("Review mode must be strict or demo.")
@@ -654,7 +708,7 @@ class RunManager:
         if repair_of:
             cmd += ["--repair-of", str(repair_of)]
 
-        requested = {
+        requested: dict[str, Any] = {
             "command": "run.repair" if repair_of else "run.started",
             "repo": str(target.path),
             "repoName": target.name,
@@ -669,6 +723,8 @@ class RunManager:
         if repair_of:
             requested["repairOf"] = str(repair_of)
             requested["repairReason"] = seed_reason
+        if pf_warnings:
+            requested["preflightWarnings"] = list(pf_warnings)
 
         handle = RunHandle(
             task_id=task_id,
@@ -683,6 +739,7 @@ class RunManager:
                 "researcher": bool(researcher),
                 "maxTurns": turns,
                 "timeout": seconds,
+                "preflightWarnings": list(pf_warnings),
             },
             repair_of=str(repair_of) if repair_of else None,
             launcher=self.launcher,
@@ -737,6 +794,10 @@ class RunManager:
         log = log_path.open("ab")
         try:
             log.write((f"$ {shlex.join(cmd)}\n\n").encode("utf-8"))
+            for warning in pf_warnings:
+                log.write(f"preflight warning: {warning}\n".encode("utf-8"))
+            if pf_warnings:
+                log.write(b"\n")
             log.flush()
             handle.process = await asyncio.create_subprocess_exec(
                 *cmd,

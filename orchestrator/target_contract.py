@@ -7,6 +7,7 @@ the worktree. Without a factory.toml the Python pytest default applies.
 from __future__ import annotations
 
 import re
+import shutil
 import sys
 import tomllib
 from collections.abc import Sequence
@@ -162,6 +163,106 @@ def load_contract(repo: Path) -> TargetContract:
         tester_red_exit_codes=reds,
         ignored_allow=_ignored_allow(gate.get("ignored_allow", [])),
     )
+
+
+# Marker file -> (label, suggested test command) for stacks whose test
+# runner is never the Python pytest default.
+_STACK_MARKERS: tuple[tuple[str, str, str], ...] = (
+    ("go.mod", "Go", "go test ./..."),
+    ("pom.xml", "Java/Maven", "./mvnw test or mvn test"),
+    ("build.gradle", "Java/Gradle", "./gradlew test or gradle test"),
+    ("build.gradle.kts", "Java/Gradle", "./gradlew test or gradle test"),
+    ("package.json", "Node.js", "npm test"),
+    ("Cargo.toml", "Rust", "cargo test"),
+)
+
+# Ticket mentions -> label. Weaker than marker files: the ticket is a
+# hint about intent, never proof of the target stack.
+_TICKET_STACKS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(r"\bgolang\b|\bgo\.mod\b|\bgo\s+test\b|(?<![A-Za-z0-9_])Go(?![A-Za-z0-9_])"),
+        "Go",
+    ),
+    (re.compile(r"\bjava\b|\bmaven\b|\bgradle\b|\bspring\s+boot\b", re.IGNORECASE), "Java"),
+    (re.compile(r"\bnode\.?js\b|\bnpm\b|\btypescript\b", re.IGNORECASE), "Node.js"),
+    (re.compile(r"\brand\b|\bcargo\b", re.IGNORECASE), "Rust"),
+)
+
+
+def _gate_binary_missing(repo: Path, command: Sequence[str]) -> bool:
+    if not command:
+        return False
+    program = command[0]
+    if "/" in program:
+        candidate = Path(program) if Path(program).is_absolute() else repo / program
+        return not candidate.is_file()
+    return shutil.which(program) is None
+
+
+def preflight(repo: Path, ticket_text: str = "") -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Fail-fast target checks before any agent spends a turn.
+
+    Returns ``(errors, warnings)``. Errors are unambiguous mismatches
+    that must block the run: an invalid ``factory.toml``, a non-Python
+    stack marker without ``factory.toml`` (the pytest default would
+    silently test the wrong thing), a gate binary that does not exist,
+    or a missing repository. Warnings are hints that still allow the
+    start: an empty repository or a ticket naming a non-Python stack,
+    each time without a ``factory.toml`` declaring the real test
+    command.
+    """
+    repo = Path(repo)
+    if not repo.is_dir():
+        return (f"repository does not exist: {repo}",), ()
+    if (repo / CONTRACT_FILE).is_file():
+        try:
+            contract = load_contract(repo)
+        except ContractError as exc:
+            return (str(exc),), ()
+        if _gate_binary_missing(repo, contract.command):
+            return (
+                (
+                    f"gate command {contract.command[0]!r} from factory.toml "
+                    "was not found; fix the command or install the tool",
+                ),
+                (),
+            )
+        return (), ()
+    found = [
+        (name, label, hint)
+        for name, label, hint in _STACK_MARKERS
+        if (repo / name).is_file()
+    ]
+    if found:
+        markers = ", ".join(name for name, _label, _hint in found)
+        _name, label, hint = found[0]
+        return (
+            (
+                f"found stack marker(s) {markers} ({label}) but no factory.toml: "
+                "without one the Python pytest default applies, not "
+                f"{hint}. Create factory.toml declaring the {label} test "
+                "command under [gate] and the tester write roots under [tester].",
+            ),
+            (),
+        )
+    warnings: list[str] = []
+    try:
+        entries = [entry for entry in repo.iterdir() if entry.name != ".git"]
+    except OSError:
+        entries = []
+    if not entries:
+        warnings.append(
+            "repository is empty and has no factory.toml; "
+            "the Python pytest default applies"
+        )
+    for pattern, label in _TICKET_STACKS:
+        if pattern.search(ticket_text or ""):
+            warnings.append(
+                f"ticket mentions {label} but the repository has no "
+                "factory.toml; the Python pytest default applies unless "
+                "the target declares its test command"
+            )
+    return (), tuple(warnings)
 
 
 def run_command(
