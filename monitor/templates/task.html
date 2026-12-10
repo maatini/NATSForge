@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}{{ summary.ticket_name or summary.task_id }}{% endblock %}
+{% block content %}
+<p><a href="/">All tasks</a></p>
+{% include "partials/task_header.html" %}
+
+{% include "partials/run_context.html" %}
+{% if run %}{% include "partials/run_console.html" %}{% endif %}
+{% include "partials/human_decision.html" %}
+{% include "partials/flow.html" %}
+{% include "partials/changes.html" %}
+
+{% include "partials/sources.html" %}
+
+<details class="raw-events">
+  <summary>Raw events (<span data-event-count>{{ events|length }}</span>)</summary>
+  <div class="table-scroll">
+  <table class="events">
+    <thead>
+      <tr><th>Time</th><th>Type</th><th>Agent</th><th>Payload</th></tr>
+    </thead>
+    <tbody id="event-log"
+           hx-ext="sse"
+           sse-connect="/tasks/{{ summary.task_id }}/events/live?after={{ events|length - 1 }}"
+           sse-swap="factory.event"
+           sse-close="done"
+           hx-swap="beforeend">
+      {% for event in events %}
+        {% include "partials/event_row.html" %}
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</details>
+{% endblock %}

@@ -1,0 +1,102 @@
+"""Process policy: env allowlists, process-group timeouts, docker fail-closed."""
+
+from __future__ import annotations
+
+import os
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from orchestrator.sandbox import (
+    SandboxError,
+    env_for_role,
+    run_command,
+    run_process,
+)
+
+
+def test_env_for_role_strips_api_key_for_verifier_and_testcmd():
+    base = {
+        "PATH": "/bin",
+        "HOME": "/tmp",
+        "ANTHROPIC_API_KEY": "secret",
+        "AWS_SECRET_ACCESS_KEY": "aws",
+        "GITHUB_TOKEN": "gh",
+        "NATS_URL": "nats://127.0.0.1:4222",
+        "PYTHONPATH": "/factory",
+    }
+    for role in ("verifier", "testcmd"):
+        env = env_for_role(role, base)
+        assert "ANTHROPIC_API_KEY" not in env
+        assert "AWS_SECRET_ACCESS_KEY" not in env
+        assert "GITHUB_TOKEN" not in env
+        assert env["NATS_URL"] == "nats://127.0.0.1:4222"
+        assert env["PATH"] == "/bin"
+
+
+def test_env_for_role_keeps_api_key_for_builder():
+    base = {
+        "PATH": "/bin",
+        "HOME": "/tmp",
+        "ANTHROPIC_API_KEY": "secret",
+        "ANTHROPIC_BASE_URL": "https://api.deepseek.com/anthropic",
+        "FACTORY_MODEL": "deepseek-flash",
+        "NATS_URL": "nats://127.0.0.1:4222",
+    }
+    env = env_for_role("builder", base)
+    assert env["ANTHROPIC_API_KEY"] == "secret"
+    assert env["FACTORY_MODEL"] == "deepseek-flash"
+    assert env["ANTHROPIC_BASE_URL"].startswith("https://")
+
+
+async def test_run_process_timeout_kills_child_process_group(tmp_path: Path):
+    script = tmp_path / "hang.py"
+    script.write_text(
+        "import subprocess, sys, time\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'])\n"
+        f"open({str(tmp_path / 'child.pid')!r}, 'w').write(str(child.pid))\n"
+        "time.sleep(120)\n"
+    )
+    env = env_for_role("builder", os.environ)
+    code, _out, timed_out = await run_process(
+        [sys.executable, str(script)], timeout=1, env=env, role="builder"
+    )
+    assert timed_out is True
+    assert code == 124
+    pid_file = tmp_path / "child.pid"
+    # The child may have been killed before writing the pid; if it wrote,
+    # the grandchild must not still be running.
+    if pid_file.exists():
+        pid = int(pid_file.read_text())
+        deadline = time.time() + 2
+        alive = True
+        while time.time() < deadline:
+            try:
+                os.kill(pid, 0)
+            except OSError:
+                alive = False
+                break
+            time.sleep(0.05)
+        assert alive is False
+
+
+def test_run_command_timeout(tmp_path: Path):
+    script = tmp_path / "sleep.py"
+    script.write_text("import time; time.sleep(30)\n")
+    code, output = run_command(
+        tmp_path,
+        [sys.executable, str(script)],
+        timeout=1,
+        sandbox_mode="process",
+    )
+    assert code == 124
+    assert "timeout" in output.lower() or code == 124
+
+
+def test_docker_mode_without_docker_raises(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("FACTORY_SANDBOX", "docker")
+    monkeypatch.setattr("orchestrator.sandbox.shutil.which", lambda _name: None)
+    with pytest.raises(SandboxError):
+        run_command(tmp_path, [sys.executable, "-c", "print(1)"], timeout=5, sandbox_mode="docker")

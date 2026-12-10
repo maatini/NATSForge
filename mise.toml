@@ -1,0 +1,92 @@
+min_version = "2025.1.0"
+
+[tools]
+python = "3.11"
+uv = "latest"
+
+[env]
+_.python.venv = { path = ".venv", create = true }
+_.file = { path = ".env", redact = true }
+PYTHONPATH = "{{ config_root }}"
+FACTORY_ROOT = "{{ config_root }}"
+
+[tasks.install]
+description = "Install Python dependencies into the project venv"
+alias = "i"
+run = "uv pip install -r requirements.txt"
+
+[tasks.doctor]
+description = "Check host prerequisites (python, git, docker/nats-server) on Linux, macOS, or Windows"
+run = "python scripts/doctor.py"
+
+[tasks.test]
+description = "Fast tests without NATS (~17 s); use test:all for the full suite"
+run = "python -m pytest tests/ -q -m \"not integration\""
+
+[tasks."test:all"]
+description = "Full suite including live NATS integration tests (~5 min)"
+run = "python -m pytest tests/ -q"
+
+[tasks."test:integration"]
+description = "Only tests that need a live NATS JetStream server"
+run = "python -m pytest tests/ -q -m integration"
+
+[tasks.lint]
+description = "Lint the factory Python tree"
+run = "ruff check ."
+
+[tasks.typecheck]
+description = "Type-check agents, events, orchestrator, and monitor with mypy"
+run = "mypy"
+
+[tasks.coverage]
+description = "Fast suite with coverage; fails below the 70 % floor"
+run = "python -m pytest tests/ -q -m \"not integration\" --cov --cov-report=term-missing"
+
+[tasks.nats]
+description = "Start NATS with JetStream as a Docker container"
+run = "docker compose up -d --wait nats"
+
+[tasks."nats:down"]
+description = "Stop the NATS Docker container"
+run = "docker compose down"
+
+[tasks."nats:status"]
+description = "Show the NATS container status and health"
+run = "docker compose ps nats"
+
+[tasks."nats:logs"]
+description = "Follow the NATS container logs"
+run = "docker compose logs -f nats"
+
+[tasks."nats:reset"]
+description = "Stop NATS and delete its JetStream volume"
+run = "docker compose down -v"
+
+[tasks."nats:native"]
+description = "Fallback without Docker: run a host nats-server with JetStream"
+run = "nats-server -js -m 8222 -sd .nats-store"
+
+[tasks.run]
+description = "Run the sample ticket through the pipeline"
+run = "python -m orchestrator.main --ticket examples/sample_ticket.md --repo examples/target"
+
+[tasks.monitor]
+description = "Replay or follow factory events (pass extra args after --)"
+run = "python -m monitor.cli"
+
+[tasks.ui]
+description = "Open the localhost monitor UI (127.0.0.1:8765)"
+run = "python -m monitor.serve"
+
+[tasks."ui:queue"]
+description = "Monitor UI in queue mode: publish commands, run no processes"
+run = "python -m monitor.serve --queue"
+
+[tasks.worker]
+description = "Consume factory.command.requested and run the pipeline"
+run = "python -m orchestrator.worker"
+
+[tasks.notify]
+description = "Send gate/review notifications from a durable JetStream consumer"
+run = "python -m monitor.notifications"

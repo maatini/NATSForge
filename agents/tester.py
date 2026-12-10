@@ -1,0 +1,130 @@
+"""Tester agent.
+
+Writes failing tests under the contract's write roots only. The
+orchestrator checks that the frozen test command is RED after this
+process. Production code stays for the builder.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import os
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from dotenv import load_dotenv
+
+from agents.harness import make_hooks, tester_write_policy
+from events.schema import AGENT_TESTER, SUBJECTS, make_event
+from orchestrator.nats_client import connect_js, publish_event
+
+TESTER_ALLOWED_TOOLS = ["Read", "Glob", "Grep", "Write", "Edit", "Bash"]
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Factory tester agent")
+    parser.add_argument("--task-id", required=True)
+    parser.add_argument("--worktree", required=True)
+    parser.add_argument("--ticket", required=True)
+    parser.add_argument("--nats-url", required=True)
+    parser.add_argument("--max-turns", type=int, default=20)
+    parser.add_argument("--plan", required=True)
+    parser.add_argument("--research", default=None)
+    parser.add_argument("--write-root", action="append", required=True)
+    return parser.parse_args(argv)
+
+
+def tool_is_allowed(
+    worktree: Path,
+    tool_name: str,
+    tool_input: dict[str, Any] | None,
+    write_roots: Sequence[str],
+) -> tuple[bool, str]:
+    """Return (allowed, reason). Writes stay under write_roots; Bash stays in the worktree."""
+    policy = tester_write_policy(worktree, write_roots)
+    return policy(tool_name, tool_input or {})
+
+
+def tester_system(write_roots: Sequence[str]) -> str:
+    return f"""You are the tester agent of a software-factory pipeline.
+Write failing tests only, under: {', '.join(write_roots)}.
+Do not implement production code.
+Do not commit, push, or merge.
+"""
+
+
+async def run_tester(args: argparse.Namespace) -> int:
+    load_dotenv()
+    worktree = Path(args.worktree).resolve()
+    ticket_text = Path(args.ticket).read_text()
+    plan_text = Path(args.plan).read_text() if args.plan else ""
+    research_text = Path(args.research).read_text() if args.research else ""
+    nc, js = await connect_js(args.nats_url)
+    task_id = args.task_id
+    try:
+        await publish_event(
+            js,
+            make_event(
+                task_id,
+                AGENT_TESTER,
+                SUBJECTS["factory.agent.started"],
+                {"role": "tester", "worktree": str(worktree), "pid": os.getpid()},
+            ),
+        )
+        from claude_agent_sdk import ClaudeAgentOptions, query
+
+        prompt = (
+            "Write failing tests for this ticket. Do not implement the production code.\n\n"
+            f"{ticket_text}\n\nPlan:\n{plan_text}\n"
+        )
+        if research_text:
+            prompt += f"\nResearch notes:\n{research_text}\n"
+        policy = tester_write_policy(worktree, args.write_root)
+        options = ClaudeAgentOptions(
+            cwd=str(worktree),
+            system_prompt=tester_system(args.write_root),
+            permission_mode="acceptEdits",
+            max_turns=args.max_turns,
+            allowed_tools=TESTER_ALLOWED_TOOLS,
+            disallowed_tools=["WebSearch", "WebFetch"],
+            hooks=make_hooks(js, task_id, AGENT_TESTER, worktree=worktree, policy=policy),
+            model=os.environ.get("FACTORY_MODEL") or None,
+            setting_sources=[],
+        )
+        async for _message in query(prompt=prompt, options=options):
+            pass
+        await publish_event(
+            js,
+            make_event(
+                task_id,
+                AGENT_TESTER,
+                SUBJECTS["factory.agent.finished"],
+                {"role": "tester", "status": "ok"},
+            ),
+        )
+        return 0
+    except Exception as exc:
+        await publish_event(
+            js,
+            make_event(
+                task_id,
+                AGENT_TESTER,
+                SUBJECTS["factory.agent.finished"],
+                {"role": "tester", "status": "error", "error": str(exc)},
+            ),
+        )
+        print(f"tester failed: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        await nc.close()
+
+
+def main() -> None:
+    raise SystemExit(asyncio.run(run_tester(parse_args())))
+
+
+if __name__ == "__main__":
+    main()

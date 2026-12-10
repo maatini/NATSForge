@@ -1,0 +1,24 @@
+[tool.ruff]
+target-version = "py311"
+extend-exclude = ["examples"]
+
+[tool.ruff.lint]
+# Defects plus import sorting and the bugbear subset that stays low-noise.
+select = ["E4", "E7", "E9", "F", "I", "B"]
+ignore = ["B011"]  # assert False is intentional in the negative tests
+
+[tool.ruff.lint.per-file-ignores]
+# Fakes insert the project root on sys.path before importing the factory.
+"tests/fakes/*.py" = ["E402"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["agents", "events", "orchestrator", "monitor"]
+ignore_missing_imports = true
+
+[tool.coverage.run]
+source = ["agents", "events", "orchestrator", "monitor"]
+
+[tool.coverage.report]
+fail_under = 70
+skip_covered = true

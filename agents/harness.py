@@ -1,0 +1,319 @@
+"""Shared hook, guard, and payload plumbing for the LLM agents.
+
+Every agent publishes `factory.tool.call` before a tool runs. The
+builder and tester additionally enforce a write policy and publish
+`factory.file.changed` after writes. Keeping this in one module makes
+the evidence payloads identical across roles.
+
+Enforcement note: the PreToolUse hook is the only enforcement point.
+The SDK auto-approves entries in `allowed_tools` before a
+`can_use_tool` callback would run, so a guard callback there would be
+dead code; policies live in the hook instead. The Bash check is a
+normalised command-string heuristic, not a sandbox: it raises the bar
+against the obvious escapes (global git options, quoting tricks,
+`cd`/redirects out of the worktree) but a determined prompt injection
+can still slip through until P2 container isolation exists.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any
+
+from events.schema import SUBJECTS, make_event, summarize_tool_input
+from orchestrator.nats_client import publish_event
+from orchestrator.target_contract import write_allowed
+from orchestrator.worktree import git_diff, resolve_inside_worktree
+
+WRITE_TOOLS = {"Write", "Edit", "NotebookEdit"}
+_GIT_DENIED_SUBCOMMANDS = {"commit", "push", "merge"}
+# Global git options that consume the following token as their value.
+_GIT_OPTIONS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
+_REDIRECT_RE = re.compile(r"^\d*(>>?)(.*)$")
+
+Policy = Callable[[str, dict[str, Any]], tuple[bool, str]]
+
+
+def _write_path(data: dict[str, Any]) -> str | None:
+    return data.get("file_path") or data.get("path") or data.get("notebook_path")
+
+
+def file_change_payload(worktree: Path, rel_or_abs: str) -> dict[str, Any]:
+    path = Path(rel_or_abs)
+    rel = path.name
+    try:
+        rel = str(Path(rel_or_abs).resolve().relative_to(worktree.resolve()))
+    except ValueError:
+        rel = str(rel_or_abs)
+    diff = git_diff(worktree, rel)
+    encoded = diff.encode()
+    return {
+        "path": rel,
+        "diffSize": len(encoded),
+        "diffHash": hashlib.sha256(encoded).hexdigest()[:16],
+    }
+
+
+def _bash_segments(command: str) -> list[list[str]]:
+    """Split a shell command into per-command token lists, normalised.
+
+    Flattening `$()` substitutions, `$IFS`/ANSI-C quoting, backslash
+    escapes and quote characters makes the token scan below see the
+    command the shell would run (`git${IFS}commit`, `"git" commit` and
+    `g''it commit` all become `git commit`). It is still a heuristic:
+    quoting inside values can produce false positives, which fail
+    closed.
+    """
+    normalized = re.sub(r"\$\(([^()]*)\)", r" \1 ", command)
+    normalized = re.sub(r"\$\{IFS\}|\$IFS|\$'\\t'|\$'\\n'|\$' '", " ", normalized)
+    normalized = re.sub(r"\\(.)", r"\1", normalized)
+    normalized = normalized.replace('"', "").replace("'", "").replace("`", " ")
+    return [
+        segment.split()
+        for segment in re.split(r"&&|\|\||[;|\n&]", normalized)
+        if segment.strip()
+    ]
+
+
+def _resolved_target(worktree: Path, base: Path, target: str) -> Path:
+    path = Path(os.path.expandvars(os.path.expanduser(target)))
+    if not path.is_absolute():
+        path = base / path
+    return path.resolve()
+
+
+def _inside(root: Path, path: Path) -> bool:
+    try:
+        path.relative_to(root.resolve())
+    except ValueError:
+        return False
+    return True
+
+
+def bash_is_allowed(
+    worktree: Path,
+    data: dict[str, Any],
+    *,
+    write_roots: Sequence[str] | None = None,
+    deny_write_roots: Sequence[str] = (),
+) -> tuple[bool, str]:
+    base = worktree.resolve()
+    for key in ("cwd", "working_directory"):
+        cwd = data.get(key)
+        if not cwd:
+            continue
+        try:
+            base = resolve_inside_worktree(worktree, str(cwd))
+        except ValueError:
+            return False, f"bash cwd outside worktree denied: {cwd}"
+    command = str(data.get("command") or "")
+    for tokens in _bash_segments(command):
+        for index, token in enumerate(tokens):
+            if Path(token).name.lower() == "git":
+                lookahead = index + 1
+                while lookahead < len(tokens) and tokens[lookahead].startswith("-"):
+                    lookahead += 2 if tokens[lookahead] in _GIT_OPTIONS_WITH_VALUE else 1
+                if (
+                    lookahead < len(tokens)
+                    and tokens[lookahead].lower() in _GIT_DENIED_SUBCOMMANDS
+                ):
+                    return False, f"git {tokens[lookahead].lower()} denied"
+        # The first token that is not a VAR=value assignment leads the command.
+        lead = 0
+        while lead < len(tokens) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", tokens[lead]):
+            lead += 1
+        if lead < len(tokens) and tokens[lead] == "cd" and lead + 1 < len(tokens):
+            target = _resolved_target(worktree, base, tokens[lead + 1])
+            if not _inside(worktree, target):
+                return False, f"bash cd outside worktree denied: {tokens[lead + 1]}"
+        for index, token in enumerate(tokens):
+            match = _REDIRECT_RE.match(token)
+            if not match:
+                continue
+            target_text = match.group(2)
+            if not target_text:
+                if index + 1 >= len(tokens):
+                    continue
+                target_text = tokens[index + 1]
+            target = _resolved_target(worktree, base, target_text)
+            if not _inside(worktree, target):
+                return False, f"bash redirect outside worktree denied: {target_text}"
+            rel = target.relative_to(worktree.resolve()).as_posix()
+            if write_roots is not None and not write_allowed(rel, write_roots):
+                return False, f"bash redirect outside write_roots denied: {rel}"
+            if deny_write_roots and write_allowed(rel, deny_write_roots):
+                return False, f"bash redirect under tester write_roots denied: {rel}"
+    return True, ""
+
+
+def builder_write_policy(
+    worktree: Path, write_roots: Sequence[str] = ()
+) -> Policy:
+    """Builder writes inside the worktree but never under tester write_roots."""
+    roots = tuple(root for root in write_roots if root != ".")
+
+    def policy(tool_name: str, tool_input: dict[str, Any]) -> tuple[bool, str]:
+        data = tool_input or {}
+        if tool_name == "Bash":
+            return bash_is_allowed(worktree, data, deny_write_roots=roots)
+        if tool_name not in WRITE_TOOLS:
+            return True, ""
+        path = _write_path(data)
+        if not path:
+            return False, "builder write without a path denied"
+        try:
+            resolved = resolve_inside_worktree(worktree, str(path))
+        except ValueError:
+            return False, f"write outside worktree denied: {path}"
+        if not roots:
+            return True, ""
+        rel = resolved.relative_to(worktree.resolve()).as_posix()
+        if write_allowed(rel, roots):
+            return False, f"builder write under tester write_roots denied: {rel}"
+        return True, ""
+
+    return policy
+
+
+def tester_write_policy(worktree: Path, write_roots: Sequence[str]) -> Policy:
+    """Tester writes only inside the worktree and under write_roots."""
+
+    def policy(tool_name: str, tool_input: dict[str, Any]) -> tuple[bool, str]:
+        data = tool_input or {}
+        if tool_name == "Bash":
+            return bash_is_allowed(worktree, data, write_roots=write_roots)
+        if tool_name not in WRITE_TOOLS:
+            return True, ""
+        path = _write_path(data)
+        if not path:
+            return False, "tester write without a path denied"
+        try:
+            resolved = resolve_inside_worktree(worktree, str(path))
+        except ValueError:
+            return False, f"write outside worktree denied: {path}"
+        rel = resolved.relative_to(worktree.resolve()).as_posix()
+        if write_allowed(rel, write_roots):
+            return True, ""
+        return False, f"tester write outside write_roots denied: {rel}"
+
+    return policy
+
+
+def read_only_policy(worktree: Path) -> Policy:
+    """Allow only worktree-scoped reads; deny every side effecting tool."""
+
+    def _read_path(data: dict[str, Any]) -> str | None:
+        return data.get("file_path") or data.get("path") or data.get("notebook_path")
+
+    def _pattern_outside(pattern: object) -> bool:
+        normalized = str(pattern or "").replace("\\", "/")
+        return (
+            normalized.startswith(("/", "~"))
+            or re.match(r"[A-Za-z]:", normalized) is not None
+            or ".." in normalized.split("/")
+        )
+
+    def policy(tool_name: str, tool_input: dict[str, Any]) -> tuple[bool, str]:
+        data = tool_input or {}
+        if tool_name not in {"Read", "Glob", "Grep"}:
+            return False, f"{tool_name} is not allowed in read-only mode"
+        if tool_name == "Glob" and _pattern_outside(data.get("pattern")):
+            return False, f"glob pattern outside worktree denied: {data.get('pattern')}"
+        if tool_name == "Grep":
+            glob = data.get("glob")
+            patterns = glob if isinstance(glob, list) else [glob] if glob else []
+            if any(_pattern_outside(pattern) for pattern in patterns):
+                return False, f"grep glob pattern outside worktree denied: {glob}"
+        path = _read_path(data)
+        if tool_name == "Read" and not path:
+            return False, "read without a path denied"
+        if path:
+            try:
+                resolve_inside_worktree(worktree, str(path))
+            except ValueError:
+                return False, f"read outside worktree denied: {path}"
+        return True, ""
+
+    return policy
+
+
+def make_pre_tool_hook(js, task_id: str, agent_id: str, policy: Policy | None = None):
+    async def on_pre_tool(input_data, tool_use_id, context):
+        tool_name = input_data.get("tool_name", "unknown")
+        tool_input = input_data.get("tool_input") or {}
+        await publish_event(
+            js,
+            make_event(
+                task_id,
+                agent_id,
+                SUBJECTS["factory.tool.call"],
+                {
+                    "tool": tool_name,
+                    "toolUseId": tool_use_id,
+                    "summary": summarize_tool_input(tool_name, tool_input),
+                },
+            ),
+        )
+        if policy is None:
+            return {}
+        allowed, reason = policy(tool_name, tool_input)
+        if not allowed:
+            return {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": reason,
+                }
+            }
+        return {}
+
+    return on_pre_tool
+
+
+def make_post_tool_hook(js, task_id: str, agent_id: str, worktree: Path):
+    async def on_post_tool(input_data, tool_use_id, context):
+        tool_name = input_data.get("tool_name", "")
+        tool_input = input_data.get("tool_input") or {}
+        if tool_name not in WRITE_TOOLS:
+            return {}
+        path = _write_path(tool_input)
+        if not path:
+            return {}
+        await publish_event(
+            js,
+            make_event(
+                task_id,
+                agent_id,
+                SUBJECTS["factory.file.changed"],
+                file_change_payload(worktree, str(path)),
+            ),
+        )
+        return {}
+
+    return on_post_tool
+
+
+def make_hooks(
+    js,
+    task_id: str,
+    agent_id: str,
+    *,
+    worktree: Path | None = None,
+    policy: Policy | None = None,
+) -> Any:
+    # The SDK types hook keys as a Literal union; the dicts below are built
+    # dynamically from plain strings, so the precise type is not expressible.
+    from claude_agent_sdk import HookMatcher
+
+    hooks: dict[str, list] = {
+        "PreToolUse": [HookMatcher(hooks=[make_pre_tool_hook(js, task_id, agent_id, policy)])]
+    }
+    if worktree is not None:
+        hooks["PostToolUse"] = [
+            HookMatcher(hooks=[make_post_tool_hook(js, task_id, agent_id, worktree)])
+        ]
+    return hooks

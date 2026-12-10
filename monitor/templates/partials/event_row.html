@@ -1,0 +1,11 @@
+<tr>
+  <td>{{ event.timestamp }}</td>
+  <td>{{ event.type }}</td>
+  <td>{{ event.agentId }}</td>
+  <td>
+    <details>
+      <summary>payload</summary>
+      <pre>{{ event.payload | event_payload }}</pre>
+    </details>
+  </td>
+</tr>

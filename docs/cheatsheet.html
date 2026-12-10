@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NATSForge Cheatsheet — UI &amp; MISE</title>
+<style>
+  @page { size: A4 portrait; margin: 8mm; }
+  :root{
+    --ink:#16202e; --muted:#5b6678; --faint:#8a94a6;
+    --line:#d9dee8; --line2:#e8ecf3;
+    --ok:#12805c; --okbg:#e2f4ec;
+    --run:#2563eb; --runbg:#e3ecfd;
+    --fail:#cf2e2e; --failbg:#fde8e8;
+    --amber:#b54708; --amberbg:#fdf0e0;
+    --violet:#6d4ac8; --violetbg:#eee9fb;
+    --dark:#101726; --dark2:#18233a;
+    --code:#101726;
+    --radius:10px;
+  }
+  *{box-sizing:border-box; -webkit-print-color-adjust:exact; print-color-adjust:exact;}
+  html,body{margin:0;padding:0;background:#e9edf3;color:var(--ink);
+    font:9.2pt/1.38 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;}
+  body{padding:10px;}
+  @media print{ body{background:#fff;padding:0;} .page{box-shadow:none!important;margin:0!important;} }
+  .page{background:#f7f9fc;border-radius:14px;box-shadow:0 8px 30px rgba(16,23,38,.18);
+    padding:14px 16px 12px;margin:0 auto 16px;max-width:194mm;min-height:278mm;
+    display:flex;flex-direction:column;}
+  @media print{ .page{page-break-after:always;break-after:page;max-width:none;min-height:auto;} .page:last-child{page-break-after:auto;} }
+
+  /* ---------- Kopf ---------- */
+  header.hero{background:linear-gradient(118deg,var(--dark) 0%,var(--dark2) 62%,#1d3358 100%);
+    color:#fff;border-radius:12px;padding:12px 16px 11px;position:relative;overflow:hidden;}
+  header.hero::after{content:"";position:absolute;left:0;right:0;bottom:0;height:4px;
+    background:linear-gradient(90deg,#2fd48a 0%,#5ea2ff 45%,#ff6b6b 78%,#b18cff 100%);}
+  .hero-row{display:flex;align-items:center;gap:12px;}
+  .logo{flex:0 0 auto;width:44px;height:44px;border-radius:11px;background:#0b1120;
+    border:1px solid #31415f;display:grid;place-items:center;}
+  .hero h1{margin:0;font-size:21pt;line-height:1.05;letter-spacing:.2px;}
+  .hero h1 .thin{color:#9fc0ff;font-weight:600;}
+  .hero .sub{margin:2px 0 0;color:#b9c4d8;font-size:9.5pt;}
+  .hero .chips{margin-left:auto;display:flex;flex-direction:column;gap:4px;align-items:flex-end;}
+  .mchip{font:600 8pt/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:#dce7fa;
+    background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.22);
+    padding:4px 8px;border-radius:999px;white-space:nowrap;}
+  .mchip b{color:#5eeaa5;font-weight:700;}
+
+  /* ---------- Pipeline ---------- */
+  .pipe{margin-top:10px;background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:8px 12px 9px;}
+  .pipe h2,.sec-h{margin:0 0 6px;font-size:8pt;letter-spacing:.14em;text-transform:uppercase;color:var(--faint);}
+  .flowline{display:flex;align-items:stretch;gap:0;flex-wrap:nowrap;}
+  .step{flex:1;text-align:center;border-radius:8px;padding:5px 3px 4px;border:1px solid var(--line2);background:#fbfcfe;}
+  .step .n{display:block;font:700 7pt ui-monospace,Menlo,monospace;color:var(--faint);}
+  .step .nm{display:block;font-weight:700;font-size:9.5pt;}
+  .step .ds{display:block;color:var(--muted);font-size:7.6pt;line-height:1.25;margin-top:1px;}
+  .step.opt{border-style:dashed;}
+  .arrow{display:grid;place-items:center;color:var(--faint);font-weight:700;padding:0 2px;font-size:11pt;}
+  .s-researcher .nm{color:var(--violet)} .s-planner .nm{color:#7a5c00}
+  .s-builder .nm{color:var(--run)} .s-gate .nm{color:var(--ok)} .s-reviewer .nm{color:#0f766e}
+  .s-human .nm{color:var(--amber)} .s-apply .nm{color:var(--fail)}
+  .loop-note{margin:5px 2px 0;color:var(--muted);font-size:8pt;}
+  .loop-note b{color:var(--ok);}
+
+  /* ---------- Karten & Raster ---------- */
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px;}
+  .grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:10px;}
+  .card{background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:9px 12px 10px;}
+  .card>h3{margin:0 0 6px;font-size:11pt;display:flex;align-items:center;gap:7px;}
+  .card>h3 .tag{margin-left:auto;}
+  .num{display:inline-grid;place-items:center;width:19px;height:19px;border-radius:50%;
+    background:var(--dark);color:#fff;font:700 9pt/1 ui-sans-serif,system-ui;flex:0 0 auto;}
+  .num.g{background:var(--ok)} .num.b{background:var(--run)} .num.r{background:var(--fail)} .num.a{background:var(--amber)}
+  .tag{font:700 7.2pt/1 ui-monospace,Menlo,monospace;padding:3px 7px;border-radius:999px;border:1px solid var(--line);color:var(--muted);background:#f4f6fa;}
+  .tag.easy{color:var(--ok);border-color:#9fd8c0;background:var(--okbg);}
+  .tag.sep{color:var(--run);border-color:#a9c4f7;background:var(--runbg);}
+
+  /* Terminal */
+  .term{background:var(--code);border-radius:8px;padding:8px 11px;color:#dbe4f5;
+    font:8.4pt/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;}
+  .term .p{color:#3dd68c;font-weight:700;}
+  .term .c{color:#7d8aa3;}
+  .term .u{color:#ffe08a;}
+  .term div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+
+  /* Listen / Tabellen */
+  ul.tight{margin:0;padding-left:15px;}
+  ul.tight li{margin:2.5px 0;}
+  ul.tight li::marker{color:var(--run);}
+  table{border-collapse:collapse;width:100%;font-size:8.6pt;}
+  th{text-align:left;color:var(--faint);font-size:7.4pt;letter-spacing:.08em;text-transform:uppercase;
+     padding:3px 6px 3px 0;border-bottom:1px solid var(--line);}
+  td{padding:3.5px 6px 3.5px 0;border-bottom:1px solid var(--line2);vertical-align:top;}
+  tr:last-child td{border-bottom:none;}
+  code.k{font:600 8.3pt ui-monospace,SFMono-Regular,Menlo,monospace;background:#eef2f8;color:#123a6e;
+    padding:1px 5px;border-radius:5px;white-space:nowrap;}
+  code.k.g{color:var(--ok);background:var(--okbg);}
+  .muted{color:var(--muted);} .small{font-size:8.3pt;}
+  b.ui{color:var(--ink);}
+
+  /* Browser-Dummy */
+  .browser{border:1px solid var(--line);border-radius:9px;overflow:hidden;background:#fff;}
+  .bbar{background:#eef1f6;border-bottom:1px solid var(--line);padding:4px 9px;display:flex;align-items:center;gap:6px;}
+  .dot{width:8px;height:8px;border-radius:50%;}
+  .url{font:600 8pt ui-monospace,Menlo,monospace;background:#fff;border:1px solid var(--line);border-radius:5px;padding:2px 8px;color:var(--muted);}
+  .bbody{padding:8px 10px 9px;background:#12141a;color:#e8eaef;}
+  .bbody h4{margin:0 0 5px;font-size:9.5pt;}
+  .zone{display:flex;gap:7px;align-items:flex-start;padding:4.5px 6px;border-radius:6px;margin:3px 0;
+    background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.07);font-size:8.3pt;}
+  .zone .z{flex:0 0 auto;font:700 7.5pt/1 ui-monospace,Menlo,monospace;background:#5ea2ff;color:#081426;
+    border-radius:4px;padding:2.5px 5px;margin-top:1px;}
+  .zone.g .z{background:#3dd68c} .zone.r .z{background:#ff6b6b} .zone.a .z{background:#ffb86b} .zone.v .z{background:#b18cff}
+  .zone b{color:#fff} .zone span{color:#a8b2c4}
+
+  /* Hinweisboxen */
+  .note{border-radius:9px;padding:8px 11px;font-size:8.8pt;border:1px solid;}
+  .note.warn{background:var(--amberbg);border-color:#f2cf9e;color:#6d3a05;}
+  .note.safe{background:var(--okbg);border-color:#9fd8c0;color:#0b4a34;}
+  .note strong{color:inherit;}
+
+  /* Badges */
+  .badge{display:inline-block;font:600 7.8pt ui-sans-serif,system-ui;padding:2px 8px;border-radius:999px;border:1px solid var(--line);background:#f4f6fa;color:var(--muted);white-space:nowrap;}
+  .b-ok{color:var(--ok);background:var(--okbg);border-color:#9fd8c0;}
+  .b-run{color:var(--run);background:var(--runbg);border-color:#a9c4f7;}
+  .b-fail{color:var(--fail);background:var(--failbg);border-color:#f3b3b3;}
+  .b-pend{color:var(--amber);background:var(--amberbg);border-color:#f2cf9e;}
+
+  /* Fusszeile */
+  footer{margin-top:auto;padding-top:9px;display:flex;justify-content:space-between;gap:12px;
+    color:var(--faint);font-size:7.8pt;border-top:1px solid var(--line);}
+  footer .mono{font-family:ui-monospace,Menlo,monospace;}
+
+  /* ---------- Seite 2 ---------- */
+  .setup{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:10px;}
+  .setup .card{padding:8px 11px 9px;}
+  .setup h3{font-size:10pt;margin:0 0 4px;display:flex;gap:6px;align-items:center;}
+  .setup p{margin:0;color:var(--muted);font-size:8.4pt;}
+  .arch{display:flex;align-items:stretch;gap:0;margin-top:2px;}
+  .box{flex:1;border-radius:9px;padding:7px 9px;border:1px solid var(--line);background:#fbfcfe;text-align:center;}
+  .box .t{font-weight:800;font-size:9.3pt;}
+  .box .d{color:var(--muted);font-size:7.8pt;margin-top:1px;}
+  .box .port{font:700 8pt ui-monospace,Menlo,monospace;color:var(--run);}
+  .box.dark{background:var(--dark);border-color:var(--dark);color:#fff;}
+  .box.dark .d{color:#9db0cc;} .box.dark .port{color:#5eeaa5;}
+  .arr{display:grid;place-items:center;color:var(--faint);font-weight:700;padding:0 3px;}
+  .cmd{font:600 8.6pt ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--code);color:#e8f3ee;
+    padding:2px 8px;border-radius:6px;white-space:nowrap;}
+  .cmd .m{color:#3dd68c;font-weight:700;} .cmd .a{color:#ffe08a;}
+  .taskgroup h3{font-size:10pt;}
+  .kbd{font:600 8pt ui-monospace,Menlo,monospace;border:1px solid var(--line);border-bottom-width:2px;
+    border-radius:5px;padding:1px 5px;background:#fff;color:var(--ink);}
+  .recipe{display:flex;gap:8px;align-items:flex-start;margin:5px 0;}
+  .recipe .rn{flex:0 0 auto;width:17px;height:17px;border-radius:50%;background:var(--run);color:#fff;
+    font:700 8.5pt/17px ui-sans-serif,system-ui;text-align:center;margin-top:1px;}
+  .recipe p{margin:0;font-size:8.8pt;}
+  .recipe p .muted{font-size:8.2pt;}
+
+  /* ---------- Verdichtung: exakt 2 A4-Seiten ---------- */
+  body{font-size:8.7pt;line-height:1.32;}
+  .page{padding:11px 13px 9px;}
+  header.hero{padding:9px 14px 8px;}
+  .hero h1{font-size:19pt;} .hero .sub{font-size:9pt;}
+  .logo{width:38px;height:38px;}
+  .pipe{margin-top:8px;padding:7px 10px 7px;}
+  .step{padding:4px 2px 3px;} .step .nm{font-size:9pt;}
+  .grid2,.grid3,.setup{gap:8px;margin-top:8px;}
+  .card{padding:7px 10px 8px;}
+  .card>h3{margin-bottom:4px;font-size:10.5pt;}
+  .term{padding:6px 9px;font-size:8.1pt;line-height:1.5;}
+  table{font-size:8.2pt;} td{padding:2.7px 5px 2.7px 0;} th{padding:2px 5px 2px 0;}
+  .zone{padding:3.5px 6px;margin:2px 0;font-size:8.1pt;}
+  .bbody{padding:6px 8px 7px;}
+  .box{padding:6px 7px 5px;} .box .port{font-size:7.6pt;white-space:nowrap;}
+  .setup .card{padding:7px 9px 8px;}
+  .recipe{margin:4px 0;}
+  .note{padding:7px 10px;font-size:8.4pt;}
+  footer{padding-top:7px;}
+  @page{margin:6mm;}
+  @media print{ html{zoom:.88;} }
+</style>
+</head>
+<body>
+
+<!-- ================= SEITE 1 : UI ================= -->
+<section class="page">
+  <header class="hero">
+    <div class="hero-row">
+      <div class="logo" aria-hidden="true">
+        <svg width="26" height="26" viewBox="0 0 26 26" fill="none">
+          <path d="M5 21 V5 l8 9 8-9 v16" stroke="#5eeaa5" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="20.5" cy="5.5" r="1.8" fill="#5ea2ff"/>
+        </svg>
+      </div>
+      <div>
+        <h1>NATSForge <span class="thin">Cheatsheet</span></h1>
+        <p class="sub">Monitor-UI bedienen &amp; MISE-Umgebung auf einen Blick — Stand <span class="mono">main</span> (P0/P1/P3)</p>
+      </div>
+      <div class="chips">
+        <span class="mchip">UI <b>127.0.0.1:8765</b></span>
+        <span class="mchip">NATS <b>127.0.0.1:4222</b></span>
+        <span class="mchip">Python 3.11 · mise</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Pipeline -->
+  <div class="pipe">
+    <h2>Die Pipeline — was ein Lauf durchläuft</h2>
+    <div class="flowline">
+      <div class="step opt s-researcher"><span class="n">OPTIONAL</span><span class="nm">Researcher</span><span class="ds">Web-Suche,<br>nur auf Wunsch</span></div>
+      <div class="arrow">→</div>
+      <div class="step s-planner"><span class="n">1</span><span class="nm">Planner</span><span class="ds">Ticket → Plan<br>(Sidecar)</span></div>
+      <div class="arrow">→</div>
+      <div class="step"><span class="n">2</span><span class="nm">Tester</span><span class="ds">schreibt Tests,<br>Rot-Lauf (RED)</span></div>
+      <div class="arrow">→</div>
+      <div class="step s-builder"><span class="n">3</span><span class="nm">Builder</span><span class="ds">baut im isolierten<br>Worktree</span></div>
+      <div class="arrow">→</div>
+      <div class="step s-gate"><span class="n">4</span><span class="nm">Gate</span><span class="ds">deterministisch,<br>kein LLM</span></div>
+      <div class="arrow">→</div>
+      <div class="step s-reviewer"><span class="n">5</span><span class="nm">Reviewer</span><span class="ds">fail-closed,<br>Hash-gebunden</span></div>
+      <div class="arrow">→</div>
+      <div class="step s-human"><span class="n">FALLBACK</span><span class="nm">Human</span><span class="ds">nur bei<br><i>needs_human</i></span></div>
+      <div class="arrow">→</div>
+      <div class="step s-apply"><span class="n">OPTIONAL</span><span class="nm">Apply</span><span class="ds">Dateien kopieren,<br><b>kein Commit</b></span></div>
+    </div>
+    <p class="loop-note">↺ <b>Repair:</b> nach einem Gate-Reject laufen nur Builder + Gate erneut (Standard: max. 2×). Exit&nbsp;0 nur bei <b>Gate passed <i>und</i> Review passed</b>.</p>
+  </div>
+
+  <!-- Startmodi -->
+  <div class="grid2">
+    <div class="card">
+      <h3><span class="num g">A</span> Start einfach <span class="tag easy">Subprozess · empfohlen</span></h3>
+      <div class="term">
+        <div><span class="p">$</span> mise run nats</div>
+        <div><span class="p">$</span> mise run ui</div>
+        <div><span class="u">→ http://127.0.0.1:8765 öffnen</span></div>
+      </div>
+      <p class="small muted" style="margin:7px 0 0">Die UI startet pro Klick einen eigenen Orchestrator-Prozess. Ein Terminal genügt — gut für den Alltag und Demos.</p>
+    </div>
+    <div class="card">
+      <h3><span class="num b">B</span> Start getrennt <span class="tag sep">Queue · 3 Terminals</span></h3>
+      <div class="term">
+        <div><span class="p">$</span> mise run ui:queue <span class="c"># publiziert nur</span></div>
+        <div><span class="p">$</span> mise run worker <span class="c"># führt Läufe aus</span></div>
+        <div><span class="p">$</span> mise run notify <span class="c"># optional: Benachrichtigungen</span></div>
+      </div>
+      <p class="small muted" style="margin:7px 0 0">Die UI sendet <code class="k">factory.command.requested</code>; der Worker validiert erneut und ackt erst nach <code class="k">task.created</code>.</p>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <!-- Dashboard -->
+    <div class="card">
+      <h3><span class="num">1</span> Dashboard <code class="k">GET&nbsp;/</code></h3>
+      <p class="small" style="margin:0 0 6px">Live-Liste aller Läufe — aktualisiert sich alle <b>2&nbsp;s</b> selbst. Roter Balken <b>„NATS disconnected“</b> heißt: erst <code class="k">mise run nats</code> starten.</p>
+      <table>
+        <tr><th style="width:34%">Element</th><th>Was es tut</th></tr>
+        <tr><td><b class="ui">New run</b> aufklappen</td><td>Formular zum Anstoßen (Details →)</td></tr>
+        <tr><td><b class="ui">Status-Chips</b></td><td>Zähler, Klick filtert die Liste</td></tr>
+        <tr><td><b class="ui">Failed runs × n</b></td><td>Fehlergruppen — Klick zeigt alle Fehlschläge</td></tr>
+        <tr><td><b class="ui">Status / Repo / Periode</b></td><td>Dropdown-Filter</td></tr>
+        <tr><td><b class="ui">Search</b></td><td>Freitext: Task-ID, Ticket- oder Repo-Name (Tippen genügt, 400&nbsp;ms)</td></tr>
+        <tr><td><b class="ui">Task-ID / Zeile</b></td><td>öffnet die Task-Detailseite</td></tr>
+      </table>
+      <h3 style="margin-top:10px"><span class="num">2</span> Neuer Lauf: <b class="ui">New run</b></h3>
+      <table>
+        <tr><th style="width:34%">Feld</th><th>Bedeutung / Default</th></tr>
+        <tr><td><b class="ui">Ticket markdown</b></td><td>Ticket-Text einfügen <i>oder</i> unter <b>Load from file</b> eine <code class="k">.md/.txt</code> laden</td></tr>
+        <tr><td><b class="ui">Ticket name</b></td><td>Dateiname, z.&nbsp;B. <code class="k">ticket.md</code></td></tr>
+        <tr><td><b class="ui">Repository</b></td><td>Allowlist: <code class="k">examples/*</code> + <code class="k">FACTORY_UI_REPOS</code></td></tr>
+        <tr><td><b class="ui">Review mode</b></td><td><b>strict</b> = echter Live-Review · <b>demo</b> = ohne Key, als <i>passed (demo)</i> markiert</td></tr>
+        <tr><td><b class="ui">Max turns / Timeout</b></td><td>20 (1–200) · 600&nbsp;s (10–86400)</td></tr>
+        <tr><td><b class="ui">Researcher first</b></td><td>Checkbox: Recherche-Stufe vorschalten</td></tr>
+        <tr><td><b class="ui">Start run</b></td><td>startet den Lauf — jeder Schritt wird ein FACTORY-Event</td></tr>
+      </table>
+    </div>
+
+    <!-- Task-Seite -->
+    <div class="card">
+      <h3><span class="num">3</span> Task-Seite <code class="k">GET&nbsp;/tasks/{id}</code></h3>
+      <div class="browser">
+        <div class="bbar"><span class="dot" style="background:#ff6b6b"></span><span class="dot" style="background:#ffb86b"></span><span class="dot" style="background:#3dd68c"></span><span class="url">127.0.0.1:8765/tasks/&lt;id&gt;</span></div>
+        <div class="bbody">
+          <h4>Ticket-Name · Badges: Stage · Gate · Review · Merge · Repairs</h4>
+          <div class="zone"><span class="z">1</span><div><b>Run context</b> <span>— Pfade zu Ticket, Repo, Worktree, Sidecar + <i>copy</i>-Buttons</span></div></div>
+          <div class="zone"><span class="z">2</span><div><b>Run console</b> <span>— Live-Log (Tail, 2-s-Takt) + Pause / Resume / Cancel / Repair</span></div></div>
+          <div class="zone a"><span class="z">3</span><div><b>Human decision</b> <span>— nur bei <i>needs_human</i>: Approve/Reject <b>mit Pflicht-Begründung</b></span></div></div>
+          <div class="zone v"><span class="z">4</span><div><b>Flow</b> <span>— kompakte Stages; Nummer = Sprung zur Karte; Karten starten eingeklappt</span></div></div>
+          <div class="zone g"><span class="z">5</span><div><b>Changes &amp; Apply</b> <span>— Diff je Datei, <i>Dry run</i> → <i>Apply</i> (mit Rückfrage)</span></div></div>
+          <div class="zone"><span class="z">6</span><div><b>Sources</b> <span>— Ticket, Plan, Research als Text aufklappen</span></div></div>
+          <div class="zone"><span class="z">7</span><div><b>Raw events</b> <span>— Zeit · Typ · Agent · Payload; live per SSE bis <i>task.completed</i></span></div></div>
+        </div>
+      </div>
+      <ul class="tight small" style="margin-top:7px">
+        <li><b>Flow-Karte</b> zeigt <b>Order</b> (Input / Isolation), <b>Work</b> (Tool-Calls), <b>Artifacts</b> (SHA) und <b>Result</b>. Gate &amp; Reviewer sehen Worktree + Events — <i>nie</i> Ticket oder Plan.</li>
+        <li>Geöffnete Karten überleben das 2-s-Polling (Open-State in der Session); Zahlen-Link <code class="k">#stage-N</code> öffnet gezielt.</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- Badges + Steuerung -->
+  <div class="grid3">
+    <div class="card">
+      <h3 style="font-size:10pt">Badge-Farben lesen</h3>
+      <p style="margin:0;line-height:1.9">
+        <span class="badge b-ok">passed · ok · approved</span> <span class="muted small">fertig &amp; gut</span><br>
+        <span class="badge b-run">running · Stage läuft</span> <span class="muted small">Agent aktiv</span><br>
+        <span class="badge b-fail">rejected · failed · no</span> <span class="muted small">gestoppt / Fehler</span><br>
+        <span class="badge b-pend">needs_human · waiting</span> <span class="muted small">Mensch gefragt</span>
+      </p>
+    </div>
+    <div class="card">
+      <h3 style="font-size:10pt">Lauf steuern (Run console)</h3>
+      <table>
+        <tr><td><b class="ui">Pause</b></td><td>hält die Prozessgruppe an (<code class="k">SIGSTOP</code>)</td></tr>
+        <tr><td><b class="ui">Resume</b></td><td>setzt fort (<code class="k">SIGCONT</code>)</td></tr>
+        <tr><td><b class="ui">Cancel</b></td><td>mit Grund → <code class="k">SIGTERM</code>, dann <code class="k">SIGKILL</code></td></tr>
+        <tr><td><b class="ui">Repair as new run</b></td><td>neuer Lauf mit Begründung als Builder-Input</td></tr>
+      </table>
+    </div>
+    <div class="card">
+      <h3 style="font-size:10pt">Gates &amp; Freigaben</h3>
+      <ul class="tight small">
+        <li><b>Merge yes</b> nur bei Gate <i>und</i> Review <b>passed</b></li>
+        <li><b>Human:</b> Entscheidung ist an Review-Event + Changeset-Hash gebunden — fremde Änderung = <i>invalid</i>, bleibt gesperrt</li>
+        <li><b>Apply:</b> erst <b>Dry run</b> lesen, dann <b>Apply</b>; schreibt gezielt Dateien, erzeugt <b>keinen Commit</b></li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="grid2" style="margin-top:10px">
+    <div class="note safe"><strong>✓ Sicher per Konstruktion:</strong> UI bindet nur an <code class="k">127.0.0.1</code>, kein Login nötig — dafür ist sie <b>nicht</b> für Netzwerke gedacht. Formular-Tokens sind CSRF-Schutz, keine Authentifizierung.</div>
+    <div class="note warn"><strong>⚠ Ehrlich bleiben:</strong> Änderungen immer zuerst im <b>Changes</b>-Diff prüfen. „Merge allowed“ heißt noch nicht übernommen — übernommen wird erst durch <b>Apply</b> (oder gar nicht).</div>
+  </div>
+
+  <footer>
+    <span>NATSForge · Monitor-UI — JetStream <b>FACTORY</b> ist die einzige Beweisquelle; Dashboard &amp; Register sind nur Projektionen.</span>
+    <span class="mono">UI-Seite · 1 / 2</span>
+  </footer>
+</section>
+
+<!-- ================= SEITE 2 : MISE ================= -->
+<section class="page">
+  <header class="hero">
+    <div class="hero-row">
+      <div class="logo" aria-hidden="true">
+        <svg width="26" height="26" viewBox="0 0 26 26" fill="none">
+          <path d="M5 21 V5 l8 9 8-9 v16" stroke="#5eeaa5" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="20.5" cy="5.5" r="1.8" fill="#5ea2ff"/>
+        </svg>
+      </div>
+      <div>
+        <h1>MISE-Umgebung <span class="thin">&amp; Start</span></h1>
+        <p class="sub">Ein Toolchain-Manager für alle: Python <b>3.11</b> + <b>uv</b>, Tasks in <code style="background:none;color:#ffe08a;padding:0">mise.toml</code>, Secrets in <code style="background:none;color:#ffe08a;padding:0">.env</code> (wird rot maskiert geladen)</p>
+      </div>
+      <div class="chips">
+        <span class="mchip">Alias <b>i</b> = install</span>
+        <span class="mchip">Venv <b>.venv/</b></span>
+        <span class="mchip">Compose <b>NATS</b></span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Setup -->
+  <div class="setup">
+    <div class="card"><h3><span class="num b">1</span> mise aktivieren</h3>
+      <div class="term"><div><span class="p">$</span> eval <span class="u">"$(mise activate zsh)"</span></div></div>
+      <p style="margin-top:5px">In <code class="k">~/.zshrc</code> eintragen, dann Terminal neu — oder pro Befehl <code class="k">mise exec -- …</code> nutzen.</p></div>
+    <div class="card"><h3><span class="num b">2</span> Umgebung einrichten</h3>
+      <div class="term"><div><span class="p">$</span> mise install</div></div>
+      <p style="margin-top:5px">Liest <code class="k">mise.toml</code>: Python 3.11 + uv installieren, <code class="k">.venv</code> anlegen.</p></div>
+    <div class="card"><h3><span class="num b">3</span> .env befüllen</h3>
+      <div class="term"><div><span class="p">$</span> cp .env.example .env</div></div>
+      <p style="margin-top:5px">Dort <code class="k">ANTHROPIC_API_KEY</code> setzen — heißt immer so, auch bei DeepSeek.</p></div>
+    <div class="card"><h3><span class="num b">4</span> Prüfen &amp; Pakete</h3>
+      <div class="term"><div><span class="p">$</span> mise run doctor</div><div><span class="p">$</span> mise run install</div></div>
+      <p style="margin-top:5px"><code class="k">doctor</code> prüft python/git/docker · <code class="k">install</code> (Alias <code class="k">i</code>) installiert Abhängigkeiten.</p></div>
+  </div>
+
+  <!-- Architektur / Ports -->
+  <div class="card" style="margin-top:10px">
+    <h3 style="font-size:10.5pt">Wer redet mit wem? <span class="tag" style="margin-left:auto">Ports &amp; Prozesse</span></h3>
+    <div class="arch">
+      <div class="box"><div class="t">Browser</div><div class="d">Dashboard &amp; Task-Seiten</div><div class="port">Port 8765</div></div>
+      <div class="arr">⇄</div>
+      <div class="box dark"><div class="t">Monitor-UI</div><div class="d">FastAPI + HTMX · nur localhost</div><div class="port">127.0.0.1:8765</div></div>
+      <div class="arr">⇄</div>
+      <div class="box dark"><div class="t">NATS JetStream</div><div class="d">Stream <b>FACTORY</b> · Docker-Container</div><div class="port">127.0.0.1:4222</div></div>
+      <div class="arr">→</div>
+      <div class="box"><div class="t">Orchestrator / Worker</div><div class="d">Agenten als Host-Prozesse · Gate lokal</div><div class="port">pytest im Worktree</div></div>
+      <div class="arr">→</div>
+      <div class="box"><div class="t">Ziel-Repo</div><div class="d">nur per Apply beschrieben</div><div class="port">kein Auto-Commit</div></div>
+    </div>
+    <p class="small muted" style="margin:6px 0 0">NATS-Monitoring/-Health: <code class="k">127.0.0.1:8222</code> · UI-Port per <code class="k">MONITOR_PORT</code> änderbar (Bind bleibt <code class="k">127.0.0.1</code>).</p>
+  </div>
+
+  <!-- Task-Gruppen -->
+  <div class="grid2">
+    <div class="card taskgroup">
+      <h3><span class="num g">N</span> NATS (Docker)</h3>
+      <table>
+        <tr><td><span class="cmd"><span class="m">mise</span> run <span class="a">nats</span></span></td><td>starten (JetStream, wartet auf Health)</td></tr>
+        <tr><td><span class="cmd"><span class="m">mise</span> run <span class="a">nats:status</span></span></td><td>Container-Status &amp; Health</td></tr>
+        <tr><td><span class="cmd"><span class="m">mise</span> run <span class="a">nats:logs</span></span></td><td>Logs folgen (<code class="k">-f</code>)</td></tr>
+        <tr><td><span class="cmd"><span class="m">mise</span> run <span class="a">nats:down</span></span></td><td>stoppen (Daten bleiben im Volume)</td></tr>
+        <tr><td><span class="cmd"><span class="m">mise</span> run <span class="a">nats:native</span></span></td><td>ohne Docker: <code class="k">nats-server -js</code> auf dem Host</td></tr>
+        <tr><td><span class="cmd"><span class="m">mise</span> run <span class="a">nats:reset</span></span></td><td><b>⚠ löscht das JetStream-Volume</b> (Evidence weg!)</td></tr>
+      </table>
+    </div>
+    <div class="card taskgroup">
+      <h3><span class="num b">▸</span> Laufen lassen</h3>
+      <table>
+        <tr><td><span class="cmd"><span class="m">mise</span> run <span class="a">ui</span></span></td><td>UI im Subprozess-Modus</td></tr>
+        <tr><td><span class="cmd"><span class="m">mise</span> run <span class="a">ui:queue</span></span></td><td>UI nur publizieren (Worker nötig)</td></tr>
+        <tr><td><span class="cmd"><span class="m">mise</span> run <span class="a">worker</span></span></td><td>Queue-Konsument, führt Läufe aus</td></tr>
+        <tr><td><span class="cmd"><span class="m">mise</span> run <span class="a">notify</span></span></td><td>Gate/Review-Benachrichtigungen</td></tr>
+        <tr><td><span class="cmd"><span class="m">mise</span> run <span class="a">run</span></span></td><td>Sample-Ticket per CLI (ohne UI)</td></tr>
+        <tr><td><span class="cmd"><span class="m">mise</span> run <span class="a">monitor</span> -- …</span></td><td>Events replayen/folgen (Args nach <code class="k">--</code>)</td></tr>
+      </table>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div class="card taskgroup">
+      <h3><span class="num">✓</span> Qualität &amp; Tests</h3>
+      <table>
+        <tr><td><span class="cmd"><span class="m">mise</span> run <span class="a">test</span></span></td><td>schnell, ohne NATS (~17&nbsp;s)</td></tr>
+        <tr><td><span class="cmd"><span class="m">mise</span> run <span class="a">test:integration</span></span></td><td>nur NATS-Fälle</td></tr>
+        <tr><td><span class="cmd"><span class="m">mise</span> run <span class="a">test:all</span></span></td><td>volle Suite (~5&nbsp;min)</td></tr>
+        <tr><td><span class="cmd"><span class="m">mise</span> run <span class="a">lint</span></span></td><td>Ruff <code class="k">E4/E7/E9/F/I/B</code></td></tr>
+        <tr><td><span class="cmd"><span class="m">mise</span> run <span class="a">typecheck</span></span></td><td>mypy (0 Fehler angestrebt)</td></tr>
+        <tr><td><span class="cmd"><span class="m">mise</span> run <span class="a">coverage</span></span></td><td>Fast-Suite, Floor <b>70&nbsp;%</b></td></tr>
+      </table>
+      <p class="small muted" style="margin:6px 0 0">Weitere Helfer: <code class="k">mise tasks</code> (alle Tasks listen) · <code class="k">mise run &lt;task&gt;</code> · <code class="k">mise exec -- python …</code></p>
+    </div>
+    <div class="card taskgroup">
+      <h3><span class="num a">⚙</span> Wichtige .env-Variablen</h3>
+      <table>
+        <tr><td><code class="k">NATS_URL</code></td><td><code class="k">nats://127.0.0.1:4222</code></td></tr>
+        <tr><td><code class="k">ANTHROPIC_API_KEY</code></td><td>immer dieser Name (SDK) — auch für DeepSeek</td></tr>
+        <tr><td><code class="k">FACTORY_MODEL</code></td><td><code class="k">deepseek-flash</code> (oder Anthropic-Modell)</td></tr>
+        <tr><td><code class="k">MONITOR_PORT</code></td><td>Default <code class="k">8765</code></td></tr>
+        <tr><td><code class="k">FACTORY_RUN_LAUNCHER</code></td><td><code class="k">subprocess</code> ⌄ oder <code class="k">queue</code></td></tr>
+        <tr><td><code class="k">FACTORY_UI_REPOS</code></td><td>weitere erlaubte Repo-Pfade (getrennt)</td></tr>
+        <tr><td><code class="k">FACTORY_REVIEW_MODE</code></td><td><code class="k">strict</code> (Default) oder <code class="k">demo</code></td></tr>
+        <tr><td><code class="k">FACTORY_SANDBOX</code></td><td><code class="k">process</code> ⌄ oder <code class="k">docker</code> (nur Testbefehl)</td></tr>
+        <tr><td><code class="k">FACTORY_NOTIFY_WEBHOOK</code></td><td>optional: Webhook für Benachrichtigungen</td></tr>
+      </table>
+      <p class="small muted" style="margin:6px 0 0">⌄ = Standardwert. <code class="k">mise.toml</code> setzt automatisch <code class="k">PYTHONPATH</code> + <code class="k">FACTORY_ROOT</code> und lädt <code class="k">.env</code> maskiert.</p>
+    </div>
+  </div>
+
+  <!-- Rezepte + Hilfe -->
+  <div class="grid2">
+    <div class="card">
+      <h3 style="font-size:10.5pt">Typische Abläufe</h3>
+      <div class="recipe"><span class="rn">1</span><p><b>UI-Alltag:</b> <code class="k">mise run nats</code> → <code class="k">mise run ui</code> → Browser <code class="k">127.0.0.1:8765</code> <span class="muted">— „NATS disconnected“-Banner? Schritt 1 fehlt.</span></p></div>
+      <div class="recipe"><span class="rn">2</span><p><b>Queue-Betrieb:</b> <code class="k">ui:queue</code> + <code class="k">worker</code> (+ <code class="k">notify</code>) in getrennten Terminals. Hängt ein Lauf auf „Queued“? Worker läuft nicht.</p></div>
+      <div class="recipe"><span class="rn">3</span><p><b>Vor einem Commit:</b> <code class="k">doctor</code> → <code class="k">lint</code> → <code class="k">typecheck</code> → <code class="k">test</code> → <code class="k">coverage</code> <span class="muted">(voll: <code class="k">test:all</code>)</span></p></div>
+      <div class="recipe"><span class="rn">4</span><p><b>Ohne UI:</b> <code class="k">mise run run</code> fährt das Sample-Ticket per CLI durch die Pipeline.</p></div>
+      <div class="recipe"><span class="rn">5</span><p><b>Kein Docker?</b> <code class="k">mise run nats:native</code> startet <code class="k">nats-server -js</code> lokal (Store in <code class="k">.nats-store/</code>).</p></div>
+    </div>
+    <div class="card">
+      <h3 style="font-size:10.5pt">Hilfe &amp; Fallstricke</h3>
+      <ul class="tight small">
+        <li><b>„NATS disconnected“ / leere Liste:</b> <code class="k">mise run nats:status</code> prüfen, ggf. <code class="k">nats:logs</code>.</li>
+        <li><b>UI zeigt alte Kette:</b> Python-Änderungen brauchen UI-Neustart (kein Reload); Templates/CSS greifen sofort.</li>
+        <li><b>Port belegt:</b> <code class="k">MONITOR_PORT=8766 mise run ui</code>.</li>
+        <li><b>Kein Repo in der Liste:</b> liegt es nicht in <code class="k">examples/</code>? → <code class="k">FACTORY_UI_REPOS</code> setzen.</li>
+        <li><b>Kein Commit/Push heimlich:</b> Builder-Bash darf Worktrees nutzen, aber <b>nie</b> <code class="k">git commit/push/merge</code> — Apply kopiert nur Dateien.</li>
+      </ul>
+      <div class="note warn" style="margin-top:7px"><strong>⚠ Vorsicht:</strong> <code class="k">nats:reset</code> löscht die komplette Evidence (JetStream-Volume). Vorher ggf. exportieren — kaputt ist kaputt.</div>
+    </div>
+  </div>
+
+  <footer>
+    <span>MISE-Tasks stehen in <span class="mono">mise.toml</span> · Defaults/Beispiele in <span class="mono">.env.example</span> · UI-Details: Seite 1.</span>
+    <span class="mono">MISE-Seite · 2 / 2</span>
+  </footer>
+</section>
+
+</body>
+</html>

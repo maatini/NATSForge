@@ -1,0 +1,245 @@
+"""Process policy for agent and test commands.
+
+This is not an OS sandbox. Agents run on the host. Optional Docker
+wrapping applies only to the frozen test command (network none, worktree
+mount). Host Bash can still write outside the worktree.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import shutil
+import signal
+import subprocess
+import sys
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Literal
+
+Role = Literal[
+    "planner",
+    "tester",
+    "builder",
+    "verifier",
+    "reviewer",
+    "researcher",
+    "testcmd",
+]
+
+LLM_ROLES: frozenset[str] = frozenset(
+    {"planner", "tester", "builder", "reviewer", "researcher"}
+)
+
+_KEEP = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "TERM",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "USER",
+        "LOGNAME",
+        "PYTHONPATH",
+        "NATS_URL",
+        "FACTORY_MODEL",
+        "FACTORY_ROOT",
+        "SYSTEMROOT",
+        "WINDIR",
+        "COMSPEC",
+        "PATHEXT",
+        "VIRTUAL_ENV",
+    }
+)
+
+
+class SandboxError(RuntimeError):
+    """Requested confinement cannot be applied."""
+
+
+# PIDs of processes started by this orchestrator. A monitor-side cancel
+# sends SIGTERM to the orchestrator; the handler kills these groups first
+# so no agent or test command survives as an orphan.
+_active_pids: set[int] = set()
+
+
+def register_process(pid: int | None) -> None:
+    if pid and pid > 0:
+        _active_pids.add(pid)
+
+
+def unregister_process(pid: int | None) -> None:
+    if pid:
+        _active_pids.discard(pid)
+
+
+def kill_active_processes() -> int:
+    """Kill every process group this orchestrator started. Returns the count."""
+    pids = list(_active_pids)
+    for pid in pids:
+        _kill_group(pid)
+    _active_pids.clear()
+    return len(pids)
+
+
+def env_for_role(role: Role, base: Mapping[str, str]) -> dict[str, str]:
+    """Copy a minimal environment for ``role``. Secrets stay off verifier/tests."""
+    env: dict[str, str] = {}
+    for key, value in base.items():
+        if key in _KEEP or key.startswith("FACTORY_") or key.startswith("FAKE_"):
+            env[key] = value
+            continue
+        if role in LLM_ROLES and key.startswith("ANTHROPIC_"):
+            env[key] = value
+    for key in list(env):
+        if key.startswith("AWS_") or key in {"GITHUB_TOKEN", "SSH_AUTH_SOCK"}:
+            env.pop(key, None)
+    if role not in LLM_ROLES:
+        env.pop("ANTHROPIC_API_KEY", None)
+        env.pop("ANTHROPIC_BASE_URL", None)
+    return env
+
+
+def _kill_group(pid: int) -> None:
+    if os.name == "nt":
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+        return
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except OSError:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+async def run_process(
+    cmd: Sequence[str],
+    timeout: int,
+    env: Mapping[str, str],
+    role: Role,
+) -> tuple[int, str, bool]:
+    """Run ``cmd`` in a new session. Timeout kills the process group."""
+    filtered = env_for_role(role, env)
+    kwargs: dict = {}
+    if os.name != "nt":
+        kwargs["start_new_session"] = True
+    proc = await asyncio.create_subprocess_exec(
+        *cmd,
+        env=filtered,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+        **kwargs,
+    )
+    register_process(proc.pid)
+    try:
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        text = (stdout or b"").decode("utf-8", errors="replace")
+        return proc.returncode or 0, text, False
+    except asyncio.TimeoutError:
+        if proc.pid:
+            _kill_group(proc.pid)
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=5)
+        except asyncio.TimeoutError:
+            proc.kill()
+        return 124, "timeout", True
+    finally:
+        unregister_process(proc.pid)
+
+
+def sandbox_mode(override: str | None = None) -> str:
+    mode = (override or os.environ.get("FACTORY_SANDBOX") or "process").strip().lower()
+    if mode not in {"process", "docker"}:
+        raise SandboxError(f"unknown FACTORY_SANDBOX={mode!r} (process|docker)")
+    return mode
+
+
+def run_command(
+    worktree: Path,
+    command: Sequence[str],
+    timeout: int | None = None,
+    sandbox_mode: str | None = None,
+) -> tuple[int, str]:
+    """Run the frozen test command under process policy or Docker confinement."""
+    mode = sandbox_mode if sandbox_mode is not None else (os.environ.get("FACTORY_SANDBOX") or "process")
+    mode = mode.strip().lower()
+    if mode == "docker":
+        return _run_docker(worktree, command, timeout)
+    if mode != "process":
+        raise SandboxError(f"unknown FACTORY_SANDBOX={mode!r} (process|docker)")
+    return _run_host(worktree, command, timeout)
+
+
+def _run_host(worktree: Path, command: Sequence[str], timeout: int | None) -> tuple[int, str]:
+    env = env_for_role("testcmd", os.environ)
+    kwargs: dict = {
+        "cwd": str(worktree),
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.STDOUT,
+        "text": True,
+        "env": env,
+    }
+    if os.name != "nt":
+        kwargs["start_new_session"] = True
+    try:
+        proc = subprocess.Popen(list(command), **kwargs)
+    except FileNotFoundError:
+        return 127, f"command not found: {command[0]}"
+    register_process(proc.pid)
+    try:
+        out, _ = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        if proc.pid:
+            _kill_group(proc.pid)
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        return 124, "timeout"
+    finally:
+        unregister_process(proc.pid)
+    output = out or ""
+    code = proc.returncode if proc.returncode is not None else 1
+    return code, output
+
+
+def _run_docker(worktree: Path, command: Sequence[str], timeout: int | None) -> tuple[int, str]:
+    if shutil.which("docker") is None:
+        raise SandboxError("FACTORY_SANDBOX=docker but docker is not on PATH")
+    image = os.environ.get("FACTORY_SANDBOX_IMAGE") or "python:3.11-slim"
+    worktree = Path(worktree).resolve()
+    argv = list(command)
+    if argv and Path(argv[0]).resolve() == Path(sys.executable).resolve():
+        argv[0] = "python"
+    uid = os.getuid() if hasattr(os, "getuid") else 0
+    gid = os.getgid() if hasattr(os, "getgid") else 0
+    docker_cmd = [
+        "docker",
+        "run",
+        "--rm",
+        "--network=none",
+        "--read-only",
+        "--tmpfs",
+        "/tmp",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
+        "--user",
+        f"{uid}:{gid}",
+        "-v",
+        f"{worktree}:/work:rw",
+        "-w",
+        "/work",
+        image,
+        *argv,
+    ]
+    return _run_host(Path("/"), docker_cmd, timeout)

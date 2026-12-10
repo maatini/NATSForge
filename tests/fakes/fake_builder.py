@@ -1,0 +1,118 @@
+"""LLM-free builder used by pipeline tests.
+
+Writes add() only. Tests come from the tester fake. NATS remains the
+only evidence log.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import hashlib
+import os
+import sys
+from pathlib import Path
+
+# Project root on sys.path when launched as a script.
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from events.schema import AGENT_BUILDER, SUBJECTS, make_event, summarize_tool_input
+from orchestrator.nats_client import connect_js, publish_event
+from orchestrator.worktree import git_diff
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--task-id", required=True)
+    parser.add_argument("--worktree", required=True)
+    parser.add_argument("--ticket", required=True)
+    parser.add_argument("--nats-url", required=True)
+    parser.add_argument("--max-turns", type=int, default=20)
+    parser.add_argument("--plan", required=True)
+    parser.add_argument("--research", default=None)
+    parser.add_argument("--repair-reason", default=None)
+    parser.add_argument("--write-root", action="append", default=None)
+    return parser.parse_args(argv)
+
+
+async def run(args: argparse.Namespace) -> int:
+    nc, js = await connect_js(args.nats_url)
+    task_id = args.task_id
+    worktree = Path(args.worktree)
+    try:
+        await publish_event(
+            js,
+            make_event(
+                task_id,
+                AGENT_BUILDER,
+                SUBJECTS["factory.agent.started"],
+                {"role": "builder", "worktree": str(worktree), "pid": os.getpid(), "repairReason": args.repair_reason or ""},
+            ),
+        )
+        stamp = worktree / ".repaired"
+        skip = os.environ.get("FAKE_BUILDER_SKIP") == "1" and not stamp.exists()
+        if skip:
+            stamp.write_text("skip\n")
+        else:
+            ticket = Path(args.ticket).read_text()
+            content = "def add(a, b):\n    return a + b\n"
+            await publish_event(
+                js,
+                make_event(
+                    task_id,
+                    AGENT_BUILDER,
+                    SUBJECTS["factory.tool.call"],
+                    {
+                        "tool": "Write",
+                        "summary": summarize_tool_input(
+                            "Write", {"file_path": "utils.py", "content": ticket[:40]}
+                        ),
+                    },
+                ),
+            )
+            (worktree / "utils.py").write_text(content)
+            diff = git_diff(worktree, "utils.py")
+            digest = hashlib.sha256(diff.encode()).hexdigest()[:16]
+            await publish_event(
+                js,
+                make_event(
+                    task_id,
+                    AGENT_BUILDER,
+                    SUBJECTS["factory.file.changed"],
+                    {"path": "utils.py", "diffSize": len(diff.encode()), "diffHash": digest},
+                ),
+            )
+        await publish_event(
+            js,
+            make_event(
+                task_id,
+                AGENT_BUILDER,
+                SUBJECTS["factory.agent.finished"],
+                {"role": "builder", "status": "ok"},
+            ),
+        )
+        print("fake builder: change written", flush=True)
+        return 0
+    except Exception as exc:
+        await publish_event(
+            js,
+            make_event(
+                task_id,
+                AGENT_BUILDER,
+                SUBJECTS["factory.agent.finished"],
+                {"role": "builder", "status": "error", "error": str(exc)},
+            ),
+        )
+        raise
+    finally:
+        await nc.close()
+
+
+def main() -> None:
+    raise SystemExit(asyncio.run(run(parse_args())))
+
+
+if __name__ == "__main__":
+    main()

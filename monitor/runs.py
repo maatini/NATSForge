@@ -1,0 +1,763 @@
+"""Start and control orchestrator runs from the localhost monitor UI.
+
+The UI never edits a worktree itself. It writes the ticket to a sidecar
+directory, announces the request as ``factory.command.requested`` and
+spawns ``python -m orchestrator.main`` as a separate process. From then
+on the FACTORY stream is the only evidence of what happened.
+
+Stop/pause/resume act on the process group of that spawned orchestrator
+and are recorded as ``factory.task.cancelled``/``paused``/``resumed``
+events. The run register under ``{worktree-root}/_runs/<taskId>.json``
+is an operational aid for the console, not evidence.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import shlex
+import signal
+import sys
+import time
+import uuid
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from events.schema import SUBJECTS, utc_now_iso
+from orchestrator.policy import allowed_repo_roots, bounded_int, is_valid_task_id
+from orchestrator.run_register import read_register, write_register
+
+TICKET_CAP = 200_000
+LOG_TAIL_CAP = 64 * 1024
+REASON_CAP = 4_000
+MAX_PARALLEL_RUNS = 3
+MAX_QUEUED_RUNS = 50
+CONTROL_GRACE_SECONDS = 5.0
+SIGKILL_GRACE_SECONDS = 5.0
+REVIEW_MODES = ("strict", "demo")
+
+_SIGSTOP = getattr(signal, "SIGSTOP", None)
+_SIGCONT = getattr(signal, "SIGCONT", None)
+
+Publisher = Callable[[str, str, dict], Awaitable[None]]
+
+
+class RunRequestError(ValueError):
+    """The form asked for something the UI refuses to start or control."""
+
+
+@dataclass(frozen=True)
+class RepoOption:
+    name: str
+    path: Path
+
+
+@dataclass
+class RunHandle:
+    task_id: str
+    ticket_path: Path
+    ticket_name: str
+    repo: Path
+    log_path: Path
+    started_at: float
+    process: asyncio.subprocess.Process | None = None
+    error: str | None = None
+    extra: dict = field(default_factory=dict)
+    pid: int | None = None
+    # starting | running | paused | exited | cancelled | lost
+    state: str = "starting"
+    exit_code_value: int | None = None
+    cancel_reason: str = ""
+    repair_of: str | None = None
+    # subprocess: this monitor spawns the run; queue: the worker does.
+    launcher: str = "subprocess"
+
+    def _pid_alive(self) -> bool:
+        if self.pid is None or self.pid <= 0:
+            return False
+        if os.name != "nt":
+            # A terminated child stays a zombie (and kill(pid, 0) succeeds)
+            # until it is reaped. Detached runs are not our children, so
+            # ECHILD simply falls through to the signal probe.
+            try:
+                waited, _status = os.waitpid(self.pid, os.WNOHANG)
+            except ChildProcessError:
+                pass
+            except OSError:
+                return False
+            else:
+                if waited == self.pid:
+                    return False
+        try:
+            os.kill(self.pid, 0)
+        except OSError:
+            return False
+        return True
+
+    @property
+    def active(self) -> bool:
+        if self.error is not None:
+            return False
+        if self.state == "queued":
+            return True
+        if self.process is not None:
+            return self.process.returncode is None
+        return self.state in {"running", "paused"} and self._pid_alive()
+
+    @property
+    def paused(self) -> bool:
+        return self.state == "paused"
+
+    @property
+    def exit_code(self) -> int | None:
+        if self.process is not None and self.process.returncode is not None:
+            return self.process.returncode
+        return self.exit_code_value
+
+    def status(self) -> str:
+        if self.error:
+            return f"start failed: {self.error}"
+        if self.state == "cancelled":
+            return "cancelled"
+        if self.state == "lost":
+            return "lost (process gone)"
+        if self.state == "queued":
+            return "queued (waiting for the worker)"
+        detached = (
+            self.launcher == "subprocess"
+            and self.process is None
+            and self.state in {"running", "paused"}
+        )
+        if self.state == "paused":
+            return "paused (detached)" if detached else "paused"
+        code = (
+            self.process.returncode
+            if self.process is not None
+            else self.exit_code_value
+        )
+        if code is None:
+            return "running (detached)" if detached else "running"
+        return "exited 0" if code == 0 else f"exited {code}"
+
+
+def slugify(value: str, fallback: str = "ticket") -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", str(value or "").lower()).strip("-")
+    return slug[:48] or fallback
+
+
+def discover_repos(factory_root: Path, extra: str | None = None) -> list[RepoOption]:
+    """Repos the UI may start. Only directories under known roots qualify."""
+    candidates = allowed_repo_roots(Path(factory_root), extra)
+    options: list[RepoOption] = []
+    seen: set[str] = set()
+    for candidate in candidates:
+        try:
+            resolved = candidate.resolve()
+        except OSError:
+            continue
+        if not resolved.is_dir() or resolved.name in seen:
+            continue
+        seen.add(resolved.name)
+        options.append(RepoOption(resolved.name, resolved))
+    return options
+
+
+def _bounded_int(raw: object, *, field: str, default: int, low: int, high: int) -> int:
+    """``orchestrator.policy.bounded_int`` with the UI's error type."""
+    try:
+        return bounded_int(raw, field=field, default=default, low=low, high=high)
+    except ValueError as exc:
+        raise RunRequestError(f"{exc}.") from exc
+
+
+class RunManager:
+    """Spawn, observe, and control orchestrator processes for the local UI."""
+
+    def __init__(
+        self,
+        *,
+        factory_root: Path,
+        worktree_root: Path,
+        nats_url: str,
+        repo_extra: str | None = None,
+        max_parallel: int = MAX_PARALLEL_RUNS,
+        command_prefix: Sequence[str] | None = None,
+        launcher: str = "subprocess",
+    ) -> None:
+        self.factory_root = Path(factory_root).resolve()
+        self.worktree_root = Path(worktree_root).resolve()
+        self.nats_url = nats_url
+        self.repo_extra = repo_extra
+        self.max_parallel = max(1, int(max_parallel))
+        self.command_prefix = tuple(
+            command_prefix or (sys.executable, "-m", "orchestrator.main")
+        )
+        if launcher not in {"subprocess", "queue"}:
+            raise ValueError("launcher must be 'subprocess' or 'queue'")
+        self.launcher = launcher
+        self.publisher: Publisher | None = None
+        self._runs: dict[str, RunHandle] = {}
+        self._watchers: set[asyncio.Task] = set()
+        self.restore()
+
+    # -- registry -------------------------------------------------------
+
+    def register_path(self, task_id: str) -> Path:
+        return self.worktree_root / "_runs" / f"{task_id}.json"
+
+    def restore(self) -> list[str]:
+        """Load run registers left behind by an earlier UI process."""
+        runs_dir = self.worktree_root / "_runs"
+        if not runs_dir.is_dir():
+            return []
+        restored: list[str] = []
+        for path in sorted(runs_dir.glob("*.json")):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            task_id = str(data.get("taskId") or "")
+            if not is_valid_task_id(task_id) or task_id in self._runs:
+                continue
+            state = str(data.get("state") or "lost")
+            try:
+                started_at = float(data.get("startedAt") or 0.0)
+            except (TypeError, ValueError):
+                started_at = 0.0
+            pid = data.get("pid")
+            exit_code = data.get("exitCode")
+            ticket_path = Path(str(data.get("ticketPath") or ""))
+            handle = RunHandle(
+                task_id=task_id,
+                ticket_path=ticket_path,
+                ticket_name=str(data.get("ticketName") or ticket_path.name),
+                repo=Path(str(data.get("repo") or "")),
+                log_path=Path(str(data.get("logPath") or "")),
+                started_at=started_at,
+                pid=pid if isinstance(pid, int) else None,
+                state=state,
+                exit_code_value=exit_code if isinstance(exit_code, int) else None,
+                cancel_reason=str(data.get("cancelReason") or ""),
+                repair_of=str(data.get("repairOf") or "") or None,
+                launcher=str(data.get("launcher") or "subprocess"),
+                extra={
+                    "reviewMode": str(data.get("reviewMode") or "strict"),
+                    "researcher": bool(data.get("researcher")),
+                    "maxTurns": data.get("maxTurns") or 20,
+                    "timeout": data.get("timeout") or 600,
+                    "restored": True,
+                },
+            )
+            if state in {"running", "paused"} and not handle._pid_alive():
+                handle.state = "lost"
+                self._write_state(handle)
+            self._runs[task_id] = handle
+            restored.append(task_id)
+        return restored
+
+    def _state_payload(self, handle: RunHandle) -> dict:
+        return {
+            "taskId": handle.task_id,
+            "state": handle.state,
+            "pid": handle.pid,
+            "ticketPath": str(handle.ticket_path),
+            "ticketName": handle.ticket_name,
+            "repo": str(handle.repo),
+            "logPath": str(handle.log_path),
+            "startedAt": handle.started_at,
+            "updatedAt": time.time(),
+            "exitCode": handle.exit_code,
+            "cancelReason": handle.cancel_reason,
+            "repairOf": handle.repair_of,
+            "reviewMode": handle.extra.get("reviewMode"),
+            "researcher": bool(handle.extra.get("researcher")),
+            "maxTurns": handle.extra.get("maxTurns"),
+            "timeout": handle.extra.get("timeout"),
+            "launcher": handle.launcher,
+        }
+
+    def _write_state(self, handle: RunHandle) -> None:
+        """Best effort: the register is operational state, not evidence."""
+        try:
+            write_register(self.worktree_root, self._state_payload(handle))
+        except OSError:
+            pass
+
+    def _record(
+        self,
+        handle: RunHandle,
+        state: str,
+        *,
+        exit_code: int | None = None,
+        cancel_reason: str | None = None,
+    ) -> None:
+        handle.state = state
+        if exit_code is not None:
+            handle.exit_code_value = exit_code
+        if cancel_reason is not None:
+            handle.cancel_reason = cancel_reason
+        self._write_state(handle)
+
+    def repos(self) -> list[RepoOption]:
+        return discover_repos(self.factory_root, self.repo_extra)
+
+    def _refresh_from_register(self, handle: RunHandle) -> None:
+        """Pick up state the worker wrote for a queued run."""
+        if handle.launcher != "queue":
+            return
+        data = read_register(self.worktree_root, handle.task_id)
+        if not data:
+            return
+        state = str(data.get("state") or handle.state)
+        if state and state != handle.state:
+            handle.state = state
+        pid = data.get("pid")
+        if isinstance(pid, int) and pid > 0:
+            handle.pid = pid
+        code = data.get("exitCode")
+        if isinstance(code, int):
+            handle.exit_code_value = code
+        log_path = data.get("logPath")
+        if log_path:
+            handle.log_path = Path(str(log_path))
+        reason = data.get("cancelReason")
+        if reason is not None:
+            handle.cancel_reason = str(reason)
+
+    def get(self, task_id: str) -> RunHandle | None:
+        handle = self._runs.get(task_id)
+        if handle is not None:
+            self._refresh_from_register(handle)
+        if (
+            handle is not None
+            and handle.process is None
+            and handle.state in {"running", "paused"}
+            and not handle._pid_alive()
+        ):
+            # A detached run (restored after a UI restart) outlived the
+            # handle: record that the monitor can no longer see it.
+            self._record(handle, "lost")
+        return handle
+
+    def knows(self, task_id: str) -> bool:
+        return task_id in self._runs
+
+    def active_count(self) -> int:
+        return sum(1 for handle in self._runs.values() if handle.active)
+
+    def queued_count(self) -> int:
+        return sum(1 for handle in self._runs.values() if handle.state == "queued")
+
+    def tail(self, task_id: str, cap: int = LOG_TAIL_CAP) -> str:
+        handle = self._runs.get(task_id)
+        if handle is None:
+            return ""
+        try:
+            data = handle.log_path.read_bytes()
+        except OSError:
+            return ""
+        if len(data) > cap:
+            data = b"...\n" + data[-cap:]
+        return data.decode("utf-8", errors="replace")
+
+    def _find_repo(self, value: str) -> RepoOption:
+        options = self.repos()
+        if not options:
+            raise RunRequestError("No repository is configured for the UI.")
+        if not value:
+            raise RunRequestError("Choose a repository.")
+        for option in options:
+            if option.name == value:
+                return option
+        raise RunRequestError(f"Repository not allowed: {value}")
+
+    # -- control --------------------------------------------------------
+
+    def _require(self, task_id: str) -> RunHandle:
+        handle = self._runs.get(task_id)
+        if handle is None:
+            raise RunRequestError("The monitor does not know this run.")
+        return handle
+
+    def _signal_group(self, handle: RunHandle, sig: int) -> bool:
+        pid = handle.pid
+        if pid is None and handle.process is not None:
+            pid = handle.process.pid
+        if pid is None or pid <= 0:
+            return False
+        try:
+            if os.name == "nt":
+                os.kill(pid, sig)
+            else:
+                # Only ever signal a group we created as its leader
+                # (start_new_session=True when spawning). A restored or
+                # forged register, or a reused pid, must not redirect
+                # SIGTERM/SIGKILL at an unrelated process group.
+                if os.getpgid(pid) != pid:
+                    return False
+                os.killpg(pid, sig)
+            return True
+        except OSError:
+            return False
+
+    async def _wait_exit(self, handle: RunHandle, timeout: float) -> int | None:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while True:
+            if handle.process is not None:
+                if handle.process.returncode is not None:
+                    return handle.process.returncode
+            elif not handle._pid_alive():
+                return handle.exit_code_value
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                return None
+            await asyncio.sleep(min(0.05, remaining))
+
+    async def _publish_control(
+        self, handle: RunHandle, subject: str, payload: dict
+    ) -> str:
+        if self.publisher is None:
+            return ""
+        body = {
+            "command": subject.rsplit(".", 1)[-1],
+            "source": "monitor",
+            "pid": handle.pid,
+            "requestedAt": utc_now_iso(),
+            **payload,
+        }
+        try:
+            await self.publisher(handle.task_id, subject, body)
+        except Exception as exc:  # the process action already happened
+            print(f"could not publish {subject}: {exc}", file=sys.stderr)
+            return str(exc)
+        return ""
+
+    async def pause(self, task_id: str, reason: str = "") -> RunHandle:
+        handle = self._require(task_id)
+        self._refresh_from_register(handle)
+        if _SIGSTOP is None:
+            raise RunRequestError("Pause is not supported on this platform.")
+        if handle.state == "queued":
+            raise RunRequestError("The run is still queued; wait until the worker picks it up.")
+        if not handle.active:
+            raise RunRequestError("The run is not active.")
+        if handle.paused:
+            raise RunRequestError("The run is already paused.")
+        if not self._signal_group(handle, _SIGSTOP):
+            raise RunRequestError("Could not signal the run process.")
+        self._record(handle, "paused")
+        await self._publish_control(
+            handle,
+            SUBJECTS["factory.task.paused"],
+            {"reason": str(reason or "").strip()[:REASON_CAP]},
+        )
+        return handle
+
+    async def resume(self, task_id: str, reason: str = "") -> RunHandle:
+        handle = self._require(task_id)
+        self._refresh_from_register(handle)
+        if _SIGCONT is None:
+            raise RunRequestError("Resume is not supported on this platform.")
+        if handle.state == "queued":
+            raise RunRequestError("The run is still queued; wait until the worker picks it up.")
+        if not handle.paused:
+            raise RunRequestError("The run is not paused.")
+        if not self._signal_group(handle, _SIGCONT):
+            raise RunRequestError("Could not signal the run process.")
+        self._record(handle, "running")
+        await self._publish_control(
+            handle,
+            SUBJECTS["factory.task.resumed"],
+            {"reason": str(reason or "").strip()[:REASON_CAP]},
+        )
+        return handle
+
+    async def cancel(self, task_id: str, reason: str = "") -> RunHandle:
+        handle = self._require(task_id)
+        self._refresh_from_register(handle)
+        if not handle.active:
+            raise RunRequestError("The run has already finished.")
+        text = str(reason or "").strip()
+        if len(text) > REASON_CAP:
+            raise RunRequestError(f"The reason is too long (limit {REASON_CAP:,} chars).")
+        text = text or "cancelled from the monitor"
+        previous = handle.state
+        if handle.state == "queued" and handle.pid is None:
+            # The worker has not started a process yet. The register
+            # write happens before the event, so the worker can skip it.
+            self._record(handle, "cancelled", cancel_reason=text)
+            await self._publish_control(
+                handle,
+                SUBJECTS["factory.task.cancelled"],
+                {"reason": text, "previousState": previous, "exitCode": None},
+            )
+            return handle
+        if handle.paused and _SIGCONT is not None:
+            self._signal_group(handle, _SIGCONT)
+            handle.state = "running"
+        if not self._signal_group(handle, signal.SIGTERM):
+            handle.state = previous
+            raise RunRequestError("Could not signal the run process.")
+        code = await self._wait_exit(handle, CONTROL_GRACE_SECONDS)
+        if code is None:
+            self._signal_group(handle, signal.SIGKILL)
+            code = await self._wait_exit(handle, SIGKILL_GRACE_SECONDS)
+        if code is None and handle.active:
+            self._record(handle, previous)
+            raise RunRequestError("The process did not stop after SIGKILL.")
+        self._refresh_from_register(handle)
+        self._record(handle, "cancelled", exit_code=code, cancel_reason=text)
+        await self._publish_control(
+            handle,
+            SUBJECTS["factory.task.cancelled"],
+            {
+                "reason": text,
+                "previousState": previous,
+                "exitCode": code,
+            },
+        )
+        return handle
+
+    async def repair(self, task_id: str, reason: str = "") -> RunHandle:
+        """Start a fresh run for the same ticket, seeded with a repair reason."""
+        handle = self._require(task_id)
+        if handle.active:
+            raise RunRequestError("Stop the run before starting a repair.")
+        try:
+            ticket = handle.ticket_path.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise RunRequestError(
+                f"The original ticket is no longer readable: {exc}"
+            ) from exc
+        text = str(reason or "").strip()
+        if len(text) > REASON_CAP:
+            raise RunRequestError(f"The reason is too long (limit {REASON_CAP:,} chars).")
+        return await self.start(
+            ticket=ticket,
+            ticket_name=handle.ticket_name,
+            repo=handle.repo.name,
+            researcher=bool(handle.extra.get("researcher")),
+            review_mode=str(handle.extra.get("reviewMode") or "strict"),
+            max_turns=handle.extra.get("maxTurns") or 20,
+            timeout=handle.extra.get("timeout") or 600,
+            repair_reason=text or f"manual repair of {task_id}",
+            repair_of=task_id,
+        )
+
+    # -- start ----------------------------------------------------------
+
+    async def start(
+        self,
+        *,
+        ticket: str,
+        ticket_name: str = "",
+        repo: str = "",
+        researcher: bool = False,
+        review_mode: str = "strict",
+        max_turns: object = 20,
+        timeout: object = 600,
+        repair_reason: str = "",
+        repair_of: str | None = None,
+    ) -> RunHandle:
+        text = str(ticket or "")
+        if not text.strip():
+            raise RunRequestError("Paste the ticket markdown first.")
+        if len(text) > TICKET_CAP:
+            raise RunRequestError(
+                f"The ticket is too large ({len(text):,} chars, limit {TICKET_CAP:,})."
+            )
+        target = self._find_repo(str(repo or ""))
+        review = str(review_mode or "strict")
+        if review not in REVIEW_MODES:
+            raise RunRequestError("Review mode must be strict or demo.")
+        turns = _bounded_int(max_turns, field="Max turns", default=20, low=1, high=200)
+        seconds = _bounded_int(
+            timeout, field="Timeout", default=600, low=10, high=86_400
+        )
+        seed_reason = str(repair_reason or "").strip()
+        if len(seed_reason) > REASON_CAP:
+            raise RunRequestError(f"The repair reason is too long (limit {REASON_CAP:,} chars).")
+        if repair_of is not None and not is_valid_task_id(repair_of):
+            raise RunRequestError("Invalid repair source task id.")
+        if self.launcher == "queue":
+            # The worker caps concurrent execution; the UI only caps the
+            # number of pending commands so a stray click loop cannot
+            # grow the queue without bound.
+            if self.queued_count() >= MAX_QUEUED_RUNS:
+                raise RunRequestError(
+                    f"Already {self.queued_count()} runs queued; wait for the worker."
+                )
+        elif self.active_count() >= self.max_parallel:
+            raise RunRequestError(
+                f"Already {self.active_count()} runs active; wait for one to finish."
+            )
+
+        task_id = str(uuid.uuid4())
+        slug = slugify(Path(str(ticket_name or "")).stem)
+        ticket_dir = self.worktree_root / "_tickets"
+        log_dir = self.worktree_root / "_runs"
+        try:
+            ticket_dir.mkdir(parents=True, exist_ok=True)
+            log_dir.mkdir(parents=True, exist_ok=True)
+            ticket_path = ticket_dir / f"{task_id}-{slug}.md"
+            ticket_path.write_text(text, encoding="utf-8")
+        except OSError as exc:
+            raise RunRequestError(f"Could not store the ticket: {exc}") from exc
+        log_path = log_dir / f"{task_id}.log"
+
+        cmd = [
+            *self.command_prefix,
+            "--ticket",
+            str(ticket_path),
+            "--repo",
+            str(target.path),
+            "--task-id",
+            task_id,
+            "--worktree-root",
+            str(self.worktree_root),
+            "--max-turns",
+            str(turns),
+            "--timeout",
+            str(seconds),
+            "--review-mode",
+            review,
+        ]
+        if researcher:
+            cmd.append("--researcher")
+        if seed_reason:
+            cmd += ["--repair-reason", seed_reason]
+        if repair_of:
+            cmd += ["--repair-of", str(repair_of)]
+
+        requested = {
+            "command": "run.repair" if repair_of else "run.started",
+            "repo": str(target.path),
+            "repoName": target.name,
+            "ticketPath": str(ticket_path),
+            "ticketChars": len(text),
+            "researcher": bool(researcher),
+            "reviewMode": review,
+            "maxTurns": turns,
+            "timeout": seconds,
+            "requestedAt": utc_now_iso(),
+        }
+        if repair_of:
+            requested["repairOf"] = str(repair_of)
+            requested["repairReason"] = seed_reason
+
+        handle = RunHandle(
+            task_id=task_id,
+            ticket_path=ticket_path,
+            ticket_name=ticket_path.name,
+            repo=target.path,
+            log_path=log_path,
+            started_at=time.time(),
+            extra={
+                "cmd": cmd,
+                "reviewMode": review,
+                "researcher": bool(researcher),
+                "maxTurns": turns,
+                "timeout": seconds,
+            },
+            repair_of=str(repair_of) if repair_of else None,
+            launcher=self.launcher,
+            state="queued" if self.launcher == "queue" else "starting",
+        )
+
+        if self.launcher == "queue":
+            # Queue mode: the worker owns the process. The register is
+            # written before the command so the worker can always merge
+            # its pid/state into an existing entry.
+            self._runs[task_id] = handle
+            self._write_state(handle)
+            try:
+                if self.publisher is None:
+                    raise RuntimeError("no event publisher is configured")
+                await self.publisher(
+                    task_id, SUBJECTS["factory.command.requested"], requested
+                )
+            except Exception as exc:
+                self._record(handle, "lost", cancel_reason=f"publish failed: {exc}")
+                try:
+                    if self.publisher is not None:
+                        await self.publisher(
+                            task_id,
+                            SUBJECTS["factory.command.rejected"],
+                            {"reason": str(exc), **requested},
+                        )
+                except Exception:
+                    pass
+                raise RunRequestError(
+                    f"Could not publish the request: {exc}"
+                ) from exc
+            return handle
+
+        try:
+            if self.publisher is None:
+                raise RuntimeError("no event publisher is configured")
+            await self.publisher(task_id, SUBJECTS["factory.command.requested"], requested)
+        except Exception as exc:
+            raise RunRequestError(f"Could not publish the request: {exc}") from exc
+
+        env = os.environ.copy()
+        env["PYTHONPATH"] = (
+            str(self.factory_root) + os.pathsep + env.get("PYTHONPATH", "")
+        )
+        env["NATS_URL"] = self.nats_url
+        env["PYTHONUNBUFFERED"] = "1"
+
+        kwargs: dict = {}
+        if os.name != "nt":
+            kwargs["start_new_session"] = True
+        log = log_path.open("ab")
+        try:
+            log.write((f"$ {shlex.join(cmd)}\n\n").encode("utf-8"))
+            log.flush()
+            handle.process = await asyncio.create_subprocess_exec(
+                *cmd,
+                cwd=str(self.factory_root),
+                env=env,
+                stdout=log,
+                stderr=asyncio.subprocess.STDOUT,
+                **kwargs,
+            )
+        except Exception as exc:
+            handle.error = str(exc)
+            handle.state = "lost"
+            try:
+                await self.publisher(
+                    task_id,
+                    SUBJECTS["factory.command.rejected"],
+                    {"reason": str(exc), **requested},
+                )
+            except Exception:
+                pass
+            raise RunRequestError(f"Could not start the orchestrator: {exc}") from exc
+        finally:
+            log.close()
+        handle.pid = handle.process.pid
+        handle.state = "running"
+        self._runs[task_id] = handle
+        self._write_state(handle)
+        self._watch(handle)
+        return handle
+
+    def _watch(self, handle: RunHandle) -> None:
+        async def watch() -> None:
+            process = handle.process
+            if process is None:
+                return
+            try:
+                code = await process.wait()
+            except Exception:
+                return
+            if handle.state != "cancelled":
+                self._record(handle, "exited", exit_code=code)
+
+        task = asyncio.create_task(watch())
+        self._watchers.add(task)
+        task.add_done_callback(self._watchers.discard)

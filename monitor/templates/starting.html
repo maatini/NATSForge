@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Run starting…{% endblock %}
+{% block content %}
+<p><a href="/">All tasks</a></p>
+<h1>Run starting</h1>
+<p class="muted">Task <code>{{ task_id }}</code> · no FACTORY events yet.</p>
+{% include "partials/run_console.html" %}
+{% if run and not run.active %}
+<p class="hint">The process exited before publishing events; the console above shows why.</p>
+{% endif %}
+<script>
+  (function poll(attempt) {
+    var active = {{ 'true' if run and run.active else 'false' }};
+    if (!active && attempt > 0) return;
+    fetch('/tasks/{{ task_id }}/summary', { cache: 'no-store' })
+      .then(function (response) {
+        if (response.ok) { location.reload(); return; }
+        setTimeout(function () { poll(attempt + 1); }, 2000);
+      })
+      .catch(function () { setTimeout(function () { poll(attempt + 1); }, 2000); });
+  })(0);
+</script>
+{% endblock %}

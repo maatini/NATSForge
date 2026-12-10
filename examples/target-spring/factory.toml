@@ -1,0 +1,7 @@
+[gate]
+command = ["mvn", "-q", "test"]
+green_exit_codes = [0]
+ignored_allow = ["target/"]
+
+[tester]
+write_roots = ["src/test"]

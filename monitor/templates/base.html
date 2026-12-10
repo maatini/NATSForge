@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}NATSForge{% endblock %}</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/htmx.min.js" defer></script>
+  <script src="/static/sse.js" defer></script>
+</head>
+<body>
+  {% include "partials/nats_banner.html" %}
+  <header class="top">
+    <a href="/">NATSForge</a>
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+  <script>
+    document.addEventListener('click', function (event) {
+      var button = event.target.closest('[data-copy]');
+      if (!button) return;
+      navigator.clipboard.writeText(button.dataset.copy).then(function () {
+        var old = button.textContent;
+        button.textContent = 'copied';
+        setTimeout(function () { button.textContent = old; }, 1200);
+      });
+    });
+
+    var POLLED_SECTIONS = ['flow', 'sources'];
+
+    function taskIdFrom(container) {
+      var el = container && container.getAttribute && container.getAttribute('data-task-id');
+      if (el) return el;
+      var flow = document.getElementById('flow');
+      var taskId = flow && flow.getAttribute('data-task-id');
+      if (taskId) return taskId;
+      var parts = location.pathname.split('/');
+      return parts[1] === 'tasks' ? parts[2] : null;
+    }
+
+    function openStateKey(taskId) {
+      return taskId ? 'natsforge-open:' + taskId : null;
+    }
+
+    function readOpenState(key) {
+      try {
+        var raw = sessionStorage.getItem(key);
+        return raw ? JSON.parse(raw) : {};
+      } catch (err) { return {}; }
+    }
+
+    function writeOpenState(key, state) {
+      try { sessionStorage.setItem(key, JSON.stringify(state)); }
+      catch (err) {}
+    }
+
+    function snapshotDetails(container) {
+      var key = openStateKey(taskIdFrom(container));
+      if (!key) return;
+      var state = readOpenState(key);
+      container.querySelectorAll('details[id]').forEach(function (el) {
+        state[el.id] = el.open;
+      });
+      writeOpenState(key, state);
+    }
+
+    function openStage(id) {
+      var el = document.getElementById(id);
+      if (el && el.tagName === 'DETAILS') el.open = true;
+    }
+
+    function restoreDetails(container) {
+      var key = openStateKey(taskIdFrom(container));
+      if (!key) return;
+      var state = readOpenState(key);
+      container.querySelectorAll('details[id]').forEach(function (el) {
+        if (state[el.id]) el.open = true;
+      });
+      var hash = (location.hash || '').replace('#', '');
+      if (hash) openStage(hash);
+    }
+
+    function restoreOpenSections() {
+      POLLED_SECTIONS.forEach(function (id) {
+        var el = document.getElementById(id);
+        if (el) restoreDetails(el);
+      });
+    }
+
+    document.addEventListener('toggle', function (event) {
+      var el = event.target;
+      if (!el || el.tagName !== 'DETAILS' || !el.id) return;
+      var key = openStateKey(taskIdFrom(el));
+      if (!key) return;
+      var state = readOpenState(key);
+      state[el.id] = el.open;
+      writeOpenState(key, state);
+    }, true);
+
+    document.addEventListener('click', function (event) {
+      var link = event.target.closest('a.flow-num');
+      if (!link) return;
+      openStage((link.getAttribute('href') || '').replace('#', ''));
+    });
+
+    document.body.addEventListener('htmx:beforeSwap', function (event) {
+      var el = event.detail && event.detail.target;
+      if (el && el.id && POLLED_SECTIONS.indexOf(el.id) !== -1) {
+        snapshotDetails(el);
+      }
+    });
+
+    document.body.addEventListener('htmx:afterSwap', function (event) {
+      var el = event.detail && event.detail.target;
+      if (!el || !el.id || POLLED_SECTIONS.indexOf(el.id) === -1) return;
+      var current = document.getElementById(el.id) || el;
+      restoreDetails(current);
+    });
+
+    document.body.addEventListener('htmx:sseClose', function (event) {
+      if (!event.detail || event.detail.type !== 'message') return;
+      // The run is complete: polling stops, so fetch the final state once.
+      [['flow', 'flow'], ['sources', 'sources'], ['task-summary', 'summary']].forEach(function (pair) {
+        var el = document.getElementById(pair[0]);
+        var taskId = el && el.getAttribute('data-task-id');
+        if (!taskId) return;
+        htmx.ajax('GET', '/tasks/' + taskId + '/' + pair[1], {target: el, swap: 'outerHTML'});
+      });
+    });
+
+    function syncEventCount() {
+      var count = document.querySelector('[data-event-count]');
+      var log = document.getElementById('event-log');
+      if (count && log) count.textContent = log.querySelectorAll('tr').length;
+    }
+    document.body.addEventListener('htmx:sseMessage', syncEventCount);
+    restoreOpenSections();
+  </script>
+</body>
+</html>

@@ -1,0 +1,48 @@
+<section class="run-context">
+  <h2>Run context</h2>
+  <dl>
+    {% if view.context.ticket.path %}
+    <div>
+      <dt>Ticket</dt>
+      <dd>
+        <code title="{{ view.context.ticket.full }}">{{ view.context.ticket.path }}</code>
+        {% if view.context.ticket.scope %}<span class="chip">{{ view.context.ticket.scope }}</span>{% endif %}
+        <button class="copy" type="button" data-copy="{{ view.context.ticket.full }}">copy</button>
+      </dd>
+    </div>
+    {% endif %}
+    {% if view.context.repo.path %}
+    <div>
+      <dt>Repo</dt>
+      <dd>
+        <code title="{{ view.context.repo.full }}">{{ view.context.repo.path }}</code>
+        {% if view.context.repo.scope %}<span class="chip">{{ view.context.repo.scope }}</span>{% endif %}
+        <button class="copy" type="button" data-copy="{{ view.context.repo.full }}">copy</button>
+      </dd>
+    </div>
+    {% endif %}
+    {% if view.context.worktree.path %}
+    <div>
+      <dt>Worktree</dt>
+      <dd>
+        <code title="{{ view.context.worktree.full }}">{{ view.context.worktree.path }}</code>
+        {% if view.context.worktree.scope %}<span class="chip">{{ view.context.worktree.scope }}</span>{% endif %}
+        <button class="copy" type="button" data-copy="{{ view.context.worktree.full }}">copy</button>
+      </dd>
+    </div>
+    {% endif %}
+    {% if view.context.sidecar.path %}
+    <div>
+      <dt>Sidecar</dt>
+      <dd>
+        <code title="{{ view.context.sidecar.full }}">{{ view.context.sidecar.path }}</code>
+        {% if view.context.sidecar.scope %}<span class="chip">{{ view.context.sidecar.scope }}</span>{% endif %}
+        <button class="copy" type="button" data-copy="{{ view.context.sidecar.full }}">copy</button>
+      </dd>
+    </div>
+    {% endif %}
+  </dl>
+  {% if view.created or view.finished %}
+  <p class="muted">Started {{ view.created }}{% if view.finished %} · finished {{ view.finished }}{% endif %}</p>
+  {% endif %}
+</section>

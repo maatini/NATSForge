@@ -1,0 +1,51 @@
+{% if human %}
+<section class="human-decision" id="human-decision" data-task-id="{{ task_id }}">
+  <div class="changes-head">
+    <h2>Human decision</h2>
+    <span class="muted">the reviewer asked for a human decision</span>
+  </div>
+
+  {% if human_notice %}
+  <div class="apply-result tone-{{ human_notice_tone }}"><strong>{{ human_notice }}</strong></div>
+  {% endif %}
+  {% if human.summary_human == "invalid" %}
+  <div class="apply-result tone-fail"><strong>This decision is not bound to the sealed review and changeset. Merge stays blocked.</strong></div>
+  {% endif %}
+
+  <p>
+    <span class="badge review-needs_human">review needs_human</span>
+    <span class="reason-text">{{ human.request.reason or "No reason recorded." }}</span>
+  </p>
+
+  {% if human.decision %}
+  <p>
+    <span class="badge decision-{{ human.decision.decision }}">{{ human.decision.decision }}</span>
+    <span class="reason-text">{{ human.decision.reason }}</span>
+  </p>
+  <p class="muted">
+    Recorded by a human{% if human.decision.timestamp %} at {{ human.decision.timestamp[:19] }}{% endif %}.
+    Bound to review event <code>{{ human.decision.review_event_id[:8] }}</code>
+    and changeset <code>{{ human.decision.changeset_hash[:12] }}</code>.
+  </p>
+  {% elif human.can_decide %}
+  <form class="decision-form"
+        hx-post="/tasks/{{ task_id }}/decision"
+        hx-target="#human-decision"
+        hx-swap="outerHTML">
+    <input type="hidden" name="token" value="{{ control_token }}">
+    <label class="wide">
+      <span>Reason (required, recorded as evidence)</span>
+      <textarea name="reason" rows="3" required
+                placeholder="Why should this changeset be approved or rejected?">{{ human_reason_value }}</textarea>
+    </label>
+    <div class="run-form-actions">
+      <button class="button primary" type="submit" name="decision" value="approved">Approve</button>
+      <button class="button" type="submit" name="decision" value="rejected">Reject</button>
+      <span class="hint">Apply stays receipt-bound. Approval only releases this exact sealed changeset.</span>
+    </div>
+  </form>
+  {% else %}
+  <p class="muted">No open decision request for this run.</p>
+  {% endif %}
+</section>
+{% endif %}

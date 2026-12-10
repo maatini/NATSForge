@@ -1,0 +1,179 @@
+# Threat Model
+
+NATSForge is a local factory on the operator laptop. It is **not** a
+complete security sandbox and does not claim one.
+
+## Trust boundaries
+
+**Trusted**
+
+- The operator laptop and the operator who starts the pipeline
+- NATS JetStream bound to `127.0.0.1` (see `compose.yaml`)
+- The Docker daemon, if `FACTORY_SANDBOX=docker` or the NATS container is used
+
+**Untrusted**
+
+- Model output (plans, tests, code, shell, review text)
+- Ticket text
+- Contents of the target repository copied into the worktree
+
+Treat model output and ticket text as hostile input. Hooks, regex
+guards, and prompts are policy. They are not confinement.
+
+## Process policy versus sandbox
+
+Default `FACTORY_SANDBOX=process`:
+
+- Each agent and the frozen test command run as a host process in a new
+  session, with a timeout that kills the process group
+- The environment is an allowlist (`PATH`, `HOME`, `FACTORY_*`,
+  `ANTHROPIC_*` only for LLM roles). `AWS_*`, `GITHUB_TOKEN`, and
+  `SSH_AUTH_SOCK` are dropped
+- Builder `Write`/`Edit` and cwd checks, Tester `write_roots`, and the
+  normalised Bash command policy (denies `git commit/push/merge` also
+  behind global options and quoting tricks, plus `cd`/redirects out
+  of the worktree or the tester's write roots) are in-process policy,
+  enforced by the PreToolUse hook — the SDK's `can_use_tool` callback
+  never sees `allowed_tools`, so it is not used
+
+Host Bash can still write outside the worktree, follow absolute paths,
+and use the network. That is a known limit, covered by negative tests
+that document the gap.
+
+## Docker test confinement (opt-in)
+
+`FACTORY_SANDBOX=docker` wraps **only** the frozen test command:
+
+- `docker run --network=none --read-only` plus a worktree bind mount
+- `--cap-drop ALL`, `no-new-privileges`, non-root uid/gid
+- Image default `python:3.11-slim` (`FACTORY_SANDBOX_IMAGE`)
+
+Agents stay on the host. The factory itself is not containerized. The
+host `.venv` is not copied into Docker Desktop's Linux VM.
+
+## Evidence log (JetStream)
+
+Stream `FACTORY` is a **best-effort local log**:
+
+- Retention `LIMITS`, discard old, 10_000 messages, 7-day max age
+- Localhost, no authentication, no signatures, no WORM archive
+- New streams set `duplicate_window=120s` and publishers send
+  `Nats-Msg-Id` = `eventId`. An existing stream is left as-is; a
+  mismatch logs a warning. Duplicate detection needs a newly created
+  stream (or `mise run nats:reset`)
+- Follow uses one ordered consumer (`DeliverPolicy.ALL` or `NEW`)
+- New events are scoped as `factory.<taskId>.<type>`; the payload
+  `type` stays authoritative. Verifier, reviewer, and orchestrator
+  replay only `factory.<taskId>.>`. Legacy events under global
+  `factory.*` subjects are read only as a fallback when no scoped
+  events exist. `factory.command.requested` stays global
+
+This is not a signed audit chain. Optional `NATS_TOKEN`, signed hash
+chains, and an external immutable archive are documented extensions,
+not this tree.
+
+## Monitor
+
+- Ticket sidecars are read only from `{worktree_root}`,
+  `FACTORY_ROOT/examples`, and `FACTORY_TICKET_ROOTS`; `ticketPath`
+  equality alone is not enough. Plan and research stay under
+  `{worktree_root}`
+- `TrustedHostMiddleware` allows `127.0.0.1`, `localhost`, and `[::1]`
+  by default, configurable via `FACTORY_ALLOWED_HOSTS` (DNS rebinding)
+- Per-process tokens on apply/command/control endpoints are CSRF
+  protection, not authentication. There is no login and no role model
+
+## Apply
+
+Apply copies a sealed worktree into `--repo`. It is not a git merge.
+
+- Bound to `_meta/{taskId}/receipt.json` (hash, gate/review event ids,
+  baseline). CLI requires `--task-id` or `--receipt`
+- `reviewChangesetHash` is mandatory and must equal the receipt's
+  `changesetHash`; receipts from older builds without the field are
+  refused
+- A `needs_human` receipt is accepted only with an approved
+  `factory.human.decision` whose `reviewEventId` and `changesetHash`
+  match the receipt. A forged or stale approval is refused
+- Re-hashes immediately before copy; aborts on mutation, missing
+  checks, target conflicts versus baseline, or symlink escape
+- Staging under `{target}/.factory-apply-staging/{taskId}/` then rename
+- Staging is **not** crash-atomic across many files. A crash during the
+  rename loop can leave a partial tree
+- `--dry-run` validates and prints actions without writing
+
+## Review
+
+Verdicts: `passed`, `rejected`, `unavailable`, `needs_human`.
+
+- Default `FACTORY_REVIEW_MODE=strict` (`--review-mode strict`): only a
+  conducted `factory.review.passed` releases the run. Missing API key,
+  timeout, crash, or a missing/invalid verdict → `unavailable` → exit 1
+- `FACTORY_REVIEW_MODE=demo` is explicit opt-in. The pipeline prints
+  `passed (demo)` and the event payload includes `mode=demo`
+- Verdict is the last JSON line:
+  `{"verdict":"passed|rejected|needs_human","reason":"...","changesetHash":"..."}`.
+  Missing or invalid JSON -> `unavailable`
+- The reviewer has no `Bash`. `Read`/`Glob`/`Grep` are bounded to the
+  worktree. It sees the event chain (including `ticketPath`) and the diff
+- The verdict hash must equal the last `factory.gate.passed` hash; a
+  mismatch -> `unavailable`. Receipts store gate and review hashes;
+  apply refuses receipts without `reviewChangesetHash`
+- The prompt is capped at 256K characters of diff (head+tail kept, the
+  middle is elided), 200 events, and 64K characters of event text;
+  diff and event text are marked as untrusted data, and closing fence
+  tags inside them are escaped
+- Prompt injection remains a residual risk: the hash binds the verdict
+  to the reviewed state, not to the honesty of the model
+
+`needs_human` is not a pass. The orchestrator seals the changeset
+(`factory.run.sealed` with `awaitingHuman: true`) but writes nothing to
+the target. A human records `factory.human.decision` (approved or
+rejected) with a required reason, the review event id, and the sealed
+changeset hash. Only an approved, correctly bound decision releases the
+receipt-bound apply. The monitor's decision endpoint requires the
+per-process control token and binds the payload to the receipt.
+
+Demo is for the fake/demo path without a live model. It is not a
+substitute for review in production.
+
+## Gate and tester lock
+
+- Gate compares a canonical changeset (relative paths + sha256) to the
+  last `factory.changeset` after the last builder start
+- Files under Tester `write_roots` are frozen; the builder cannot
+  `Write`/`Edit` them (except `write_roots="."`, which locks only the
+  tester changeset so product source stays editable)
+- Apply deletes are unlinked immediately, not staged; a crash there is
+  not recoverable from `.factory-apply-staging`
+- Python default: Gate green only on pytest exit `0`. Empty collection
+  (exit `5`) is not a Gate pass. Tester-RED still treats `0` and `5` as
+  "already green" so the builder does not start
+- A builder crash or timeout cannot produce a Gate pass: if Gate would
+  otherwise pass, the orchestrator publishes `factory.gate.rejected`
+  with reason `builder failed`
+- Ignored worktree files fail closed: `git status --ignored=matching`
+  reports them and the gate rejects, except ephemeral caches and
+  `[gate].ignored_allow` patterns (the Spring target allows `target/`).
+  `snapshot_changes` is unchanged; ignored files stay out of the
+  changeset
+- `factory.gate.rejected` is still published by the orchestrator for
+  planner/tester failures as well as by the verifier. Do not treat every
+  `gate.rejected` as a verifier decision
+
+## Resume and checkpoint
+
+`_meta/<taskId>/state.json` stores the last completed stage and the
+changeset hash. A restart with the same task id skips completed stages
+and refuses to continue when the worktree no longer matches the
+checkpoint (fail closed). A crash inside a stage can therefore block a
+resume until the worktree is restored or the checkpoint matches again.
+
+## Out of scope (extensions)
+
+- Containerized agents / a factory Docker image
+- NATS auth tokens
+- Signed hash chains or external WORM archive
+- Updating `duplicate_window` on an existing stream in place
+- OS-level Bash confinement (Landlock, Seatbelt, gVisor)
+- Automatic git commit or merge

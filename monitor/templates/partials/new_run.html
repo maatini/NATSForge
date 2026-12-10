@@ -1,0 +1,77 @@
+{% set form = run_form or {} %}
+<details class="new-run" id="new-run" {% if run_error %}open{% endif %}>
+  <summary>
+    <strong>New run</strong>
+    <span class="muted">ticket → isolated worktree → gate → review</span>
+  </summary>
+
+  {% if run_error %}
+  <div class="apply-result tone-fail"><strong>{{ run_error }}</strong></div>
+  {% endif %}
+
+  <form class="run-form" method="post" action="/tasks">
+    <input type="hidden" name="token" value="{{ command_token }}">
+    <label class="wide">
+      <span>Ticket markdown</span>
+      <textarea id="ticket" name="ticket" rows="10" required
+                placeholder="# Ticket&#10;&#10;What should the factory build?">{{ form.get('ticket', '') }}</textarea>
+    </label>
+    <label>
+      <span>Ticket name</span>
+      <input id="ticket-name" name="name" type="text" value="{{ form.get('name', '') }}" placeholder="ticket.md">
+    </label>
+    <label>
+      <span>Load from file</span>
+      <input type="file" id="ticket-file" accept=".md,.markdown,.txt,text/markdown,text/plain">
+    </label>
+    <label>
+      <span>Repository</span>
+      <select name="repo" required>
+        {% for repo in repos %}
+        <option value="{{ repo.name }}" {% if form.get('repo', '') == repo.name %}selected{% endif %}>{{ repo.name }} — {{ repo.path }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>
+      <span>Review mode</span>
+      <select name="review_mode">
+        <option value="strict" {% if form.get('review_mode', 'strict') != 'demo' %}selected{% endif %}>strict (live review)</option>
+        <option value="demo" {% if form.get('review_mode', 'strict') == 'demo' %}selected{% endif %}>demo (no key needed)</option>
+      </select>
+    </label>
+    <label>
+      <span>Max turns</span>
+      <input name="max_turns" type="number" min="1" max="200" value="{{ form.get('max_turns', '20') }}">
+    </label>
+    <label>
+      <span>Timeout (s)</span>
+      <input name="timeout" type="number" min="10" max="86400" value="{{ form.get('timeout', '600') }}">
+    </label>
+    <label class="check">
+      <input type="checkbox" name="researcher" value="on" {% if form.get('researcher') %}checked{% endif %}>
+      <span>Researcher first</span>
+    </label>
+    <div class="wide run-form-actions">
+      <button class="button primary" type="submit">Start run</button>
+      <span class="hint">Starts a separate orchestrator process. Every step appears as a FACTORY event.</span>
+    </div>
+  </form>
+</details>
+
+<script>
+  (function () {
+    var input = document.getElementById('ticket-file');
+    if (!input) return;
+    input.addEventListener('change', function () {
+      var file = this.files && this.files[0];
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onload = function () {
+        document.getElementById('ticket').value = reader.result;
+        var name = document.getElementById('ticket-name');
+        if (name && !name.value) name.value = file.name;
+      };
+      reader.readAsText(file);
+    });
+  })();
+</script>

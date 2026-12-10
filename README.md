@@ -1,0 +1,489 @@
+<p align="center">
+  <img src="docs/natsforge-og.jpg" alt="NATSForge — prozessgetrennte Agenten, Evidence auf JetStream" width="100%">
+</p>
+
+# NATSForge
+
+Eine kleine Software-Fabrik. Du schreibst, was gebaut werden soll. Getrennte Agenten planen, testen, bauen, prüfen und reviewen. Am Ende gibt es ein klares Ja oder Nein.
+
+**Die Regel:** Nur was auf [NATS JetStream](https://docs.nats.io/nats-concepts/jetstream) steht, zählt als Beweis.
+
+> **Grenzen:** NATSForge ist ein lokaler Prototyp. Die Evidence macht Abweichungen am geprüften Stand sichtbar (Gate-/Review-Hash), ist aber **nicht authentifiziert**: keine NATS-Auth, keine Signaturen, kein WORM-Archiv. Ein lokaler Client kann jedes Subject publizieren. Agenten laufen als Host-Prozesse, es gibt keine OS-Sandbox. Für Mehrbenutzer- und Produktivbetrieb ist das nicht geeignet.
+
+<p align="center">
+  <img src="docs/diagram-pipeline.svg" alt="Pipeline: Ticket, Orchestrator, Planner, Tester, Builder, Gate, Reviewer. Evidence fließt über NATS JetStream." width="100%">
+</p>
+
+## 101 — so funktioniert es
+
+NATSForge nimmt eine Aufgabe und lässt sie automatisch bearbeiten. Die Aufgabe steht in einem **Ticket** (eine Markdown-Datei).
+
+Fünf Programme arbeiten nacheinander, in getrennten Prozessen. Ein sechstes (Researcher) ist optional davor:
+
+1. Der **Planner** schreibt einen Plan als Sidecar. Kein Code.
+2. Der **Tester** schreibt zuerst die Tests. Nur unter den `write_roots` aus `factory.toml` (Default `tests/`).
+3. Der **Builder** schreibt den Code, der die Tests grün macht.
+4. Das **Gate** prüft deterministisch: den konfigurierten Testbefehl und den gehashten Änderungsstand (kanonische Pfade + sha256), nicht nur Event-Pfade.
+5. Der **Reviewer** bewertet Qualität. Standard ist fail-closed: nur ein tatsächlich durchgeführtes `passed` gibt frei. Er antwortet mit einem JSON-Urteil (`passed` / `rejected` / `needs_human`) und bindet es an den Changeset-Hash des letzten Gate-Passes. Ohne Key, Timeout oder gültiges Urteil gilt `unavailable`.
+
+Sie teilen kein Gedächtnis. Gate und Reviewer bekommen das Ticket nicht als Eingabe. Den Chat der anderen Agenten sehen sie nicht; der Reviewer liest aber die Event-Kette aus NATS.
+
+Die einzige gemeinsame Quelle ist ein Nachrichten-Stream: **NATS JetStream**, Stream-Name `FACTORY`. Jeder Werkzeug-Aufruf und jede Dateiänderung landet sofort dort. Das nennen wir **Evidence** — den Beweis, dass etwas wirklich passiert ist.
+
+Am Ende stehen **Gate** (`passed` / `rejected`) und **Review** (`passed` / `rejected` / `needs_human`; ohne gültiges Urteil `unavailable`). Ein `needs_human` versiegelt den Stand und wartet auf eine menschliche Entscheidung. Ein erfolgreicher Lauf lässt die Änderungen im Worktree und schreibt eine Receipt. Mit `--apply` kopiert der Orchestrator genau diesen geprüften Stand nach `--repo` (ohne Commit); ohne das Flag nennt die Ausgabe den passenden Befehl. Der Exit-Code ist `0` oder `1`.
+
+### Die wichtigen Wörter
+
+| Wort | Einfach gesagt |
+| --- | --- |
+| Ticket | Deine Aufgabe in einer Markdown-Datei. |
+| Orchestrator | Das Steuerprogramm. Es startet die Stufen. |
+| Worktree | Eine isolierte Kopie des Projekts. Das Original bleibt unberührt. |
+| Planner | Schreibt den Plan. Kennt das Ticket. Schreibt keinen Code. |
+| Tester | Schreibt zuerst die Tests. Nur unter den `write_roots` aus `factory.toml`. |
+| Builder | Schreibt den Code in dieser Kopie. Kennt Ticket und Plan. |
+| Gate | Deterministische Prüfung: Testbefehl, gehashter Changeset, Tester-Lock. Bekommt kein Ticket als Input. |
+| Reviewer | Qualitätsblick. Bekommt kein Ticket als Input, sieht aber die Event-Kette. Fail-closed: JSON-Urteil `passed` / `rejected` / `needs_human`; sonst `unavailable`. |
+| Researcher | Optional. Einziger Agent mit Web. Schreibt Research als Sidecar. |
+| Sidecar | Plan und Research unter `_meta/{taskId}/`. Nicht im git Diff. |
+| Repair | Nach Gate-Reject nur Builder+Gate nochmal, höchstens zweimal. |
+| NATS JetStream | Der Nachrichten-Speicher. Hier liegt der Beweis. |
+| Merge allowed | Ob Gate und Review bestanden sind. Mit `--apply` werden die Änderungen danach nach `--repo` übernommen, ohne Commit. |
+
+### Prozess-Policy und Grenzen
+
+Planner, Tester und Builder kennen das Ticket. Gate und Reviewer bekommen es nicht als CLI-Input; auch Plan und Research werden ihnen nicht übergeben. Der Reviewer liest aber die Event-Kette aus NATS — inklusive `ticketPath` und der Tool-Zusammenfassungen des Builders — und seit dem Umbau nur noch den Worktree über `Read`/`Glob`/`Grep`; `Bash` ist gesperrt. Das Gate bleibt deterministisch und wertet Testbefehl, Changeset-Hash und Events aus. Zwischen den Stufen liegt nur der Stream.
+
+<p align="center">
+  <img src="docs/diagram-isolation.svg" alt="Ticket-seitig links, Gate und Reviewer rechts. Die einzige Brücke ist NATS JetStream." width="100%">
+</p>
+
+Der Builder darf nur in seinem Worktree schreiben. `Write`/`Edit` und cwd-Checks sowie Bash-Regex sind Prozess-Policy, keine OS-Sandbox: Host-Bash kann weiterhin außerhalb schreiben und das Netz nutzen. `git commit`, `git push` und `git merge` sind im Builder-Bash gesperrt. Der Tester darf nur unter den `write_roots` aus `factory.toml` schreiben (Default `tests/`); der Builder darf diese Dateien danach nicht mehr per `Write`/`Edit` ändern. Plan und Research liegen neben dem Worktree, nicht darin. Der Reviewer hat kein Bash; `Read`/`Glob`/`Grep` sind auf den Worktree begrenzt. Threat Model: [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md).
+
+## Dein erster Lauf
+
+Du brauchst:
+
+- [mise](https://mise.jdx.dev/) (legt Python 3.11 und die venv an)
+- `git` (Worktrees und Diffs)
+- Docker mit Compose v2 (`docker compose`; `--wait` braucht v2.17 oder neuer) **oder** `nats-server` mit JetStream
+
+Das Projekt läuft auf Linux, macOS und Windows. Pfade, venv und Tasks kommen aus `mise.toml`; es gibt keine Homebrew- oder macOS-Pflicht.
+
+### 1. Projekt einrichten
+
+```bash
+git clone https://github.com/maatini/NATSForge.git
+cd NATSForge
+mise trust
+mise install
+mise run install          # uv pip install -r requirements.txt
+cp .env.example .env
+mise run doctor           # prüft Python, git, Docker/nats-server
+```
+
+Unter Windows kopierst du stattdessen mit `copy .env.example .env` (cmd) oder `Copy-Item .env.example .env` (PowerShell).
+
+### 2. NATS starten
+
+NATS läuft als Docker-Container. Die Compose-Datei `compose.yaml` pinnt das Image, aktiviert JetStream und wartet auf den Healthcheck:
+
+```bash
+mise run nats          # docker compose up -d --wait
+mise run nats:status   # Container und Health
+mise run nats:logs     # Logs folgen
+mise run nats:down     # stoppen
+mise run nats:reset    # stoppen und JetStream-Volume löschen
+```
+
+Der Container bindet nur `127.0.0.1` (4222 NATS, 8222 Monitoring). Die JetStream-Daten liegen im benannten Volume `natsforge_jetstream`. Docker Desktop, Docker Engine unter Linux und WSL2 verhalten sich gleich.
+
+Ohne Docker geht der Host-Server weiterhin:
+
+```bash
+mise run nats:native   # nats-server -js -m 8222 -sd .nats-store
+```
+
+JetStream muss an sein. Fehlt der Stream `FACTORY`, legt der Orchestrator ihn an (Limits-Retention, 7 Tage, max. 10.000 Messages, Subject `factory.>`, Duplicate-Window 120s). Ein vorhandener Stream mit anderen Limits bleibt unverändert; der Orchestrator warnt und löscht ihn nicht.
+
+### 3. Testlauf ohne KI
+
+Das Zielprojekt ist `examples/target`. Dort fehlt `add()`. Das Sample-Ticket verlangt `add(a, b)` plus einen Test.
+
+Wie die Fabrik ein Ziel testet, steht in `factory.toml` im Repo-Root: `[gate].command` ist eine argv-Liste (ohne Shell), `[tester].write_roots` sind die erlaubten Schreibpfade. Fehlt die Datei, gilt der Python-Default: `python -m pytest -q`, Gate grün nur bei Exit `0`, Tester-RED behandelt `0` und `5` (keine Tests gesammelt) als schon grün, Writes nur unter `tests/`. Ein zweites Zielprojekt zeigt den Go-Pfad: [examples/target-go](examples/target-go) mit [examples/sample_ticket_go.md](examples/sample_ticket_go.md). Die Fabrik-Suite selbst braucht kein Go. Der Java-Pfad liegt in [examples/target-spring](examples/target-spring) (Java 17, Maven) mit [examples/sample_ticket_spring_boot.md](examples/sample_ticket_spring_boot.md) und [examples/sample_ticket_spring_boot_diagonal_sequences.md](examples/sample_ticket_spring_boot_diagonal_sequences.md); dafür muss `mvn` im PATH liegen. Das vierte Beispiel ist eine spielbare Reversi-Web-App in Python: [examples/target-reversi](examples/target-reversi) mit [examples/sample_ticket_reversi.md](examples/sample_ticket_reversi.md).
+
+Ohne API-Key, mit den mitgelieferten Fake-Agenten (gleiche Events, gleiche Gate-Logik, kein Sprachmodell):
+
+```bash
+python -m orchestrator.main \
+  --ticket examples/sample_ticket.md \
+  --repo examples/target \
+  --planner tests/fakes/fake_planner.py \
+  --tester tests/fakes/fake_tester.py \
+  --builder tests/fakes/fake_builder.py \
+  --verifier tests/fakes/fake_verifier.py \
+  --reviewer tests/fakes/fake_reviewer.py
+```
+
+Erwartete Ausgabe:
+
+```text
+taskId:        e54a8a5f-2f50-45d5-b9fa-49b93e7ee428
+gate:          passed
+review:        passed
+repairs:       0
+reason:        tests passed; events and diff present
+worktree:      .../.factory-worktrees/e54a8a5f-2f50-45d5-b9fa-49b93e7ee428
+Merge allowed: yes
+```
+
+Im Worktree liegt danach:
+
+```python
+def add(a, b):
+    return a + b
+```
+
+plus `tests/test_utils.py` mit `assert add(2, 3) == 5`. Der Plan liegt daneben unter `_meta/{taskId}/plan.md`, nicht im Diff.
+
+### 4. Lauf mit echtem Modell
+
+Trage in `.env` einen Key ein. Default ist DeepSeek V4.1 Flash (`FACTORY_MODEL=deepseek-flash`) über die Anthropic-kompatible API. Das SDK liest den Namen `ANTHROPIC_API_KEY` auch dann, wenn der Upstream DeepSeek ist.
+
+```bash
+# .env: ANTHROPIC_API_KEY=<DeepSeek-Key von https://platform.deepseek.com>
+python -m orchestrator.main --ticket examples/sample_ticket.md --repo examples/target
+```
+
+Kurzform: `mise run run`.
+
+Das Gate braucht keinen Key. Es entscheidet nur über den Testbefehl und den gehashten Änderungsstand. Planner, Tester, Builder und der Live-Reviewer brauchen den Key (oder die Fake-Module aus Schritt 3). Ohne Key endet der Live-Reviewer im Default `FACTORY_REVIEW_MODE=strict` mit `unavailable` und Exit `1`. Für einen Demo-Lauf ohne Modell bleibt Schritt 3 (Fakes); `--review-mode demo` ist ein explizites Opt-in und kennzeichnet das Ergebnis als `passed (demo)`.
+
+Researcher ist standardmäßig aus. Einschalten mit `--researcher` (dann `agents.researcher`) oder `--researcher pfad/zum/modul`.
+
+### 5. Die Event-Kette anschauen
+
+<p align="center">
+  <img src="docs/diagram-events.svg" alt="Event-Kette auf Stream FACTORY von created über plan, gate und review bis completed." width="100%">
+</p>
+
+```bash
+python -m monitor.cli --task-id <taskId>
+python -m monitor.cli --task-id <taskId> --live     # Replay, dann Follow bis factory.task.completed
+python -m monitor.cli --task-id <taskId> --json
+```
+
+Kurzform über mise: `mise run monitor -- --task-id <taskId> [--live]`.
+
+Dieselbe Event-Kette im Browser, localhost only:
+
+```bash
+mise run ui
+# http://127.0.0.1:8765/  — Task-Liste, Detail, Live-SSE
+# Port: MONITOR_PORT (default 8765). Bind immer 127.0.0.1.
+```
+
+Die UI liest JetStream `FACTORY` (plus Ticket/Plan/Research, wenn die Dateien noch da sind). Die normale Beweiskette bleibt unverändert. Zusätzlich kann die Startseite unter **New run** einen Lauf anstoßen: Ticket-Markdown einfügen oder aus einer Datei laden, Repo aus der Allowlist wählen, Researcher/Review-Mode/Max-Turns/Timeout setzen. Die UI schreibt das Ticket nach `{worktree-root}/_tickets` und veröffentlicht `factory.command.requested`. Prozessausgabe landet in `{worktree-root}/_runs/<taskId>.log` und ist auf der Task-Seite als **Run console** sichtbar. Erlaubte Repos sind die Verzeichnisse unter `examples/` plus optional `FACTORY_UI_REPOS` (pfadgetrennte Liste).
+
+Zwei Betriebsarten stehen zur Wahl:
+
+- **Subprocess (Default):** Die UI startet `python -m orchestrator.main` selbst, maximal drei parallel. Gut für den Einzelplatz und schnelle Demos.
+- **Queue:** Die UI spawnt keinen Prozess mehr. Ein separater Worker konsumiert `factory.command.requested` über den durablem JetStream-Consumer `orchestrator-worker` und startet die Läufe. Die UI zeigt den Lauf als `queued`, bis `factory.task.created` auf dem Stream liegt; PID, Status und Exit-Code kommen aus dem Run-Register. Der Worker dedupliziert über die Command-`eventId` und vorhandene `task.created`-Events und ackt ein Command erst nach `factory.task.created`; abgelehnte Commands werden als `factory.command.rejected` mit `source: worker` protokolliert.
+
+```bash
+mise run worker      # Terminal 1: durabler Consumer
+mise run ui:queue    # Terminal 2: UI im Queue-Modus
+```
+
+Beide Prozesse schreiben nur `_tickets/`, `_runs/<taskId>.log`, `_runs/<taskId>.json` und `_worker/commands.json`; Worktrees und Ziel-Repos bleiben unberührt.
+
+Die Run console steuert den Lauf: **Pause** und **Resume** schicken `SIGSTOP`/`SIGCONT` an die Prozessgruppe, **Cancel** sendet `SIGTERM` und nach fünf Sekunden `SIGKILL`. Beim `SIGTERM` beendet der Orchestrator zuerst die von ihm gestarteten Agenten- und Test-Prozessgruppen, damit keine Waisen zurückbleiben. Jede Aktion wird als `factory.task.paused`, `factory.task.resumed` bzw. `factory.task.cancelled` protokolliert. **Repair as new run** startet denselben Tickettext als neuen Lauf mit `--repair-reason` und `--repair-of`; der Orchestrator veröffentlicht `factory.repair.started` (mit `manual: true`) und gibt die Begründung an den ersten Builder-Versuch weiter. Das Run-Register `{worktree-root}/_runs/<taskId>.json` hält Status, PID, Ticket, Repo und Log-Pfad über einen UI-Neustart hinweg und markiert verwaiste Läufe als `lost`; es ist Betriebszustand, keine Evidence.
+
+Die Startseite ist ein kleines Dashboard: Status (laufend, wartet auf Mensch, fehlgeschlagen, fertig, abgebrochen), Repo, Zeitraum und Freitext filtern die Liste; fehlgeschlagene Läufe werden nach `gate rejected`, `review rejected` usw. gruppiert. Das ist eine reine Projektion auf dem bestehenden `EventIndex` und schreibt nichts.
+
+Die Detailseite hat zusätzlich eine Sektion **Changes & apply**: Sie zeigt den echten Worktree-Diff je Datei. Nach `gate: passed` und `review: passed` sowie `factory.task.completed` stehen dort **Dry run** und **Apply** bereit. Apply läuft receipt-gebunden über `orchestrator.apply`, schreibt in das im Lauf aufgezeichnete `--repo` und ist per CSRF-Token und Bestätigungsdialog abgesichert.
+
+**Human-in-the-Loop:** Der Reviewer kann das JSON-Urteil `{"verdict":"needs_human","reason":"…","changesetHash":"…"}` liefern (letzte Zeile seiner Antwort). Dann erscheint auf der Detailseite eine Sektion **Human decision** mit dem Reviewer-Grund und einem Formular für **Approve** oder **Reject** samt Pflicht-Begründung. Der Reviewer berechnet den Hash des Worktrees und vergleicht ihn mit dem letzten `gate.passed`; der Orchestrator prüft die Gleichheit erneut und versiegelt den Stand bereits bei `needs_human` (`factory.run.sealed` mit `awaitingHuman: true`), kopiert aber nichts. Die Entscheidung wird als `factory.human.decision` (Agent `human`) protokolliert und nennt das Review-Event sowie den Changeset-Hash. Das Receipt hält Gate- und Review-Hash (`changesetHash`, `reviewChangesetHash`). Apply bleibt receipt-gebunden: Es akzeptiert ein `needs_human`-Receipt nur mit einer dazu passenden, genehmigenden Entscheidung; eine abweichende Bindung wird abgelehnt.
+
+**Notifications:** `mise run notify` startet einen durablen Consumer `factory-notifier`, der `gate.*`, `review.*` und `factory.human.decision` als Desktop-, Webhook- und Log-Nachricht ausgibt. Der Webhook ist opt-in über `FACTORY_NOTIFY_WEBHOOK`; der Consumer schreibt nur in den Stream-Konsum, nie in Worktrees oder Repos.
+
+Die Detailseite zeigt zusätzlich eine abgeleitete Stufen-Historie statt nur einer flachen Event-Liste. Jede Stufe bekommt eine Karte mit vier Blöcken:
+
+| Block | Zeigt |
+| --- | --- |
+| Order | welcher Plan, welches Ticket, welche Research-Vorlage die Stufe erhalten hat |
+| Work | die Tool-Aufrufe und Dateiänderungen in Stream-Reihenfolge, als Satz gelesen |
+| Artifacts | Pfad, Diff-Größe und Diff-Hash jeder Dateiänderung |
+| Result | Status, Gate-/Review-Entscheidung, vollständiger Begründungstext und die volle Test-/Agenten-/Reviewer-Ausgabe als aufklappbares Artefakt mit SHA-256 |
+
+Darüber stehen Lauf-Kontext (Ticket, Repo, Worktree, Sidecar) mit Pfad-Geltungsbereich (`outside worktree`, `git worktree`, `sidecar (inside worktree)`) und eine Kopier-Schaltfläche. Während ein Task läuft, aktualisieren sich Stufenblock und Quellen (Ticket, Plan, Research) alle zwei Sekunden; nach `factory.task.completed` oder `factory.task.cancelled` holt die Seite den Endstand einmalig und hört dann auf zu pollen. Die rohe Event-Tabelle bleibt darunter aufklappbar und ist weiterhin die unveränderte Grundwahrheit.
+
+Beispiel-Replay:
+
+```text
+factory.task.created       agent=orchestrator
+factory.agent.started      agent=planner
+factory.plan.published     agent=planner
+factory.agent.finished     agent=planner   status=ok
+factory.agent.started      agent=tester
+factory.file.changed       agent=tester    path=tests/test_utils.py
+factory.agent.finished     agent=tester    status=ok
+factory.agent.started      agent=builder
+factory.tool.call          agent=builder   Write utils.py
+factory.file.changed       agent=builder   path=utils.py
+factory.agent.finished     agent=builder   status=ok
+factory.verifier.started   agent=verifier
+factory.gate.passed        agent=verifier  pytest passed; events cover the diff
+factory.agent.started      agent=reviewer
+factory.review.passed      agent=reviewer
+factory.task.completed     agent=orchestrator
+```
+
+Jedes Event ist JSON. Das Feld `type` ist identisch mit dem NATS-Subject.
+
+```json
+{
+  "taskId": "e54a8a5f-2f50-45d5-b9fa-49b93e7ee428",
+  "agentId": "builder",
+  "timestamp": "2026-12-05T10:33:27.729792+00:00",
+  "type": "factory.agent.started",
+  "payload": {}
+}
+```
+
+## Flags
+
+| Flag | Bedeutung |
+| --- | --- |
+| `--ticket` | Pfad zum Ticket (Markdown) |
+| `--repo` | Git-Repo oder Verzeichnis, aus dem der Worktree entsteht |
+| `--nats-url` | Default `nats://127.0.0.1:4222` bzw. `NATS_URL` |
+| `--max-turns` | Schritt-Limit für den Agenten (SDK `max_turns`) |
+| `--timeout` | Timeout **pro Stufe** in Sekunden, auch Repair-Builder |
+| `--cleanup` | Worktree und `_meta/{taskId}` nach dem Lauf entfernen |
+| `--apply` | Nach `gate: passed` und `review: passed` den **versiegelten** Stand (Receipt) nach `--repo` kopieren |
+| `--review-mode` | `strict` (Default, `FACTORY_REVIEW_MODE`) oder `demo` (Opt-in, Ergebnis `passed (demo)`) |
+| `--planner` | Default `agents.planner` |
+| `--tester` | Default `agents.tester` |
+| `--builder` | Default `agents.builder` |
+| `--verifier` | Default `agents.verifier` (das Gate) |
+| `--reviewer` | Default `agents.reviewer` |
+| `--researcher` | Optional. Ohne Wert: `agents.researcher`. Default aus. |
+| `--max-repairs` | Extra Builder+Gate nach Gate-Reject. Default `2` bzw. `FACTORY_MAX_REPAIRS` |
+
+Exit-Code `0` nur wenn das letzte Gate `passed` ist **und** `factory.review.passed` existiert. `unavailable`, Reject, `needs_human`, Timeout, Crash und ein schon grüner Tester enden mit `1` und `Merge allowed: no`.
+
+## Ergebnis übernehmen
+
+Ein Lauf endet im Worktree und schreibt `_meta/{taskId}/receipt.json` (Hash des Changesets, Gate-/Review-Hash, Gate-/Review-Event-IDs, Baseline). `--apply` kopiert **nur** diesen versiegelten Stand nach `--repo`:
+
+```bash
+python -m orchestrator.main --ticket examples/sample_ticket.md --repo examples/target --apply
+```
+
+Der Apply-Schritt läuft nur nach `gate: passed` und `review: passed`; bei Reject oder `unavailable` bleibt das Ziel unverändert. Bei `needs_human` wird der Stand zwar versiegelt, aber erst nach einer genehmigenden menschlichen Entscheidung im Monitor angewendet. Unmittelbar vor dem Kopieren wird der Hash erneut geprüft. Veränderte Worktree-Dateien, fehlende Prüfergebnisse, Konflikte im Ziel gegenüber der Baseline und Symlink-Escape führen zum Abbruch ohne Kopie. Übernommen werden Schreibungen und Löschungen aus `git status`; ignorierte Build-Ausgaben nicht. Das Ziel bleibt uncommitted.
+
+Für einen bereits beendeten Lauf sind `--task-id` oder `--receipt` Pflicht:
+
+```bash
+python -m orchestrator.apply --worktree .factory-worktrees/<taskId> --repo examples/target --task-id <taskId>
+python -m orchestrator.apply --worktree .factory-worktrees/<taskId> --repo examples/target --receipt .factory-worktrees/_meta/<taskId>/receipt.json --dry-run
+```
+
+Apply ist eine Kopie, kein git merge. Staging unter `{ziel}/.factory-apply-staging/{taskId}/` verkleinert das Fenster; ein Absturz in der Rename-Schleife kann trotzdem einen partiellen Baum hinterlassen. Ein `needs_human`-Receipt lässt sich nicht über die Standalone-CLI anwenden: Die Freigabe ist an Review-Event und Changeset-Hash gebunden und wird nur im Monitor aus den Stream-Events gelesen.
+
+Nach dem Tester muss der Testbefehl rot sein: ein Exit-Code aus `green_exit_codes` wird abgelehnt, der Builder startet nicht. Beim Python-Default sind das `0` (grün) und `5` (keine Tests); Collection-Fehler (zum Beispiel fehlendes `add()`, Exit `2`) zählen als rot.
+
+Repair läuft nur nach einem Gate-Reject, und nur wenn der Builder schon einmal gelaufen ist. Reviewer-Reject beendet den Lauf ohne Repair.
+
+Planner, Tester und Builder bekommen `--ticket`. Gate und Reviewer **nicht**. Das Gate prüft den Worktree deterministisch; der Reviewer liest Worktree-Dateien (`Read`/`Glob`/`Grep`, kein Bash) und die Event-Kette aus NATS.
+
+## Isolation im Detail
+
+Das ist **Prozess-Policy**, keine vollständige Sandbox. Details und Grenzen: [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md).
+
+| Grenze | Umsetzung |
+| --- | --- |
+| Dateisystem | Builder-`Write`/`Edit` nur im git worktree; Tester nur unter `write_roots` (Default `tests/`). Danach sperrt der Tester-Lock diese Dateien für den Builder. Host-Bash kann trotzdem außerhalb schreiben — siehe Threat Model. |
+| Sidecar | Plan und Research unter `{worktree_root}/_meta/{taskId}/`. Nicht im git Diff, nicht im Gate. Ticket-Sidecars nur aus `{worktree_root}`, `FACTORY_ROOT/examples` und `FACTORY_TICKET_ROOTS`. |
+| Prozesse | Orchestrator startet jede Stufe in einer neuen Session. Timeout killt die Prozessgruppe. Env-Allowlist; `AWS_*`, `GITHUB_TOKEN`, `SSH_AUTH_SOCK` entfallen. |
+| Testbefehl | Default `FACTORY_SANDBOX=process`. Opt-in `FACTORY_SANDBOX=docker`: nur der Testbefehl in `docker run --network=none` mit Worktree-Mount. Agenten bleiben auf dem Host. |
+| Kontext | Gate und Reviewer haben kein `--ticket`, kein `--plan`, kein `--research`. Der Reviewer sieht aber die Event-Kette inklusive `ticketPath`; `Read`/`Glob`/`Grep` sind auf den Worktree begrenzt, `Bash` ist gesperrt. |
+| Evidence | Stream `FACTORY` ist ein lokales Best-Effort-Log (LIMITS, discard old, **kein Auth, keine Signatur**, kein WORM). Publish mit `Nats-Msg-Id` = `eventId`. |
+| Evidence-Subjects | Neue Events unter `factory.<taskId>.<typ>`; `type` im Payload bleibt autoritativ. Verifier, Reviewer und Orchestrator replayen nur `factory.<taskId>.>`; Alt-Events unter globalen Subjects nur als Fallback, wenn keine gescopten Events existieren. `factory.command.requested` bleibt global. |
+| Gate | Deterministisch: Testbefehl grün, Changeset-Hash stimmt, Tester-Lock intakt. Kein LLM. Leere pytest-Collection (Exit `5`) ist im Python-Default kein Gate-Pass. |
+| Ignorierte Dateien | `git status --ignored=matching`: jede nicht-ephemere ignorierte Datei führt zu `gate.rejected`, außer `[gate].ignored_allow`-Mustern (Spring nutzt `target/`). `snapshot_changes` bleibt unverändert; ignorierte Dateien sind nicht im Changeset. |
+| Reviewer | JSON-Urteil als letzte Zeile: `{"verdict":"passed|rejected|needs_human","reason":"…","changesetHash":"…"}`. Der Hash muss dem letzten `gate.passed` entsprechen, sonst `unavailable`. Prompt max. 256K Zeichen Diff (Kopf+Ende, Mitte gekürzt), 200 Events / 64K Zeichen Event-Text. `FACTORY_REVIEW_MODE=demo` ist Opt-in. |
+| Review-Bindung | Der Orchestrator prüft den Review-Hash gegen den letzten Gate-Hash und schreibt beide ins Receipt (`changesetHash`, `reviewChangesetHash`). Apply lehnt Receipts ohne `reviewChangesetHash` oder mit abweichendem Hash ab. |
+| Monitor | Ticket-Sidecar nur aus erlaubten Wurzeln; `TrustedHostMiddleware` prüft `FACTORY_ALLOWED_HOSTS` gegen DNS-Rebinding. Die Prozess-Tokens an Apply-/Command-/Control-Endpunkten sind CSRF-Schutz, keine Authentifizierung. |
+| Resume | `_meta/{taskId}/state.json` hält die letzte abgeschlossene Stage und den Changeset-Hash. Resume überspringt abgeschlossene Stages und verweigert die Fortsetzung, wenn der Worktree nicht mehr zum Checkpoint passt (fail closed). Ein Crash innerhalb einer Stage kann einen Resume blockieren. |
+| Apply | An die Receipt des Laufs gebunden. `reviewChangesetHash` ist Pflicht; Hash, Konflikte und Symlinks werden vor der Kopie geprüft. Ein `needs_human`-Receipt braucht zusätzlich eine passende `factory.human.decision` (approved, gleicher Changeset-Hash, gleiches Review-Event). Kein git merge; Staging ist nicht crash-atomar über viele Dateien. |
+
+Design: [docs/superpowers/specs/2026-12-05-multi-agent-pipeline-design.md](docs/superpowers/specs/2026-12-05-multi-agent-pipeline-design.md), Hardening: [docs/superpowers/specs/2026-12-06-hardening-design.md](docs/superpowers/specs/2026-12-06-hardening-design.md).
+
+## Konfiguration (Sandbox, Review, Apply)
+
+| Variable / Flag | Default | Bedeutung |
+| --- | --- | --- |
+| `FACTORY_SANDBOX` | `process` | `docker` nur für den eingefrorenen Testbefehl (Docker nötig). |
+| `FACTORY_SANDBOX_IMAGE` | `python:3.11-slim` | Image für den Test-Container. |
+| `FACTORY_REVIEW_MODE` / `--review-mode` | `strict` | `demo` ist Opt-in und wird als `passed (demo)` gedruckt. |
+| `FACTORY_TICKET_ROOTS` | `{worktree_root}` + `FACTORY_ROOT/examples` | Zusätzliche erlaubte Wurzeln für Ticket-Sidecars (pfadgetrennte Liste). |
+| `FACTORY_ALLOWED_HOSTS` | `127.0.0.1`, `localhost`, `[::1]` | Erlaubte `Host`-Header der Monitor-UI (TrustedHost, DNS-Rebinding). |
+| `FACTORY_NOTIFY_WEBHOOK` / `--webhook` | leer | POSTet jede Gate-/Review-/Human-Notification als JSON an diese URL. |
+| `FACTORY_NOTIFY_BASE_URL` / `--base-url` | `http://127.0.0.1:8765` | Basis-URL für Task-Links in Notifications; leer schaltet Links ab. |
+| `--no-desktop` | aus | Unterdrückt `osascript`/`notify-send`; Log und Webhook bleiben. |
+| `--apply` | aus | Kopiert den versiegelten Stand nach `--repo`. |
+| Apply `--receipt` / `--task-id` | Pflicht | Standalone-Apply ohne Receipt bricht ab. |
+| Apply `--dry-run` | aus | Prüft und druckt, schreibt nicht. |
+
+## Inkompatibilitäten
+
+- Standalone-Apply braucht `--task-id` oder `--receipt`.
+- Live-Pipeline ohne API-Key: Exit `1` in `strict` (Default).
+- Python-Default-Gate behandelt pytest Exit `5` nicht mehr als grün.
+- Neue Subjects: `factory.review.unavailable`, `factory.review.needs_human`, `factory.human.decision`, `factory.changeset`, `factory.run.sealed` (`events/schema.py` ist die geschlossene Menge).
+- Ein vorhandener Stream `FACTORY` wird nicht umgeschrieben. Duplicate-Detection braucht einen neu angelegten Stream oder `mise run nats:reset`.
+- Receipts aus älteren Builds ohne `reviewChangesetHash` werden von Apply abgelehnt.
+
+## Bekannte Grenzen
+
+- Agenten laufen auf dem Host. `FACTORY_SANDBOX=docker` isoliert nur den Testbefehl.
+- JetStream hier ist kein signiertes Audit-Log.
+- Prompt-Injection bleibt möglich: Der Review-Hash bindet das Urteil an den geprüften Stand, nicht an die Ehrlichkeit des Modells.
+- Apply-Staging ist nicht über viele Dateien crash-atomar.
+- Kein automatischer git commit/merge.
+
+Nicht in diesem Baum (Erweiterungen): containerisierte Agenten, NATS-Auth, signierte Hash-Ketten, WORM-Archiv, `duplicate_window` auf einem bestehenden Stream, OS-Bash-Confinement (Landlock, Seatbelt, gVisor).
+
+## Tests
+
+```bash
+mise run test              # ~17 s: 417 Tests ohne NATS
+mise run test:all          # ~5 min: 475 Tests inkl. Integrationsfälle
+mise run test:integration  # nur die 58 Tests mit echtem NATS
+mise run coverage          # Fast-Suite mit Coverage, Floor 70 %
+mise run typecheck         # mypy über agents, events, orchestrator, monitor
+```
+
+Direkt mit pytest:
+
+```bash
+python -m pytest tests/ -q -m "not integration"
+python -m pytest tests/ -q
+python -m pytest tests/ -q -m integration
+python -m pytest tests/ -q --lf   # nach einem roten Lauf: nur die Fehlschläge
+```
+
+Die schnelle Suite muss mindestens **70 %** Line-Coverage über `agents`, `events`, `orchestrator` und `monitor` halten; `mise run coverage` bricht darunter ab. `mise run typecheck` prüft dieselben Pakete mit mypy (Python 3.11).
+
+Tests, die die Fixture `nats_url` anfordern, werden automatisch mit `integration` markiert. Der schnelle Lauf braucht weder NATS noch Docker; der volle Lauf startet **einen** NATS für die gesamte Session auf einem freien Port. Ein laufender NATS auf 4222 ist dafür nicht nötig, und der Dev-Container aus `mise run nats` bleibt unberührt. Liegt `nats-server` im PATH, nutzt die Suite den Host-Prozess. Sonst startet sie `nats:2.11-alpine` in einem temporären Container — beim ersten Docker-Lauf wird das Image einmalig geladen — und leert den Stream `FACTORY` vor jedem Test.
+
+Das Backend erzwingst du mit `NATS_TEST_BACKEND=native` oder `NATS_TEST_BACKEND=docker`; ein anderes Image setzt `NATS_TEST_IMAGE`. Unter PowerShell lautet die Zeile `$env:NATS_TEST_BACKEND="docker"; mise run test`.
+
+## Plattformen
+
+| Host | Empfohlen |
+| --- | --- |
+| Linux | Docker Engine mit Compose-Plugin (oder `nats-server`) |
+| macOS | Docker Desktop, Colima oder `nats-server` |
+| Windows | Docker Desktop mit WSL2-Backend, mise und git nativ; alternativ WSL2 |
+
+`mise run doctor` prüft Python, git und das NATS-Backend und nennt den passenden Startbefehl.
+
+## mise-Tasks
+
+Alle Einstiegspunkte laufen über `mise run <task>` und verhalten sich auf Linux, macOS und Windows gleich.
+
+| Task | Was er tut |
+| --- | --- |
+| `install` (Alias `i`) | Python-Abhängigkeiten in die venv installieren |
+| `doctor` | Python, git, Docker/Compose und das NATS-Backend prüfen |
+| `nats` | NATS mit JetStream als Docker-Container starten, bis der Healthcheck grün ist |
+| `nats:status` | Container-Status und Health anzeigen |
+| `nats:logs` | Den Container-Logs folgen |
+| `nats:down` | Container stoppen, JetStream-Volume behalten |
+| `nats:reset` | Container stoppen und JetStream-Volume löschen |
+| `nats:native` | Host-`nats-server` als Fallback ohne Docker |
+| `test` | Schnelle Suite ohne NATS (`pytest -m "not integration"`, ~17 s) |
+| `test:all` | Volle Suite inkl. NATS-Integration (`pytest tests/ -q`, ~5 min) |
+| `test:integration` | Nur die NATS-Integrationsfälle |
+| `lint` | `ruff check .` |
+| `typecheck` | `mypy` über `agents`, `events`, `orchestrator`, `monitor` |
+| `coverage` | Fast-Suite mit Coverage und 70-%-Floor |
+| `run` | Sample-Ticket durch die Pipeline schicken |
+| `monitor` | Event-Kette in der Konsole, z. B. `mise run monitor -- --task-id <id>` |
+| `ui` | Monitor-UI auf `127.0.0.1:8765` starten |
+| `ui:queue` | Monitor-UI im Queue-Modus (publiziert nur Commands) |
+| `worker` | Durabler Consumer für `factory.command.requested` |
+| `notify` | Durabler Consumer für Gate-/Review-/Human-Benachrichtigungen |
+
+## Projektstruktur
+
+```text
+.
+├── LICENSE                   # MIT
+├── docs/
+│   ├── natsforge-og.jpg      # GitHub-Banner (2560×1280)
+│   ├── THREAT-MODEL.md       # Trust boundaries und bekannte Grenzen
+│   ├── diagram-pipeline.svg
+│   ├── diagram-isolation.svg
+│   ├── diagram-events.svg
+│   └── superpowers/specs/    # Design-Lock
+├── .github/workflows/ci.yml  # ruff, mypy, Coverage-Floor, pytest (ubuntu + macOS)
+├── mise.toml                 # Python 3.11, venv, Tasks
+├── compose.yaml              # NATS JetStream als Docker-Container
+├── scripts/
+│   └── doctor.py             # Host-Voraussetzungen prüfen
+├── requirements.txt
+├── .env.example
+├── orchestrator/
+│   ├── main.py               # CLI, Stufen, Repair, Gate-Exit
+│   ├── pipeline.py           # Stages, Checkpoint/Resume
+│   ├── policy.py             # Task-ID-, Limit-, Repo- und Pfadprüfung
+│   ├── target_contract.py    # factory.toml: Testbefehl + write_roots
+│   ├── nats_client.py        # Stream, Publish-Retry, Replay
+│   ├── changeset.py          # kanonische Pfade + sha256
+│   ├── sandbox.py            # Prozess-Policy, optionaler Test-Container
+│   ├── apply.py              # Receipt-gebundenes Kopieren nach --repo
+│   ├── outputs.py            # volle Stufen-Ausgabe als gehashtes Sidecar-Artefakt
+│   └── worktree.py           # isolierte git worktrees + _meta
+├── agents/
+│   ├── harness.py            # gemeinsame Hooks, Guards, Event-Payloads
+│   ├── planner.py            # Plan-Sidecar, kein Code, kein Web
+│   ├── tester.py             # Tests zuerst, Writes nur write_roots
+│   ├── builder.py            # Code, --plan Pflicht, kein Web
+│   ├── verifier.py           # Gate: Testbefehl + Diff + Events
+│   ├── reviewer.py           # Qualität, darf nur rejecten
+│   └── researcher.py         # optional, einziges Web
+├── events/schema.py          # Event-Vertrag
+├── orchestrator/worker.py     # durabler Command-Consumer (Queue-Modus)
+├── orchestrator/run_register.py # gemeinsames Run-Register (Betriebszustand)
+├── monitor/
+│   ├── cli.py                # replay + --live
+│   ├── app.py                # HTMX UI (mise run ui)
+│   ├── serve.py              # plattformneutraler UI-Start
+│   ├── index.py              # Stream-Projektion
+│   ├── files.py               # Diff-Ansicht, Worktree-Pfadprüfung, Output-Artefakte
+│   ├── runs.py                # Neuer-Lauf-Formular: Repo-Allowlist, Subprozess/Queue, Log
+│   ├── status.py             # Stage/Gate/Review/Human aus Events
+│   ├── dashboard.py          # Filter, Status-Zählung, Fehlergruppen
+│   ├── human.py              # Human-Request/-Decision lesen und binden
+│   ├── notifications.py      # Durable Gate-/Review-Notifications
+│   └── sidecars.py           # Ticket/Plan/Research, sandboxed
+├── tests/fakes/              # Fake-Agenten für den Demo-Lauf
+└── examples/
+    ├── sample_ticket.md
+    ├── sample_ticket_go.md
+    ├── sample_ticket_spring_boot.md
+    ├── sample_ticket_spring_boot_diagonal_sequences.md
+    ├── sample_ticket_reversi.md
+    ├── target/               # Mini-Projekt für den Demo-Lauf
+    ├── target-go/            # Go-Sample mit factory.toml
+    ├── target-spring/        # Java-17-Sample mit factory.toml
+    └── target-reversi/       # Reversi-Web-App (Python/Flask)
+```
+
+## License
+
+MIT. Siehe [LICENSE](LICENSE).

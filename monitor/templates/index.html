@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}NATSForge tasks{% endblock %}
+{% block content %}
+<h1>Tasks</h1>
+{% include "partials/new_run.html" %}
+
+<form id="task-filters" class="task-filters"
+      hx-get="/partials/tasks"
+      hx-target="#task-table"
+      hx-swap="innerHTML"
+      hx-trigger="submit, change, keyup changed delay:400ms">
+  <label>
+    <span>Status</span>
+    <select name="status">
+      {% for option in dashboard.status_options %}
+      <option value="{{ option.key }}" {% if option.active %}selected{% endif %}>{{ option.label }} ({{ option.count }})</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>
+    <span>Repository</span>
+    <select name="repo">
+      <option value="">all repositories</option>
+      {% set repo_names = repos | map(attribute='name') | list %}
+      {% for name in repo_names %}
+      <option value="{{ name }}" {% if dashboard.query.repo == name %}selected{% endif %}>{{ name }}</option>
+      {% endfor %}
+      {% for name in dashboard.repos if name not in repo_names %}
+      <option value="{{ name }}" {% if dashboard.query.repo == name %}selected{% endif %}>{{ name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>
+    <span>Period</span>
+    <select name="since">
+      {% for option in dashboard.since_options %}
+      <option value="{{ option.key }}" {% if option.active %}selected{% endif %}>{{ option.label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label class="grow">
+    <span>Search</span>
+    <input name="q" type="search" value="{{ dashboard.query.q }}" placeholder="task id, ticket, repo">
+  </label>
+  <button class="button" type="submit">Filter</button>
+</form>
+
+<div id="task-table"
+     hx-get="/partials/tasks"
+     hx-include="#task-filters"
+     hx-trigger="every 2s"
+     hx-swap="innerHTML">
+  {% include "partials/task_table.html" %}
+</div>
+{% endblock %}

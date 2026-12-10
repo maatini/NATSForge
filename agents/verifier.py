@@ -1,0 +1,221 @@
+"""Independent gate agent.
+
+Isolation (enforced, not just documented):
+
+1. The orchestrator starts this file as a *separate process*. It does
+   not inherit the builder's Claude session, memory, or PID.
+2. There is no `--ticket` CLI flag. The verifier never receives the
+   original ticket text from the orchestrator.
+3. This module does not import `agents.builder`. It cannot reach the
+   builder's functions or closures.
+4. The only inputs are: the git worktree (diff + tests) and the NATS
+   FACTORY stream (replay of this task's events). JetStream is the
+   independent evidence source.
+
+The verifier publishes `factory.verifier.started` and then exactly one
+of `factory.gate.passed` / `factory.gate.rejected`. The decision is
+deterministic: the frozen test command, a non-empty hashed changeset,
+an intact tester lock, and no ignored worktree files beyond the
+ephemeral caches and the contract's `ignored_allow` patterns.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import sys
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+from events.schema import AGENT_VERIFIER, SUBJECTS, make_event
+from orchestrator.changeset import (
+    FileEntry,
+    changeset_hash,
+    ignored_paths,
+    lock_intact,
+    snapshot_changes,
+)
+from orchestrator.nats_client import connect_js, publish_event, replay_task_events
+from orchestrator.outputs import write_output
+from orchestrator.target_contract import is_green, run_command
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Factory verifier agent (fresh context)")
+    parser.add_argument("--task-id", required=True)
+    parser.add_argument("--worktree", required=True)
+    parser.add_argument("--nats-url", required=True)
+    parser.add_argument("--max-turns", type=int, default=20)
+    parser.add_argument("--test-command", action="append", required=True)
+    parser.add_argument("--green-exit", action="append", type=int)
+    parser.add_argument("--timeout", type=int, default=None)
+    parser.add_argument("--tester-lock", default=None)
+    parser.add_argument("--output-dir", default=None)
+    parser.add_argument("--ignored-allow", action="append", default=None)
+    return parser.parse_args(argv)
+
+
+def _last_changeset(events: list) -> dict | None:
+    last_builder = -1
+    for index, event in enumerate(events):
+        payload = event.get("payload") or {}
+        if event.get("type") == SUBJECTS["factory.agent.started"] and payload.get("role") == "builder":
+            last_builder = index
+    last = None
+    window = events[last_builder:] if last_builder >= 0 else events
+    for event in window:
+        if event.get("type") == SUBJECTS["factory.changeset"]:
+            last = event
+    if last is None:
+        for event in events:
+            if event.get("type") == SUBJECTS["factory.changeset"]:
+                last = event
+    return last
+
+
+def decide_gate(
+    tests_ok: bool,
+    entries: Sequence[FileEntry],
+    live_hash: str,
+    events: list,
+    tester_lock: Mapping[str, str] | None,
+    ignored: Sequence[str] = (),
+) -> tuple[str, str]:
+    if not tests_ok:
+        return "rejected", "tests failed"
+    writes = [item for item in entries if item.action != "delete"]
+    if not writes:
+        return "rejected", "changeset is empty"
+    if ignored:
+        listed = ", ".join(ignored[:3])
+        if len(ignored) > 3:
+            listed += ", …"
+        return "rejected", f"ignored file in changeset: {listed}"
+    event = _last_changeset(events)
+    if event is None:
+        return "rejected", "changeset missing"
+    payload = event.get("payload") or {}
+    logged_hash = str(payload.get("hash") or "")
+    if not logged_hash or logged_hash != live_hash:
+        return "rejected", "changeset hash is stale"
+    logged = {
+        str(item.get("path")): item
+        for item in (payload.get("files") or [])
+        if isinstance(item, dict) and item.get("path")
+    }
+    for item in entries:
+        recorded = logged.get(item.path)
+        if recorded is None:
+            return "rejected", f"changeset missing path {item.path}"
+        if recorded.get("digest") != item.digest or recorded.get("action") != item.action:
+            return "rejected", f"changeset digest mismatch for {item.path}"
+    if tester_lock:
+        by_path = {item.path: item for item in entries}
+        for path in sorted(tester_lock):
+            current = by_path.get(path)
+            if current is None:
+                continue
+            if current.action == "delete" or current.digest != tester_lock[path]:
+                return "rejected", f"tester lock violated: {path}"
+    return "passed", "tests passed; changeset matches"
+
+
+async def run_verifier(args: argparse.Namespace) -> int:
+    worktree = Path(args.worktree).resolve()
+    nc, js = await connect_js(args.nats_url)
+    task_id = args.task_id
+    try:
+        await publish_event(
+            js,
+            make_event(
+                task_id,
+                AGENT_VERIFIER,
+                SUBJECTS["factory.verifier.started"],
+                {"worktree": str(worktree), "pid": os.getpid()},
+            ),
+        )
+        events = await replay_task_events(js, task_id)
+        lock = None
+        if args.tester_lock:
+            lock_path = Path(args.tester_lock)
+            if lock_path.is_file():
+                lock = json.loads(lock_path.read_text(encoding="utf-8"))
+        command = list(args.test_command)
+        greens = args.green_exit or [0]
+        exit_code, output = run_command(worktree, command, timeout=args.timeout)
+        tests_ok = is_green(exit_code, greens)
+        if exit_code == 5 and any("pytest" in part for part in command):
+            tests_ok = False
+        entries = snapshot_changes(worktree)
+        live_hash = changeset_hash(entries)
+        ignored = ignored_paths(worktree, tuple(args.ignored_allow or ()))
+        gate, reason = decide_gate(tests_ok, entries, live_hash, events, lock, ignored)
+        if gate == "passed" and lock:
+            violated = lock_intact(worktree, lock)
+            if violated:
+                gate, reason = "rejected", f"tester lock violated: {violated}"
+        if not tests_ok:
+            reason = f"tests failed:\n{output[-2000:]}"
+        if args.output_dir:
+            try:
+                artifact = write_output(Path(args.output_dir), "gate", "tests", output)
+            except OSError as exc:
+                print(f"could not store test output: {exc}", file=sys.stderr)
+            else:
+                await publish_event(
+                    js,
+                    make_event(
+                        task_id,
+                        AGENT_VERIFIER,
+                        SUBJECTS["factory.output.published"],
+                        {
+                            "role": "gate",
+                            "kind": "tests",
+                            **artifact,
+                            "testCommand": command,
+                            "exitCode": exit_code,
+                            "timedOut": output == "timeout",
+                        },
+                    ),
+                )
+        subject = SUBJECTS["factory.gate.passed"] if gate == "passed" else SUBJECTS["factory.gate.rejected"]
+        await publish_event(
+            js,
+            make_event(
+                task_id,
+                AGENT_VERIFIER,
+                subject,
+                {
+                    "reason": reason,
+                    "eventCount": len(events),
+                    "changesetHash": live_hash,
+                    "testCommand": command,
+                    "exitCode": exit_code,
+                },
+            ),
+        )
+        return 0 if gate == "passed" else 1
+    except Exception as exc:
+        await publish_event(
+            js,
+            make_event(
+                task_id,
+                AGENT_VERIFIER,
+                SUBJECTS["factory.gate.rejected"],
+                {"reason": f"verifier crash: {exc}"},
+            ),
+        )
+        print(f"verifier failed: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        await nc.close()
+
+
+def main() -> None:
+    raise SystemExit(asyncio.run(run_verifier(parse_args())))
+
+
+if __name__ == "__main__":
+    main()

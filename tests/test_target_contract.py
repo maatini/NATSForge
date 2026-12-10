@@ -1,0 +1,238 @@
+"""Target test contract: factory.toml parsing, command run, write roots."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+from orchestrator.target_contract import (
+    ContractError,
+    TargetContract,
+    _normalize_write_root,
+    gate_cli_flags,
+    is_green,
+    load_contract,
+    run_command,
+    write_allowed,
+)
+from orchestrator.target_contract import (
+    tester_cli_flags as write_root_flags,
+)
+
+
+def test_absent_file_is_python_default(tmp_path: Path):
+    contract = load_contract(tmp_path)
+    assert contract.command[1:] == ("-m", "pytest", "-q")
+    assert "python" in Path(contract.command[0]).name
+    assert contract.write_roots == ("tests",)
+
+
+def test_python_default_gate_greens_are_zero_only(tmp_path: Path):
+    assert load_contract(tmp_path).green_exit_codes == (0,)
+
+
+def test_python_default_tester_red_includes_five(tmp_path: Path):
+    contract = load_contract(tmp_path)
+    assert contract.tester_red_exit_codes == (0, 5)
+
+
+def test_valid_toml_go_shape(tmp_path: Path):
+    (tmp_path / "factory.toml").write_text(
+        '[gate]\ncommand = ["go", "test", "./..."]\n'
+        'green_exit_codes = [0]\n\n[tester]\nwrite_roots = ["."]\n'
+    )
+    contract = load_contract(tmp_path)
+    assert contract.command == ("go", "test", "./...")
+    assert contract.green_exit_codes == (0,)
+    assert contract.write_roots == (".",)
+
+
+def test_missing_green_exit_codes_defaults_to_zero(tmp_path: Path):
+    (tmp_path / "factory.toml").write_text(
+        '[gate]\ncommand = ["true"]\n\n[tester]\nwrite_roots = ["tests"]\n'
+    )
+    assert load_contract(tmp_path).green_exit_codes == (0,)
+
+
+def test_trailing_slash_write_root_normalizes(tmp_path: Path):
+    (tmp_path / "factory.toml").write_text(
+        '[gate]\ncommand = ["true"]\n\n[tester]\nwrite_roots = ["tests/"]\n'
+    )
+    assert load_contract(tmp_path).write_roots == ("tests",)
+
+
+def test_invalid_toml_raises(tmp_path: Path):
+    (tmp_path / "factory.toml").write_text("[[[")
+    with pytest.raises(ContractError, match="invalid factory.toml"):
+        load_contract(tmp_path)
+
+
+def test_command_as_string_raises(tmp_path: Path):
+    (tmp_path / "factory.toml").write_text(
+        '[gate]\ncommand = "go test"\n\n[tester]\nwrite_roots = ["tests"]\n'
+    )
+    with pytest.raises(ContractError, match="invalid factory.toml"):
+        load_contract(tmp_path)
+
+
+def test_empty_command_raises(tmp_path: Path):
+    (tmp_path / "factory.toml").write_text(
+        '[gate]\ncommand = []\n\n[tester]\nwrite_roots = ["tests"]\n'
+    )
+    with pytest.raises(ContractError, match="invalid factory.toml"):
+        load_contract(tmp_path)
+
+
+def test_empty_green_exit_codes_raises(tmp_path: Path):
+    (tmp_path / "factory.toml").write_text(
+        '[gate]\ncommand = ["true"]\ngreen_exit_codes = []\n\n'
+        '[tester]\nwrite_roots = ["tests"]\n'
+    )
+    with pytest.raises(ContractError, match="invalid factory.toml"):
+        load_contract(tmp_path)
+
+
+def test_dotdot_write_root_raises(tmp_path: Path):
+    (tmp_path / "factory.toml").write_text(
+        '[gate]\ncommand = ["true"]\n\n[tester]\nwrite_roots = ["../x"]\n'
+    )
+    with pytest.raises(ContractError, match="invalid factory.toml"):
+        load_contract(tmp_path)
+
+
+def test_absolute_write_root_raises(tmp_path: Path):
+    (tmp_path / "factory.toml").write_text(
+        '[gate]\ncommand = ["true"]\n\n[tester]\nwrite_roots = ["/tmp"]\n'
+    )
+    with pytest.raises(ContractError, match="invalid factory.toml"):
+        load_contract(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "write_root",
+    [r"..\evil", r"C:\tmp", r"C:/tmp", r"\\server\share", r"a\b"],
+)
+def test_windows_style_write_root_raises(tmp_path: Path, write_root: str):
+    (tmp_path / "factory.toml").write_text(
+        f"[gate]\ncommand = [\"true\"]\n\n[tester]\nwrite_roots = ['{write_root}']\n"
+    )
+    with pytest.raises(ContractError, match=r"\[tester\]\.write_roots"):
+        load_contract(tmp_path)
+
+
+def test_nul_write_root_raises():
+    with pytest.raises(ContractError, match=r"\[tester\]\.write_roots"):
+        _normalize_write_root("tests\x00evil")
+
+
+@pytest.mark.parametrize(
+    ("write_root", "expected"),
+    [(".", "."), ("tests", "tests"), ("src/test", "src/test"), ("tests/", "tests")],
+)
+def test_posix_write_roots_stay_valid(tmp_path: Path, write_root: str, expected: str):
+    (tmp_path / "factory.toml").write_text(
+        f"[gate]\ncommand = [\"true\"]\n\n[tester]\nwrite_roots = ['{write_root}']\n"
+    )
+    assert load_contract(tmp_path).write_roots == (expected,)
+
+
+def test_write_allowed_prefix_and_dot():
+    assert write_allowed("tests/test_utils.py", ("tests",)) is True
+    assert write_allowed("utils.py", ("tests",)) is False
+    assert write_allowed("add_test.go", (".",)) is True
+    assert write_allowed("add_test.go", ("internal",)) is False
+    assert write_allowed("internal/x_test.go", ("internal",)) is True
+
+
+def test_run_command_missing_binary_is_127(tmp_path: Path):
+    code, output = run_command(tmp_path, ["natsforge-no-such-bin"])
+    assert code == 127
+    assert "command not found: natsforge-no-such-bin" in output
+
+
+def test_run_command_and_is_green_with_script(tmp_path: Path):
+    script = tmp_path / "c.py"
+    script.write_text("import sys; raise SystemExit(int(sys.argv[1]))\n")
+    code0, _ = run_command(tmp_path, [sys.executable, str(script), "0"])
+    code1, _ = run_command(tmp_path, [sys.executable, str(script), "1"])
+    assert is_green(code0, (0,)) is True
+    assert is_green(code1, (0,)) is False
+    assert is_green(5, (0, 5)) is True
+    assert is_green(5, (0,)) is False
+
+
+def test_cli_flag_helpers():
+    contract = TargetContract(("go", "test"), (0,), (".",))
+    assert gate_cli_flags(contract) == [
+        "--test-command",
+        "go",
+        "--test-command",
+        "test",
+        "--green-exit",
+        "0",
+    ]
+    assert write_root_flags(contract) == ["--write-root", "."]
+
+
+def test_gate_flags_keep_dash_leading_parts():
+    contract = TargetContract((sys.executable, "-m", "pytest", "-q"), (0,), ("tests",))
+    flags = gate_cli_flags(contract)
+    assert "--test-command=-m" in flags
+    assert "--test-command=-q" in flags
+    assert flags[-2:] == ["--green-exit", "0"]
+
+
+def test_ignored_allow_parses(tmp_path: Path):
+    (tmp_path / "factory.toml").write_text(
+        '[gate]\ncommand = ["true"]\nignored_allow = ["target/", "*.class"]\n\n'
+        '[tester]\nwrite_roots = ["tests"]\n'
+    )
+    assert load_contract(tmp_path).ignored_allow == ("target/", "*.class")
+
+
+def test_python_default_ignored_allow_is_empty(tmp_path: Path):
+    assert load_contract(tmp_path).ignored_allow == ()
+
+
+@pytest.mark.parametrize("pattern", ["/abs", "../x", "a/../b", "/", "x\x00y"])
+def test_ignored_allow_rejects_unsafe_pattern(tmp_path: Path, pattern: str):
+    (tmp_path / "factory.toml").write_text(
+        '[gate]\ncommand = ["true"]\nignored_allow = ["' + pattern + '"]\n\n'
+        '[tester]\nwrite_roots = ["tests"]\n'
+    )
+    with pytest.raises(ContractError, match="invalid factory.toml"):
+        load_contract(tmp_path)
+
+
+@pytest.mark.parametrize("value", [["ok", 3], "target/", [["target/"]]])
+def test_ignored_allow_rejects_non_strings(tmp_path: Path, value: object):
+    import json as _json
+
+    (tmp_path / "factory.toml").write_text(
+        "[gate]\ncommand = [\"true\"]\nignored_allow = "
+        + _json.dumps(value)
+        + '\n\n[tester]\nwrite_roots = ["tests"]\n'
+    )
+    with pytest.raises(ContractError, match="invalid factory.toml"):
+        load_contract(tmp_path)
+
+
+def test_gate_cli_flags_include_ignored_allow():
+    contract = TargetContract(("true",), (0,), ("tests",), (), ("target/", "*.class"))
+    flags = gate_cli_flags(contract)
+    assert flags[-4:] == ["--ignored-allow", "target/", "--ignored-allow", "*.class"]
+
+
+def test_example_target_spring_allows_target_dir():
+    contract = load_contract(Path("examples/target-spring"))
+    assert contract.ignored_allow == ("target/",)
+    assert "--ignored-allow" in gate_cli_flags(contract)
+
+
+def test_example_target_go_contract():
+    contract = load_contract(Path("examples/target-go"))
+    assert contract.command == ("go", "test", "./...")
+    assert contract.green_exit_codes == (0,)
+    assert contract.write_roots == (".",)

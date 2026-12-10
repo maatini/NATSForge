@@ -1,0 +1,123 @@
+<details class="stage tone-{{ card.tone }}" id="stage-{{ card.number }}">
+  <summary class="stage-head">
+    <span class="stage-num">{{ card.number }}</span>
+    <span class="stage-role">{{ card.role }}</span>
+    {% if card.attempt > 1 %}<span class="chip">attempt {{ card.attempt }}</span>{% endif %}
+    <span class="badge tone-{{ card.tone }}">{{ card.status }}</span>
+    <span class="stage-dur">{{ card.duration }}</span>
+    <span class="stage-meta">{{ card.started }}{% if card.finished %} → {{ card.finished }}{% endif %} · {{ card.event_count }} events</span>
+    {% if card.source == "orchestrator" %}<span class="chip">orchestrator event</span>{% endif %}
+  </summary>
+
+  <div class="stage-grid">
+    <section class="block-order">
+      <h4>Order</h4>
+      {% set isolation = card.isolation or ('Sees the worktree and the event stream. Does not receive the ticket or the plan.' if card.role in ['Gate', 'Reviewer'] else '') %}
+      {% if isolation %}<p class="hint">{{ isolation }}</p>{% endif %}
+      {% if card.facts %}
+      <dl class="facts">
+        {% for fact in card.facts %}
+        <div>
+          <dt>{{ fact.label }}</dt>
+          <dd>{{ fact.value }}</dd>
+        </div>
+        {% endfor %}
+      </dl>
+      {% endif %}
+      <ul class="inputs">
+        {% for item in card.inputs %}
+        <li>
+          <span class="label">{{ item.label }}</span>
+          {% if item.chars %}<span class="muted">{{ item.chars }} chars</span>{% endif %}
+          {% if item.scope %}<span class="chip">{{ item.scope }}</span>{% endif %}
+          {% if item.path %}
+          <code title="{{ item.full }}">{{ item.path }}</code>
+          <button class="copy" type="button" data-copy="{{ item.full }}">copy</button>
+          {% if item.kind == "plan" %}<a class="chip" href="#plan-text">open text</a>
+          {% elif item.kind == "research" %}<a class="chip" href="#research-text">open text</a>
+          {% elif item.kind == "ticket" %}<a class="chip" href="#ticket-text">open text</a>{% endif %}
+          {% endif %}
+          {% if item.reason %}<span class="reason-text">{{ item.reason }}</span>{% endif %}
+        </li>
+        {% else %}
+        <li class="muted">No order event.</li>
+        {% endfor %}
+      </ul>
+      {% if card.outputs %}
+      <ul class="outputs">
+        {% for item in card.outputs %}
+        <li><span class="label">{{ item.label }} published</span>{% if item.chars %}<span class="muted">{{ item.chars }} chars</span>{% endif %}{% if item.path %}<code title="{{ item.full }}">{{ item.path }}</code>{% endif %}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </section>
+
+    <section class="block-work">
+      <h4>Work <span class="muted">{{ card.summary }}</span></h4>
+      {% if card.counts %}
+      <p class="chips">
+        {% for count in card.counts %}<span class="chip">{{ count.tool }} × {{ count.count }}</span>{% endfor %}
+      </p>
+      {% endif %}
+      {% if card.lines %}
+      <ol class="lines">
+        {% for row in card.lines %}
+          {% include "partials/event_line.html" %}
+        {% endfor %}
+      </ol>
+      <p class="hint">Tool calls are logged before the guard runs. A denied call looks the same as an executed one.</p>
+      {% else %}
+      <p class="muted">No events inside this stage.</p>
+      {% endif %}
+    </section>
+
+    <section class="block-artifacts">
+      <h4>Artifacts</h4>
+      {% if card.artifacts %}
+      <ul class="artifacts">
+        {% for art in card.artifacts %}
+        <li>
+          {% if art.time %}<span class="time">{{ art.time }}</span>{% endif %}
+          <code title="{{ art.full }}">{{ art.path }}</code>
+          {% if art.size %}<span class="muted">{{ art.size }}</span>{% endif %}
+          {% if art.short_hash %}<span class="chip" title="{{ art.hash }}">sha {{ art.short_hash }}</span>{% endif %}
+          {% if art.scope %}<span class="chip">{{ art.scope }}</span>{% endif %}
+          {% if art.full %}<button class="copy" type="button" data-copy="{{ art.full }}">copy</button>{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="muted">No file change event.</p>
+      {% endif %}
+    </section>
+
+    <section class="block-result">
+      <h4>Result</h4>
+      <p><span class="badge tone-{{ card.tone }}">{{ card.status }}</span>{% if card.result and card.result != card.result_detail %} {{ card.result }}{% endif %}</p>
+      {% if card.replayed %}<p class="muted">Read {{ card.replayed }} events from the stream.</p>{% endif %}
+      {% if card.result_detail %}
+      <pre class="result-body">{{ card.result_detail }}</pre>
+      {% endif %}
+      {% if card.output_files %}
+      <div class="output-files">
+        {% for out in card.output_files %}
+        <details class="output-file" id="stage-{{ card.number }}-output-{{ loop.index }}">
+          <summary>
+            <span class="chip">{{ out.label }}</span>
+            <span class="muted">{{ out.chars }} chars</span>
+            {% if out.short_hash %}<span class="chip">sha {{ out.short_hash }}</span>{% endif %}
+            {% if out.timed_out %}<span class="chip">timeout</span>{% endif %}
+          </summary>
+          {% set text = artifact_text(out.path) %}
+          {% if text is none %}
+          <p class="muted">Output file not found: <code>{{ out.path }}</code></p>
+          {% else %}
+          <pre class="result-body">{{ text }}</pre>
+          {% endif %}
+        </details>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </section>
+  </div>
+</details>

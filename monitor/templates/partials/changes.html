@@ -1,0 +1,61 @@
+<section class="changes" id="changes"
+         data-task-id="{{ task_id }}"
+         {% if not completed %}hx-get="/tasks/{{ task_id }}/changes"
+         hx-trigger="every 2s"
+         hx-swap="outerHTML"{% endif %}>
+  <div class="changes-head">
+    <h2>Changes &amp; apply</h2>
+    <span class="muted">{{ file_count }} files · gate {{ gate }} · review {{ review }}</span>
+  </div>
+
+  {% if result_message %}
+  <div class="apply-result tone-{{ result_tone }}">
+    <strong>{{ result_message }}</strong>
+    {% if result_detail %}<pre>{{ result_detail }}</pre>{% endif %}
+  </div>
+  {% endif %}
+
+  {% if worktree %}
+  <p class="muted">Worktree <code>{{ worktree }}</code></p>
+  {% endif %}
+
+  {% if not files %}
+  <p class="muted">No worktree changes found.</p>
+  {% else %}
+  <div class="file-list">
+    {% for file in files %}
+    <details class="file-diff">
+      <summary>
+        <span class="badge action-{{ file.action }}">{{ file.action }}</span>
+        <code>{{ file.path }}</code>
+        <span class="muted">{{ file.bytes }} B</span>
+      </summary>
+      <pre>{{ file.diff }}</pre>
+    </details>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <div class="apply-controls">
+    {% if available %}
+    <form class="inline-form"
+          hx-post="/tasks/{{ task_id }}/apply/dry-run"
+          hx-target="#changes"
+          hx-swap="outerHTML">
+      <input type="hidden" name="token" value="{{ apply_token }}">
+      <button class="button" type="submit">Dry run</button>
+    </form>
+    <form class="inline-form"
+          hx-post="/tasks/{{ task_id }}/apply"
+          hx-target="#changes"
+          hx-swap="outerHTML"
+          hx-confirm="Apply the sealed changes? This writes files.">
+      <input type="hidden" name="token" value="{{ apply_token }}">
+      <button class="button primary" type="submit">Apply</button>
+    </form>
+    {% if repo %}<p class="muted">Target <code>{{ repo }}</code></p>{% endif %}
+    {% else %}
+    <p class="muted">Apply unavailable: {{ reason }}</p>
+    {% endif %}
+  </div>
+</section>
