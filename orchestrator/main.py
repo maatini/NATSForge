@@ -29,7 +29,7 @@ from orchestrator.pipeline import (
     gate_approved_hash as gate_approved_hash,
 )
 from orchestrator.sandbox import kill_active_processes
-from orchestrator.strategies import HINT_IDS
+from orchestrator.strategies import HINT_IDS, RESEARCH_MODES
 from orchestrator.target_contract import ContractError
 
 
@@ -47,12 +47,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Git repo (or directory) the builder worktree is created from",
     )
     parser.add_argument("--nats-url", default=os.environ.get("NATS_URL", "nats://127.0.0.1:4222"))
-    parser.add_argument("--max-turns", type=int, default=int(os.environ.get("FACTORY_MAX_TURNS", "20")))
+    parser.add_argument(
+        "--max-turns",
+        type=int,
+        default=int(os.environ["FACTORY_MAX_TURNS"]) if os.environ.get("FACTORY_MAX_TURNS") else None,
+        help="Operator turn budget; omit to let the triage classification decide",
+    )
     parser.add_argument(
         "--timeout",
         type=int,
-        default=int(os.environ.get("FACTORY_TIMEOUT_SECONDS", "600")),
-        help="Per-agent timeout in seconds",
+        default=int(os.environ["FACTORY_TIMEOUT_SECONDS"])
+        if os.environ.get("FACTORY_TIMEOUT_SECONDS")
+        else None,
+        help="Per-agent timeout in seconds; omit for classification-derived timeout",
     )
     parser.add_argument(
         "--cleanup",
@@ -101,10 +108,21 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Optional researcher module; omit the value to use agents.researcher",
     )
     parser.add_argument(
+        "--triage",
+        default="agents.triage",
+        help="Triage agent module (-m) or path to a .py script",
+    )
+    parser.add_argument(
+        "--research-mode",
+        choices=RESEARCH_MODES,
+        default=None,
+        help="auto: follow the triage classification; on: always research; off: suppress (except research-only)",
+    )
+    parser.add_argument(
         "--max-repairs",
         type=int,
-        default=int(os.environ.get("FACTORY_MAX_REPAIRS", "2")),
-        help="Extra Builder+Gate runs after a gate reject",
+        default=int(os.environ["FACTORY_MAX_REPAIRS"]) if os.environ.get("FACTORY_MAX_REPAIRS") else None,
+        help="Extra Builder+Gate runs after a gate reject; omit for classification-derived cap",
     )
     parser.add_argument(
         "--review-mode",
@@ -126,7 +144,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--strategy",
         choices=HINT_IDS,
         default="auto",
-        help="Execution strategy: auto (deterministic triage) or a catalog id",
+        help="Operator override: auto (triage agent classifies) or a catalog workflow id",
     )
     return parser.parse_args(argv)
 
@@ -136,8 +154,8 @@ async def run_pipeline(
     repo: Path | str,
     nats_url: str,
     worktree_root: Path | str,
-    max_turns: int,
-    timeout: int,
+    max_turns: int | None,
+    timeout: int | None,
     cleanup: bool,
     builder: str,
     verifier: str,
@@ -145,13 +163,15 @@ async def run_pipeline(
     tester: str,
     reviewer: str,
     researcher: str | None = None,
-    max_repairs: int = 2,
+    max_repairs: int | None = None,
     apply: bool = False,
     review_mode: str = "strict",
     task_id: str | None = None,
     repair_reason: str | None = None,
     repair_of: str | None = None,
     strategy: str = "auto",
+    triage_agent: str | None = None,
+    research_mode: str | None = None,
 ) -> PipelineResult:
     """Run one task through the stage pipeline (see orchestrator.pipeline)."""
     pipeline = Pipeline(
@@ -175,6 +195,8 @@ async def run_pipeline(
         repair_reason=repair_reason,
         repair_of=repair_of,
         strategy=strategy,
+        triage_agent=triage_agent,
+        research_mode=research_mode,
     )
     return await pipeline.execute()
 
@@ -184,6 +206,11 @@ def _print_result(result: PipelineResult, repo: Path) -> None:
     print()
     print(f"taskId:        {result.task_id}")
     print(f"strategy:      {result.strategy_id} (source: {result.strategy_source})")
+    classification = result.classification or {}
+    if classification:
+        print(f"classified:    {classification.get('artifactType')} · {classification.get('scope')}/{classification.get('risk')} · effort {result.effort_class or classification.get('effortClass')}")
+    if result.architecture_shape:
+        print(f"architecture:  {result.architecture_shape}")
     print(f"gate:          {result.gate}")
     review_label = result.review
     if result.review == "passed" and result.review_mode == "demo":
@@ -246,6 +273,8 @@ async def _amain(args: argparse.Namespace) -> int:
         repair_reason=args.repair_reason,
         repair_of=args.repair_of,
         strategy=args.strategy,
+        triage_agent=args.triage,
+        research_mode=args.research_mode,
     )
     _print_result(result, Path(args.repo))
     return result.exit_code

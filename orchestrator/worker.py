@@ -52,7 +52,7 @@ from orchestrator.policy import (
     resolve_inside,
 )
 from orchestrator.run_register import read_register, register_path, update_register
-from orchestrator.strategies import is_valid_hint
+from orchestrator.strategies import HINT_IDS, RESEARCH_MODES, is_valid_hint
 
 logger = logging.getLogger("orchestrator.worker")
 
@@ -81,12 +81,13 @@ class CommandSpec:
     repo_name: str
     researcher: bool
     review_mode: str
-    max_turns: int
-    timeout: int
+    max_turns: int | None
+    timeout: int | None
     repair_of: str | None
     repair_reason: str
     requested: dict[str, Any]
     strategy: str = "auto"
+    research_mode: str = "auto"
 
 
 def _bounded_int(raw: object, *, field: str, default: int, low: int, high: int) -> int:
@@ -157,10 +158,27 @@ def parse_command(
     review = str(payload.get("reviewMode") or "strict")
     if review not in _REVIEW_MODES:
         raise CommandError("review mode must be strict or demo")
-    turns = _bounded_int(payload.get("maxTurns"), field="max turns", default=20, low=1, high=200)
-    timeout = _bounded_int(
-        payload.get("timeout"), field="timeout", default=600, low=10, high=86_400
+    raw_turns = payload.get("maxTurns")
+    turns = (
+        None
+        if raw_turns is None or (isinstance(raw_turns, str) and not raw_turns.strip())
+        else _bounded_int(raw_turns, field="max turns", default=20, low=1, high=200)
     )
+    raw_timeout = payload.get("timeout")
+    timeout = (
+        None
+        if raw_timeout is None or (isinstance(raw_timeout, str) and not raw_timeout.strip())
+        else _bounded_int(raw_timeout, field="timeout", default=600, low=10, high=86_400)
+    )
+    raw_research_mode = payload.get("researchMode")
+    if raw_research_mode is None or (isinstance(raw_research_mode, str) and not raw_research_mode.strip()):
+        research_mode = "on" if payload.get("researcher") else "auto"
+    elif raw_research_mode in RESEARCH_MODES:
+        research_mode = str(raw_research_mode)
+    else:
+        raise CommandError(
+            f"research mode must be one of {', '.join(RESEARCH_MODES)}"
+        )
     repair_of = str(payload.get("repairOf") or "") or None
     if repair_of is not None and not is_valid_task_id(repair_of):
         raise CommandError("invalid repair source task id")
@@ -173,9 +191,7 @@ def parse_command(
     elif is_valid_hint(raw_strategy):
         strategy = str(raw_strategy)
     else:
-        raise CommandError(
-            "strategy must be one of auto, implement, research-only, docs, reject"
-        )
+        raise CommandError(f"strategy must be one of {', '.join(HINT_IDS)}")
 
     return CommandSpec(
         event_id=event_id,
@@ -191,6 +207,7 @@ def parse_command(
         repair_reason=repair_reason,
         requested=payload,
         strategy=strategy,
+        research_mode=research_mode,
     )
 
 
@@ -214,16 +231,20 @@ def command_argv(
         spec.task_id,
         "--worktree-root",
         str(worktree_root),
-        "--max-turns",
-        str(spec.max_turns),
-        "--timeout",
-        str(spec.timeout),
         "--review-mode",
         spec.review_mode,
     ]
+    if spec.max_turns is not None:
+        argv += ["--max-turns", str(spec.max_turns)]
+    if spec.timeout is not None:
+        argv += ["--timeout", str(spec.timeout)]
+    if spec.research_mode != "auto":
+        argv += ["--research-mode", spec.research_mode]
     if nats_url:
         argv += ["--nats-url", nats_url]
-    if spec.researcher:
+    if spec.researcher and spec.research_mode == "on":
+        # Legacy bool payload (researcher=true parsed to mode "on"): keep
+        # the explicit module flag for compatibility with older payloads.
         argv.append("--researcher")
     if spec.repair_reason:
         argv += ["--repair-reason", spec.repair_reason]
@@ -504,6 +525,7 @@ class Worker:
             repo=str(spec.repo),
             reviewMode=spec.review_mode,
             researcher=spec.researcher,
+            researchMode=spec.research_mode,
             maxTurns=spec.max_turns,
             timeout=spec.timeout,
             repairOf=spec.repair_of or "",

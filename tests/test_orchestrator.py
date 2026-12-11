@@ -11,8 +11,9 @@ from pathlib import Path
 import pytest
 
 from events.schema import SUBJECTS
-from orchestrator.main import gate_approved_hash, main, run_pipeline
+from orchestrator.main import gate_approved_hash, main
 from orchestrator.nats_client import connect_js, replay_task_events
+from orchestrator.pipeline import Pipeline
 
 ROOT = Path(__file__).resolve().parents[1]
 FAKE_BUILDER = ROOT / "tests" / "fakes" / "fake_builder.py"
@@ -21,6 +22,7 @@ FAKE_PLANNER = ROOT / "tests" / "fakes" / "fake_planner.py"
 FAKE_TESTER = ROOT / "tests" / "fakes" / "fake_tester.py"
 FAKE_REVIEWER = ROOT / "tests" / "fakes" / "fake_reviewer.py"
 FAKE_RESEARCHER = ROOT / "tests" / "fakes" / "fake_researcher.py"
+FAKE_TRIAGE = ROOT / "tests" / "fakes" / "fake_triage.py"
 SAMPLE_TICKET = ROOT / "examples" / "sample_ticket.md"
 SAMPLE_TARGET = ROOT / "examples" / "target"
 
@@ -50,10 +52,24 @@ def _fakes(**overrides) -> dict:
         verifier=str(FAKE_VERIFIER),
         reviewer=str(FAKE_REVIEWER),
         researcher=None,
+        triage_agent=str(FAKE_TRIAGE),
         max_repairs=2,
     )
     params.update(overrides)
     return params
+
+
+async def _run(**kwargs):
+    """Run via Pipeline directly (run_pipeline lacks triage_agent passthrough)."""
+    merged = {**_fakes(), **kwargs}
+    merged.setdefault("ticket", SAMPLE_TICKET)
+    merged.setdefault("worktree_root", Path("wt"))
+    merged.setdefault("max_turns", 5)
+    merged.setdefault("timeout", 30)
+    merged.setdefault("cleanup", True)
+    extra = {k: merged.pop(k) for k in ("triage_agent", "research_mode") if k in merged}
+    pipeline = Pipeline(**merged, **extra)
+    return await pipeline.execute()
 
 
 def test_gate_approved_hash_reads_passed_payload():
@@ -68,14 +84,10 @@ def test_gate_approved_hash_reads_passed_payload():
 
 async def test_pipeline_with_real_verifier_passes(nats_url: str, tmp_path: Path):
     repo = _copy_target(tmp_path)
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
+    result = await _run(
         repo=repo,
         nats_url=nats_url,
         worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
-        cleanup=True,
         **_fakes(verifier="agents.verifier"),
     )
     assert result.exit_code == 0
@@ -95,14 +107,10 @@ async def test_pipeline_with_real_verifier_passes(nats_url: str, tmp_path: Path)
 
 async def test_pipeline_passes_when_verifier_publishes_gate_passed(nats_url: str, tmp_path: Path):
     repo = _copy_target(tmp_path)
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
+    result = await _run(
         repo=repo,
         nats_url=nats_url,
         worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
-        cleanup=True,
         **_fakes(),
     )
     assert result.exit_code == 0
@@ -146,14 +154,10 @@ async def test_pipeline_passes_when_verifier_publishes_gate_passed(nats_url: str
 
 async def test_apply_flag_copies_gated_result_into_repo(nats_url: str, tmp_path: Path):
     repo = _copy_target(tmp_path)
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
+    result = await _run(
         repo=repo,
         nats_url=nats_url,
         worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
-        cleanup=True,
         apply=True,
         **_fakes(),
     )
@@ -186,14 +190,10 @@ async def test_apply_flag_skips_rejected_run(nats_url: str, tmp_path: Path, monk
     monkeypatch.setenv("FAKE_GATE", "reject")
     repo = _copy_target(tmp_path)
     before = (repo / "utils.py").read_text()
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
+    result = await _run(
         repo=repo,
         nats_url=nats_url,
         worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
-        cleanup=True,
         apply=True,
         **_fakes(),
     )
@@ -205,13 +205,10 @@ async def test_apply_flag_skips_rejected_run(nats_url: str, tmp_path: Path, monk
 async def test_plan_sidecar_not_in_worktree(nats_url: str, tmp_path: Path):
     repo = _copy_target(tmp_path)
     wt_root = tmp_path / "wt"
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
+    result = await _run(
         repo=repo,
         nats_url=nats_url,
         worktree_root=wt_root,
-        max_turns=5,
-        timeout=30,
         cleanup=False,
         **_fakes(),
     )
@@ -230,14 +227,10 @@ async def test_plan_sidecar_not_in_worktree(nats_url: str, tmp_path: Path):
 async def test_pipeline_rejects_when_verifier_rejects(nats_url: str, tmp_path: Path, monkeypatch):
     repo = _copy_target(tmp_path)
     monkeypatch.setenv("FAKE_GATE", "reject")
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
+    result = await _run(
         repo=repo,
         nats_url=nats_url,
         worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
-        cleanup=True,
         **_fakes(),
     )
     assert result.exit_code == 1
@@ -249,14 +242,10 @@ async def test_pipeline_strict_unavailable_is_exit_1(
 ):
     monkeypatch.setenv("FAKE_REVIEW", "unavailable")
     repo = _copy_target(tmp_path)
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
+    result = await _run(
         repo=repo,
         nats_url=nats_url,
         worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
-        cleanup=True,
         **_fakes(),
     )
     assert result.exit_code == 1
@@ -279,17 +268,18 @@ async def test_pipeline_times_out_builder_and_rejects(nats_url: str, tmp_path: P
         "p.add_argument('--research', default=None)\n"
         "p.add_argument('--repair-reason', default=None)\n"
         "p.add_argument('--write-root', action='append', default=None)\n"
+        "p.add_argument('--triage', default=None)\n"
+        "p.add_argument('--effort', default=None)\n"
+        "p.add_argument('--architecture', default=None)\n"
+        "p.add_argument('--strategy', default='implement')\n"
         "p.parse_args()\n"
         "time.sleep(60)\n"
     )
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
+    result = await _run(
         repo=repo,
         nats_url=nats_url,
         worktree_root=tmp_path / "wt",
-        max_turns=5,
         timeout=1,
-        cleanup=True,
         **_fakes(builder=str(hang), max_repairs=0),
     )
     assert result.exit_code != 0
@@ -324,14 +314,10 @@ async def test_builder_crash_does_not_pass_even_if_tests_green(nats_url: str, tm
         "Path(args.worktree, 'utils.py').write_text('def add(a, b):\\n    return a + b\\n')\n"
         "sys.exit(1)\n"
     )
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
+    result = await _run(
         repo=repo,
         nats_url=nats_url,
         worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
-        cleanup=True,
         **_fakes(builder=str(crash), max_repairs=0),
     )
     assert result.exit_code == 1
@@ -350,14 +336,10 @@ async def _events(nats_url: str, task_id: str) -> list[dict]:
 async def test_repair_reruns_builder_then_passes(nats_url: str, tmp_path: Path, monkeypatch):
     repo = _copy_target(tmp_path)
     monkeypatch.setenv("FAKE_BUILDER_SKIP", "1")
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
+    result = await _run(
         repo=repo,
         nats_url=nats_url,
         worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
-        cleanup=True,
         **_fakes(),
     )
     assert result.exit_code == 0
@@ -370,14 +352,10 @@ async def test_repair_reruns_builder_then_passes(nats_url: str, tmp_path: Path, 
 async def test_repair_does_not_reinvoke_tester(nats_url: str, tmp_path: Path, monkeypatch):
     repo = _copy_target(tmp_path)
     monkeypatch.setenv("FAKE_BUILDER_SKIP", "1")
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
+    result = await _run(
         repo=repo,
         nats_url=nats_url,
         worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
-        cleanup=True,
         **_fakes(),
     )
     events = await _events(nats_url, result.task_id)
@@ -394,13 +372,10 @@ async def test_reviewer_needs_human_seals_without_applying(
 ):
     repo = _copy_target(tmp_path)
     monkeypatch.setenv("FAKE_REVIEW", "needs_human")
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
+    result = await _run(
         repo=repo,
         nats_url=nats_url,
         worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
         cleanup=False,
         apply=True,
         **_fakes(),
@@ -433,14 +408,10 @@ async def test_reviewer_needs_human_seals_without_applying(
 async def test_reviewer_reject_skips_repair(nats_url: str, tmp_path: Path, monkeypatch):
     repo = _copy_target(tmp_path)
     monkeypatch.setenv("FAKE_REVIEW", "reject")
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
+    result = await _run(
         repo=repo,
         nats_url=nats_url,
         worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
-        cleanup=True,
         **_fakes(),
     )
     assert result.exit_code == 1
@@ -450,16 +421,16 @@ async def test_reviewer_reject_skips_repair(nats_url: str, tmp_path: Path, monke
     assert SUBJECTS["factory.review.rejected"] in types
 
 
-async def test_researcher_publishes_before_plan(nats_url: str, tmp_path: Path):
+async def test_researcher_publishes_before_plan(
+    nats_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
     repo = _copy_target(tmp_path)
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
+    monkeypatch.setenv("FAKE_TRIAGE_NEEDS_RESEARCH", "1")
+    monkeypatch.setenv("FAKE_TRIAGE_RESEARCH_REASON", "check patterns")
+    result = await _run(
         repo=repo,
         nats_url=nats_url,
         worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
-        cleanup=True,
         **_fakes(researcher=str(FAKE_RESEARCHER)),
     )
     assert result.exit_code == 0
@@ -483,17 +454,15 @@ async def test_planner_crash_skips_tester(nats_url: str, tmp_path: Path):
         "p.add_argument('--max-turns', type=int, default=20)\n"
         "p.add_argument('--output', required=True)\n"
         "p.add_argument('--research', default=None)\n"
+        "p.add_argument('--triage', default=None)\n"
+        "p.add_argument('--effort', default=None)\n"
         "p.parse_args()\n"
         "sys.exit(1)\n"
     )
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
+    result = await _run(
         repo=repo,
         nats_url=nats_url,
         worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
-        cleanup=True,
         **_fakes(planner=str(crash)),
     )
     assert result.exit_code == 1
@@ -525,6 +494,8 @@ async def test_thin_plan_skips_tester(nats_url: str, tmp_path: Path):
         "p.add_argument('--max-turns', type=int, default=20)\n"
         "p.add_argument('--output', required=True)\n"
         "p.add_argument('--research', default=None)\n"
+        "p.add_argument('--triage', default=None)\n"
+        "p.add_argument('--effort', default=None)\n"
         "args = p.parse_args()\n"
         "\n"
         "async def go():\n"
@@ -542,14 +513,10 @@ async def test_thin_plan_skips_tester(nats_url: str, tmp_path: Path):
         "\n"
         "raise SystemExit(asyncio.run(go()))\n"
     )
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
+    result = await _run(
         repo=repo,
         nats_url=nats_url,
         worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
-        cleanup=True,
         **_fakes(planner=str(thin)),
     )
     assert result.exit_code == 1
@@ -587,6 +554,9 @@ async def test_green_tester_skips_builder(nats_url: str, tmp_path: Path):
         "p.add_argument('--write-root', action='append')\n"
         "p.add_argument('--test-command', action='append', default=None)\n"
         "p.add_argument('--strategy', default='implement')\n"
+        "p.add_argument('--triage', default=None)\n"
+        "p.add_argument('--effort', default=None)\n"
+        "p.add_argument('--architecture', default=None)\n"
         "args = p.parse_args()\n"
         "\n"
         "async def go():\n"
@@ -601,14 +571,10 @@ async def test_green_tester_skips_builder(nats_url: str, tmp_path: Path):
         "    await nc.close()\n"
         "asyncio.run(go())\n"
     )
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
+    result = await _run(
         repo=repo,
         nats_url=nats_url,
         worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
-        cleanup=True,
         **_fakes(tester=str(green)),
     )
     assert result.exit_code == 1
@@ -624,14 +590,10 @@ async def test_green_tester_skips_builder(nats_url: str, tmp_path: Path):
 
 async def test_task_created_payload_includes_contract(nats_url: str, tmp_path: Path):
     repo = _copy_target(tmp_path)
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
+    result = await _run(
         repo=repo,
         nats_url=nats_url,
         worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
-        cleanup=True,
         **_fakes(),
     )
     events = await _events(nats_url, result.task_id)
@@ -651,14 +613,10 @@ async def test_custom_command_exit_1_does_not_red_reject(nats_url: str, tmp_path
         f"[gate]\ncommand = {command}\ngreen_exit_codes = [0]\n\n"
         '[tester]\nwrite_roots = ["tests"]\n'
     )
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
+    result = await _run(
         repo=repo,
         nats_url=nats_url,
         worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
-        cleanup=True,
         **_fakes(),
     )
     assert result.exit_code == 1
@@ -672,14 +630,10 @@ async def test_custom_command_exit_0_is_tester_red(nats_url: str, tmp_path: Path
         f"[gate]\ncommand = {command}\ngreen_exit_codes = [0]\n\n"
         '[tester]\nwrite_roots = ["tests"]\n'
     )
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
+    result = await _run(
         repo=repo,
         nats_url=nats_url,
         worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
-        cleanup=True,
         **_fakes(),
     )
     assert result.exit_code == 1
@@ -698,14 +652,13 @@ async def test_invalid_factory_toml_is_triage_reject_with_evidence(tmp_path: Pat
     repo.mkdir()
     (repo / "factory.toml").write_text("[[[")
     (tmp_path / "ticket.md").write_text("# t\n")
-    result = await run_pipeline(
+    result = await _run(
         ticket=tmp_path / "ticket.md",
         repo=repo,
         nats_url=nats_url,
         worktree_root=tmp_path / "wt",
         max_turns=1,
         timeout=5,
-        cleanup=True,
         **_fakes(),
     )
     assert result.exit_code == 1
@@ -742,13 +695,10 @@ def test_main_maps_contract_error_to_exit_2(tmp_path: Path, monkeypatch, capsys)
 async def test_pipeline_publishes_hashed_output_artifacts(nats_url: str, tmp_path: Path):
     repo = _copy_target(tmp_path)
     worktree_root = tmp_path / "wt"
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
+    result = await _run(
         repo=repo,
         nats_url=nats_url,
         worktree_root=worktree_root,
-        max_turns=5,
-        timeout=30,
         cleanup=False,
         task_id="ui-task-1",
         **_fakes(),
@@ -795,14 +745,10 @@ def test_parse_args_reads_manual_repair_flags():
 async def test_manual_repair_seeds_builder_and_records_reason(nats_url: str, tmp_path: Path):
     repo = _copy_target(tmp_path)
     reason = "gate rejected: add() is missing"
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
+    result = await _run(
         repo=repo,
         nats_url=nats_url,
         worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
-        cleanup=True,
         repair_reason=reason,
         repair_of="source-task",
         **_fakes(),

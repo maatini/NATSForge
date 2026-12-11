@@ -31,7 +31,7 @@ from typing import Any
 from events.schema import SUBJECTS, utc_now_iso
 from orchestrator.policy import allowed_repo_roots, bounded_int, is_valid_task_id
 from orchestrator.run_register import read_register, write_register
-from orchestrator.strategies import HINT_IDS
+from orchestrator.strategies import HINT_IDS, RESEARCH_MODES
 from orchestrator.target_contract import preflight
 from orchestrator.worktree import remove_worktree, worktree_path
 
@@ -179,7 +179,6 @@ _REPO_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 PYTEST_INI_TEXT = "[pytest]\npythonpath = .\ntestpaths = tests\n"
 GITIGNORE_TEXT = "__pycache__/\n*.py[cod]\n.pytest_cache/\n.venv/\n"
 
-
 def validate_repo_name(value: str) -> str:
     """One directory segment under ``examples/``; nothing path-shaped.
 
@@ -267,6 +266,20 @@ def _bounded_int(raw: object, *, field: str, default: int, low: int, high: int) 
         raise RunRequestError(f"{exc}.") from exc
 
 
+def _optional_budget(
+    raw: object, *, field: str, low: int, high: int
+) -> int | None:
+    """A budget the operator typed, or ``None`` for "auto" (unset).
+
+    Empty input and ``None`` mean the operator left the budget to the
+    pipeline defaults; anything else is validated like ``_bounded_int``
+    but without its empty-to-default fallback.
+    """
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return None
+    return _bounded_int(raw, field=field, default=low, low=low, high=high)
+
+
 class RunManager:
     """Spawn, observe, and control orchestrator processes for the local UI."""
 
@@ -340,9 +353,12 @@ class RunManager:
                 extra={
                     "reviewMode": str(data.get("reviewMode") or "strict"),
                     "strategy": str(data.get("strategy") or "auto"),
+                    "researchMode": str(data.get("researchMode") or "auto")
+                    if str(data.get("researchMode") or "auto") in RESEARCH_MODES
+                    else "auto",
                     "researcher": bool(data.get("researcher")),
-                    "maxTurns": data.get("maxTurns") or 20,
-                    "timeout": data.get("timeout") or 600,
+                    "maxTurns": data.get("maxTurns") if isinstance(data.get("maxTurns"), int) else None,
+                    "timeout": data.get("timeout") if isinstance(data.get("timeout"), int) else None,
                     "preflightWarnings": data.get("preflightWarnings") or [],
                     "restored": True,
                 },
@@ -370,6 +386,7 @@ class RunManager:
             "repairOf": handle.repair_of,
             "reviewMode": handle.extra.get("reviewMode"),
             "strategy": handle.extra.get("strategy") or "auto",
+            "researchMode": handle.extra.get("researchMode") or "auto",
             "researcher": bool(handle.extra.get("researcher")),
             "maxTurns": handle.extra.get("maxTurns"),
             "timeout": handle.extra.get("timeout"),
@@ -657,8 +674,9 @@ class RunManager:
             researcher=bool(handle.extra.get("researcher")),
             review_mode=str(handle.extra.get("reviewMode") or "strict"),
             strategy=str(handle.extra.get("strategy") or "auto"),
-            max_turns=handle.extra.get("maxTurns") or 20,
-            timeout=handle.extra.get("timeout") or 600,
+            research_mode=str(handle.extra.get("researchMode") or "auto"),
+            max_turns=handle.extra.get("maxTurns"),
+            timeout=handle.extra.get("timeout"),
             repair_reason=text or f"manual repair of {task_id}",
             repair_of=task_id,
         )
@@ -719,8 +737,9 @@ class RunManager:
         researcher: bool = False,
         review_mode: str = "strict",
         strategy: str = "auto",
-        max_turns: object = 20,
-        timeout: object = 600,
+        research_mode: str = "auto",
+        max_turns: object = None,
+        timeout: object = None,
         repair_reason: str = "",
         repair_of: str | None = None,
         create_repo: bool = False,
@@ -748,10 +767,15 @@ class RunManager:
             raise RunRequestError(
                 "Strategy must be one of " + ", ".join(HINT_IDS) + "."
             )
-        turns = _bounded_int(max_turns, field="Max turns", default=20, low=1, high=200)
-        seconds = _bounded_int(
-            timeout, field="Timeout", default=600, low=10, high=86_400
-        )
+        research = str(research_mode or "auto")
+        if research not in RESEARCH_MODES:
+            raise RunRequestError(
+                "Research mode must be one of " + ", ".join(RESEARCH_MODES) + "."
+            )
+        # Empty budgets mean "auto": the flags stay out of the argv and
+        # the pipeline falls back to its own defaults (20 turns / 600 s).
+        turns = _optional_budget(max_turns, field="Max turns", low=1, high=200)
+        seconds = _optional_budget(timeout, field="Timeout", low=10, high=86_400)
         seed_reason = str(repair_reason or "").strip()
         if len(seed_reason) > REASON_CAP:
             raise RunRequestError(f"The repair reason is too long (limit {REASON_CAP:,} chars).")
@@ -793,17 +817,20 @@ class RunManager:
             task_id,
             "--worktree-root",
             str(self.worktree_root),
-            "--max-turns",
-            str(turns),
-            "--timeout",
-            str(seconds),
             "--review-mode",
             review,
         ]
+        if turns is not None:
+            cmd += ["--max-turns", str(turns)]
+        if seconds is not None:
+            cmd += ["--timeout", str(seconds)]
         if researcher:
             cmd.append("--researcher")
-        # In queue mode the worker forwards the strategy from the command
-        # payload; only the subprocess path needs the CLI flag here.
+        # In queue mode the worker forwards the strategy and research
+        # mode from the command payload; only the subprocess path needs
+        # the CLI flags here.
+        if self.launcher != "queue":
+            cmd += ["--research-mode", research]
         if strategy_hint != "auto" and self.launcher != "queue":
             cmd += ["--strategy", strategy_hint]
         if seed_reason:
@@ -818,14 +845,17 @@ class RunManager:
             "ticketPath": str(ticket_path),
             "ticketChars": len(text),
             "researcher": bool(researcher),
+            "researchMode": research,
             "reviewMode": review,
             # Always written so the evidence shows the hint even for auto;
             # the worker defaults a missing field to auto as well.
             "strategy": strategy_hint,
-            "maxTurns": turns,
-            "timeout": seconds,
             "requestedAt": utc_now_iso(),
         }
+        if turns is not None:
+            requested["maxTurns"] = turns
+        if seconds is not None:
+            requested["timeout"] = seconds
         if repair_of:
             requested["repairOf"] = str(repair_of)
             requested["repairReason"] = seed_reason
@@ -845,6 +875,7 @@ class RunManager:
                 "cmd": cmd,
                 "reviewMode": review,
                 "strategy": strategy_hint,
+                "researchMode": research,
                 "researcher": bool(researcher),
                 "maxTurns": turns,
                 "timeout": seconds,
@@ -906,7 +937,7 @@ class RunManager:
             log.write((f"$ {shlex.join(cmd)}\n\n").encode("utf-8"))
             if repo_created:
                 log.write(
-                    f"created target repo: examples/{target.name}\n\n".encode("utf-8")
+f"created target repo: examples/{target.name}\n\n".encode("utf-8")
                 )
             for warning in pf_warnings:
                 log.write(f"preflight warning: {warning}\n".encode("utf-8"))

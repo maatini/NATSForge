@@ -311,6 +311,7 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:
 
 
 _STAGE_LABEL = {
+    "triage": "Triage",
     "researcher": "Researcher",
     "planner": "Planner",
     "tester": "Tester",

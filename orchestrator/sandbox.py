@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Literal
 
 Role = Literal[
+    "triage",
     "planner",
     "tester",
     "builder",
@@ -28,7 +29,7 @@ Role = Literal[
 ]
 
 LLM_ROLES: frozenset[str] = frozenset(
-    {"planner", "tester", "builder", "reviewer", "researcher"}
+    {"triage", "planner", "tester", "builder", "reviewer", "researcher"}
 )
 
 _KEEP = frozenset(
@@ -47,6 +48,7 @@ _KEEP = frozenset(
         "PYTHONPATH",
         "NATS_URL",
     "FACTORY_MODEL",
+    "FACTORY_MODEL_TRIAGE",
     "FACTORY_MODEL_RESEARCHER",
     "FACTORY_MODEL_PLANNER",
     "FACTORY_MODEL_TESTER",

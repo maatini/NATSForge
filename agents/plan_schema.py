@@ -10,8 +10,11 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from orchestrator.classification import (
+    ARCH_SHAPES,
+    ARTIFACT_TYPES,
+)
 from orchestrator.strategies import (
-    CATALOG,
     PLANNER_REASON_CODES,
 )
 
@@ -62,6 +65,45 @@ class StrategyLine:
     reason_code: str | None = None
 
 
+# Catalog v3: the planner no longer chooses the workflow. The first
+# line of the Task type body echoes the triage record instead:
+# ``task_class: <artifactType>`` and ``architecture: <shape>``. The
+# pipeline compares both against the stored classification; a mismatch
+# is a plan-schema error. Values must be members of the closed enums.
+_TASK_CLASS = re.compile(r"^task_class\s*:\s*([A-Za-z0-9_-]+)", re.IGNORECASE)
+_ARCH_LINE = re.compile(r"^architecture\s*:\s*([A-Za-z0-9_-]+)", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class TaskClassLine:
+    task_class: str | None
+    architecture: str | None = None
+
+
+def task_class_line(text: str) -> TaskClassLine:
+    """Extract the task_class/architecture declaration from Task type."""
+    bodies = _sections(text or "")
+    body = bodies.get(_REQUIRED_KEYS["Task type"], "")
+    task_class: str | None = None
+    architecture: str | None = None
+    for line in body.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if task_class is None:
+            match = _TASK_CLASS.match(stripped)
+            if match is not None:
+                task_class = match.group(1).casefold()
+                continue
+        if architecture is None:
+            match = _ARCH_LINE.match(stripped)
+            if match is not None:
+                architecture = match.group(1).casefold()
+        if task_class is not None and architecture is not None:
+            break
+    return TaskClassLine(task_class, architecture)
+
+
 def strategy_line(text: str) -> StrategyLine:
     """Extract the strategy declaration from the Task type body."""
     bodies = _sections(text or "")
@@ -96,11 +138,15 @@ def validate_plan(text: str) -> list[str]:
             errors.append(f"empty {name}")
     if errors:
         return errors
-    line = strategy_line(text)
-    if line.strategy_id is None:
-        errors.append("missing strategy line")
-    elif line.strategy_id not in CATALOG:
-        errors.append(f"unknown strategy: {line.strategy_id}")
+    line = task_class_line(text)
+    if line.task_class is None:
+        errors.append("missing task_class line")
+    elif line.task_class not in ARTIFACT_TYPES:
+        errors.append(f"unknown task_class: {line.task_class}")
+    if line.architecture is None:
+        errors.append("missing architecture line")
+    elif line.architecture not in ARCH_SHAPES:
+        errors.append(f"unknown architecture: {line.architecture}")
     return errors
 
 

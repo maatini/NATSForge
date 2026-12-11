@@ -17,6 +17,7 @@ from __future__ import annotations
 from orchestrator.strategies import CATALOG, get_strategy
 
 _STAGE_ROLES: dict[str, tuple[str, ...]] = {
+    "triage": ("triage",),
     "research": ("researcher",),
     "plan": ("planner",),
     "test": ("tester",),

@@ -181,7 +181,7 @@ def test_summary_research_only_roles_and_progress_done():
     ]
     summary = summarize(TID, events)
     assert summary.strategy_id == "research-only"
-    assert [role.name for role in summary.roles] == ["researcher", "planner"]
+    assert [role.name for role in summary.roles] == ["triage", "researcher", "planner"]
     assert summary.completed is True
     assert summary.output_terminal is True
     progress = summary.progress
@@ -195,6 +195,7 @@ def test_summary_docs_drops_tester_role():
     summary = summarize(TID, [_created("docs")])
     assert summary.strategy_id == "docs"
     assert [role.name for role in summary.roles] == [
+        "triage",
         "planner",
         "builder",
         "gate",
@@ -206,6 +207,7 @@ def test_summary_refactor_drops_tester_role():
     summary = summarize(TID, [_created("refactor")])
     assert summary.strategy_id == "refactor"
     assert [role.name for role in summary.roles] == [
+        "triage",
         "planner",
         "builder",
         "gate",
@@ -228,7 +230,7 @@ def test_summary_test_only_ends_after_tester_and_does_not_merge():
     ]
     summary = summarize(TID, events)
     assert summary.strategy_id == "test-only"
-    assert [role.name for role in summary.roles] == ["planner", "tester"]
+    assert [role.name for role in summary.roles] == ["triage", "planner", "tester"]
     assert summary.completed is True
     assert summary.output_terminal is True
     assert summary.merge_allowed is False
@@ -237,7 +239,7 @@ def test_summary_test_only_ends_after_tester_and_does_not_merge():
     assert progress["current_label"] == "Done"
     assert progress["tone"] == "ok"
     assert progress["percent"] == 100
-    assert progress["total_steps"] == 2
+    assert progress["total_steps"] == 3
 
 
 def test_summary_reject_has_no_roles_and_failed_status():
@@ -569,3 +571,127 @@ async def test_queue_start_forwards_strategy_without_cli_flag(tmp_path):
     assert handle.state == "queued"
     assert events[0][2]["strategy"] == "docs"
     assert "--strategy" not in handle.extra["cmd"]
+
+
+# -- Catalog v3: classification projection -------------------------------------
+
+
+ASSESED = {
+    "workIntent": "implement",
+    "artifactType": "existing-change",
+    "scope": "small",
+    "risk": "low",
+    "confidence": "high",
+    "effortClass": "S",
+    "needsResearch": False,
+    "architectureShape": "existing-tree",
+    "architectureLayout": "existing-tree",
+    "architectureOrganization": "none",
+    "path": "/work/_meta/triage.json",
+    "sha256": "a" * 64,
+    "chars": 321,
+}
+
+
+def test_assessed_event_attaches_classification_and_triage_card():
+    flow = build_flow(
+        [
+            _created("implement"),
+            _event("triage", "factory.agent.started", {"role": "triage", "pid": 7}),
+            _event("triage", "factory.triage.assessed", dict(ASSESED)),
+            _event("triage", "factory.agent.finished", {"role": "triage", "status": "ok"}),
+        ]
+    )
+    assert flow.context.classification is not None
+    assert flow.context.classification["workIntent"] == "implement"
+    assert flow.context.classification["effortClass"] == "S"
+    assert flow.context.classification["needsResearch"] is False
+    assert flow.outcome.classification == flow.context.classification
+    triage_runs = [run for run in flow.runs if run.role == "triage"]
+    assert len(triage_runs) == 1
+    assert triage_runs[0].status == "ok"
+    assert len(triage_runs[0].outputs) == 1
+    assert triage_runs[0].outputs[0].kind == "classification"
+
+
+def test_assessed_without_started_opens_triage_card():
+    flow = build_flow(
+        [
+            _created("implement"),
+            _event("triage", "factory.triage.assessed", dict(ASSESED)),
+        ]
+    )
+    assert flow.context.classification is not None
+    triage_runs = [run for run in flow.runs if run.role == "triage"]
+    assert len(triage_runs) == 1
+    assert "Triage" in _labels(flow)
+
+
+def test_decided_classification_lands_on_context_and_outcome():
+    classification = {
+        "workIntent": "implement",
+        "scope": "medium",
+        "risk": "medium",
+        "confidence": "high",
+        "effortClass": "M",
+        "needsResearch": True,
+        "architectureShape": "new-module",
+    }
+    flow = build_flow(
+        [
+            _created("implement"),
+            _event(
+                AGENT_ORCHESTRATOR,
+                "factory.triage.decided",
+                {
+                    "strategyId": "implement",
+                    "outcome": "run",
+                    "classification": classification,
+                },
+            ),
+            _event(
+                AGENT_ORCHESTRATOR,
+                "factory.task.completed",
+                {"gate": "passed", "review": "passed", "classification": classification},
+            ),
+        ]
+    )
+    assert flow.context.classification == classification
+    assert flow.outcome.classification == classification
+    view = flow_view(flow)
+    assert view["outcome"]["classification"] == classification
+
+
+def test_assessed_line_shows_classification_chips():
+    line = render_event(_event("triage", "factory.triage.assessed", dict(ASSESED)))
+    assert line.kind == "triage"
+    assert line.text.startswith("Triage assessed")
+    assert "workIntent implement" in line.chips
+    assert "effortClass S" in line.chips
+    assert "architectureShape existing-tree" in line.chips
+    assert "no research" in line.chips
+
+
+def test_decided_line_appends_classification_chips():
+    line = render_event(
+        _event(
+            AGENT_ORCHESTRATOR,
+            "factory.triage.decided",
+            {
+                "strategyId": "implement",
+                "outcome": "run",
+                "classification": {
+                    "effortClass": "M",
+                    "architectureShape": "new-module",
+                    "scope": "medium",
+                    "risk": "medium",
+                    "needsResearch": True,
+                },
+            },
+        )
+    )
+    assert line.chips.count("effortClass M") == 1
+    assert "architectureShape new-module" in line.chips
+    assert "scope medium" in line.chips
+    assert "needs research" in line.chips
+    assert "effortClass M" in line.text

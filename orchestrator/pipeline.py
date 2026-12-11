@@ -32,10 +32,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
-from agents.harness import DEFAULT_MAX_TURNS
+from agents.harness import role_max_turns
 from agents.plan_schema import (
     format_plan_schema_reason,
-    strategy_line,
+    task_class_line,
     validate_plan,
 )
 from events.schema import AGENT_ORCHESTRATOR, SUBJECTS, make_event, new_task_id
@@ -53,6 +53,22 @@ from orchestrator.changeset import (
     snapshot_baseline,
     snapshot_changes,
 )
+from orchestrator.classification import (
+    Classification,
+    RepoSignals,
+    classification_from_dict,
+    classification_summary,
+    classification_to_dict,
+    effort_at_least,
+    escalation_reason_code,
+    parse_classification,
+    render_architecture_md,
+    resolve_max_repairs,
+    resolve_role_turns,
+    resolve_timeout,
+    validate_classification,
+    workflow_for,
+)
 from orchestrator.nats_client import connect_js, publish_event, replay_task_events
 from orchestrator.outputs import write_output
 from orchestrator.policy import is_valid_task_id
@@ -60,7 +76,7 @@ from orchestrator.sandbox import run_process
 from orchestrator.strategies import (
     CATALOG_VERSION,
     HINT_OVERRIDABLE,
-    PLANNER_REASON_CODES,
+    RESEARCH_MODES,
     Strategy,
     UnknownStrategyError,
     get_strategy,
@@ -127,6 +143,12 @@ class PipelineState:
     triage_reason: str = ""
     baseline_exit_code: int | None = None
     output_artifacts: tuple[dict[str, Any], ...] = ()
+    classification: dict[str, Any] | None = None
+    effort_class: str = ""
+    research_required: bool = False
+    effective_max_turns: int | None = None
+    effective_timeout: int | None = None
+    effective_max_repairs: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -152,6 +174,14 @@ class PipelineState:
             "triageReason": self.triage_reason,
             "baselineExitCode": self.baseline_exit_code,
             "outputArtifacts": [dict(item) for item in self.output_artifacts],
+            "classification": (
+                dict(self.classification) if self.classification is not None else None
+            ),
+            "effortClass": self.effort_class,
+            "researchRequired": self.research_required,
+            "effectiveMaxTurns": self.effective_max_turns,
+            "effectiveTimeout": self.effective_timeout,
+            "effectiveMaxRepairs": self.effective_max_repairs,
         }
 
     @classmethod
@@ -185,6 +215,29 @@ class PipelineState:
             isinstance(baseline_code, bool) or not isinstance(baseline_code, int)
         ):
             raise StateError("pipeline state 'baselineExitCode' must be an integer or null")
+        raw_classification = data.get("classification")
+        classification: dict[str, Any] | None = None
+        if raw_classification is not None:
+            if not isinstance(raw_classification, dict):
+                raise StateError("pipeline state 'classification' must be an object or null")
+            try:
+                classification = classification_to_dict(
+                    classification_from_dict(raw_classification)
+                )
+            except ValueError as exc:
+                raise StateError(f"invalid stored classification: {exc}") from exc
+        effort_class = _text(data, "effortClass")
+        if effort_class not in ("", "lean", "standard", "thorough"):
+            raise StateError(f"unknown pipeline effort class: {effort_class!r}")
+        research_required = data.get("researchRequired", False)
+        if not isinstance(research_required, bool):
+            raise StateError("pipeline state 'researchRequired' must be a boolean")
+        effective_counts: dict[str, int | None] = {}
+        for key in ("effectiveMaxTurns", "effectiveTimeout", "effectiveMaxRepairs"):
+            value = data.get(key)
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
+                raise StateError(f"pipeline state '{key}' must be an integer or null")
+            effective_counts[key] = value
         return cls(
             task_id=task_id,
             stage=stage,
@@ -208,6 +261,12 @@ class PipelineState:
             triage_reason=_text(data, "triageReason"),
             baseline_exit_code=baseline_code,
             output_artifacts=tuple(dict(item) for item in raw_artifacts),
+            classification=classification,
+            effort_class=effort_class,
+            research_required=research_required,
+            effective_max_turns=effective_counts["effectiveMaxTurns"],
+            effective_timeout=effective_counts["effectiveTimeout"],
+            effective_max_repairs=effective_counts["effectiveMaxRepairs"],
         )
 
     @classmethod
@@ -307,6 +366,8 @@ class PipelinePaths:
     baseline: Path
     state: Path
     receipt: Path
+    triage: Path
+    architecture: Path
 
     @classmethod
     def for_task(cls, worktree_root: Path, task_id: str) -> PipelinePaths:
@@ -321,6 +382,8 @@ class PipelinePaths:
             baseline=sidecar / "baseline.json",
             state=sidecar / STATE_FILE,
             receipt=sidecar / "receipt.json",
+            triage=sidecar / "triage.json",
+            architecture=sidecar / "architecture.md",
         )
 
 
@@ -341,6 +404,9 @@ class PipelineResult:
     triage_outcome: str = ""
     triage_reason_code: str = ""
     output_artifacts: tuple[dict[str, Any], ...] = ()
+    classification: dict[str, Any] | None = None
+    effort_class: str = ""
+    architecture_shape: str = ""
 
 
 def _command(target: str) -> list[str]:
@@ -437,8 +503,8 @@ class Pipeline:
         repo: Path | str,
         nats_url: str,
         worktree_root: Path | str,
-        max_turns: int,
-        timeout: int,
+        max_turns: int | None,
+        timeout: int | None,
         cleanup: bool,
         builder: str,
         verifier: str,
@@ -446,13 +512,15 @@ class Pipeline:
         tester: str,
         reviewer: str,
         researcher: str | None = None,
-        max_repairs: int = 2,
+        max_repairs: int | None = None,
         apply: bool = False,
         review_mode: str = "strict",
         task_id: str | None = None,
         repair_reason: str | None = None,
         repair_of: str | None = None,
         strategy: str = "auto",
+        triage_agent: str | None = None,
+        research_mode: str | None = None,
     ) -> None:
         self.ticket = Path(ticket).resolve()
         self.repo = Path(repo).resolve()
@@ -482,10 +550,18 @@ class Pipeline:
             decision = TriageDecision(
                 "run", None, "", hint, decision.warnings
             )
+        # Provisional resolution before the triage agent runs (catalog v3):
+        # the operator hint wins the workflow, hard layer-0 rejects stay
+        # terminal, and ``auto`` starts from the implement default until
+        # the classification stage resolves the real workflow. The
+        # provisional source for a runnable auto run is "triage-agent":
+        # _apply_classification may overwrite it with "operator" for an
+        # explicit hint, so evidence never claims the deterministic
+        # layer decided a workflow the triage agent actually chose.
         if hint != "auto" and decision.outcome == "run":
             resolved_id, source = hint, "operator"
         elif decision.outcome == "run":
-            resolved_id, source = "implement", "deterministic"
+            resolved_id, source = "implement", "triage-agent"
         elif decision.outcome == "reject":
             resolved_id, source = "reject", "deterministic"
         else:
@@ -499,8 +575,18 @@ class Pipeline:
             self.strategy_id = hint
         else:
             self.strategy_id = "implement"
+        if research_mode is None:
+            research_mode = "on" if researcher is not None else "auto"
+        if research_mode not in RESEARCH_MODES:
+            raise ValueError(
+                f"unknown research mode: {research_mode!r} "
+                f"(expected one of {', '.join(RESEARCH_MODES)})"
+            )
+        self.research_mode = research_mode
         # --apply against an output/reject terminal is a usage error
         # surfaced before any stage runs (exit 2 at the CLI boundary).
+        # The check runs again after classification: an adopted output
+        # terminal clears apply with evidence instead of raising here.
         if apply and self.strategy.terminal != "merge":
             raise ContractError(
                 f"--apply is not valid with strategy {self.strategy.id!r} "
@@ -514,8 +600,14 @@ class Pipeline:
                 file=sys.stderr,
             )
         self.nats_url = nats_url
-        self.max_turns = max_turns
-        self.timeout = timeout
+        # Sentinel budgets: None means "operator did not set it" and the
+        # classification profile (or the historical default) fills in.
+        self.operator_max_turns = max_turns
+        self.operator_timeout = timeout
+        self.operator_max_repairs = max_repairs
+        self.max_turns = max_turns if max_turns is not None else 20
+        self.timeout = timeout if timeout is not None else 600
+        self.max_repairs = max_repairs if max_repairs is not None else 2
         self.cleanup = cleanup
         self.builder = builder
         self.verifier = verifier
@@ -523,7 +615,7 @@ class Pipeline:
         self.tester = tester
         self.reviewer = reviewer
         self.researcher = researcher
-        self.max_repairs = max_repairs
+        self.triage_agent = triage_agent or "agents.triage"
         self.apply = apply
         self.review_mode = review_mode
         self.repair_reason = repair_reason
@@ -623,6 +715,7 @@ class Pipeline:
 
     async def _run_stages(self) -> None:
         handlers = {
+            "triage": self._triage_stage,
             "research": self._research,
             "plan": self._plan,
             "test": self._test,
@@ -637,21 +730,33 @@ class Pipeline:
             return
         # The strategy's stage list drives the walk; STAGES stays the
         # checkpoint vocabulary. The walk re-reads the current strategy
-        # after every stage because the planner may adopt a new one
-        # after the plan stage (layer 2). A stage the strategy does not
+        # after every stage because the triage stage may resolve a new
+        # workflow (catalog v3 layer 1). A stage the strategy does not
         # declare (e.g. test under docs) is skipped, never invented.
-        # The optional researcher stage is not part of the implement/docs
-        # stage lists: it runs before plan whenever the operator enabled
-        # it, and the checkpoint milestone advances to "research".
+        # The researcher stage is not part of the implement/docs stage
+        # lists: it runs before plan when the classification (or the
+        # operator) requires it, and advances to the "research" milestone.
+        # Fail closed on resume: a checkpoint past "triage" without a
+        # stored classification cannot be trusted.
+        if (
+            STAGES.index(self.state.stage) > STAGES.index("triage")
+            and self.state.classification is None
+            and self.state.strategy_catalog_version == CATALOG_VERSION
+            and self.state.strategy_id != "reject"
+        ):
+            raise StateError(
+                "checkpoint is past the triage stage but carries no "
+                "classification; refusing to resume on guessed evidence"
+            )
         current = (
             STAGES.index(self.state.stage) if self.state.stage in STAGES else -1
         )
         while True:
             strategy = get_strategy(self.state.strategy_id)
             if (
-                self.state.stage == "created"
+                self.state.stage in ("created", "triage")
                 and strategy.allow_researcher
-                and self.researcher
+                and self._research_required_now()
             ):
                 if await self._research():
                     self._advance("research")
@@ -681,6 +786,225 @@ class Pipeline:
         self.state.changeset_hash = changeset_hash(snapshot_changes(self.worktree_path))
         self.state.stage = stage
         self.state.save(self._paths().state)
+
+    # -- classification helpers -------------------------------------------
+
+    def _budgets(self) -> tuple[int, int, int]:
+        """Resolved (max_turns, timeout, max_repairs) for this run."""
+        return (
+            self.state.effective_max_turns or self.max_turns,
+            self.state.effective_timeout or self.timeout,
+            self.state.effective_max_repairs
+            if self.state.effective_max_repairs is not None
+            else self.max_repairs,
+        )
+
+    def _role_turns(self, role: str) -> int:
+        if self.state.effort_class:
+            # Operator value only when explicitly set; otherwise the
+            # effort-class floor decides (resolve_role_turns with None).
+            return resolve_role_turns(
+                role, self.state.effort_class, self.operator_max_turns
+            )
+        turns, _timeout, _repairs = self._budgets()
+        return role_max_turns(role, turns)
+
+    def _stage_timeout(self) -> int:
+        _turns, timeout, _repairs = self._budgets()
+        return timeout
+
+    def _research_required_now(self) -> bool:
+        if not self._research_module():
+            return False
+        if self.research_mode == "on":
+            return True
+        if self.research_mode == "off":
+            # The strategy itself may still require research (catalog
+            # research-only); the mode only governs the optional stage.
+            return self.state.strategy_id == "research-only"
+        return bool(self.state.research_required)
+
+    def _research_module(self) -> str:
+        return self.researcher or "agents.researcher"
+
+    def _classification_signals(self) -> RepoSignals:
+        root = self.repo
+        try:
+            entries = [entry for entry in root.iterdir() if entry.name != ".git"]
+        except OSError:
+            entries = []
+        has_suite = any(
+            path.is_file()
+            and (
+                path.name.startswith("test_")
+                or path.name.endswith("_test.go")
+                or path.name.endswith("Test.java")
+                or path.name.endswith(".test.ts")
+                or path.name.endswith(".test.js")
+            )
+            for path in root.rglob("*")
+        ) if entries else False
+        return RepoSignals(
+            repo_empty=not entries,
+            has_test_suite=has_suite,
+            has_write_roots=bool(self.contract.write_roots),
+        )
+
+    async def _triage_stage(self) -> bool:
+        """Autonomous classification (catalog v3 layer 1).
+
+        Runs the triage agent, validates its record mechanically, and
+        resolves workflow + budgets from it. The result is persisted in
+        the checkpoint (via _advance) and published as evidence:
+        factory.triage.assessed (agent report) followed by
+        factory.triage.decided (orchestrator resolution). Failures —
+        agent crash, invalid record, escalation — end the run as a
+        human decision; after the first sidecar appears the remaining
+        turns are never spent on a guess.
+        """
+        # On resume the classification is already stored; _run_stages
+        # skips this stage by index, so reaching here means a fresh run.
+        triage_effort = "medium" if self.state.effort_class == "lean" else None
+        cmd = _command(self.triage_agent) + self.common + [
+            "--max-turns",
+            str(self._role_turns("triage")),
+            "--ticket",
+            str(self.ticket),
+            "--output",
+            str(self._paths().triage),
+        ]
+        if self._classification_signals().has_write_roots:
+            cmd.append("--has-write-roots")
+        if triage_effort:
+            cmd += ["--effort", triage_effort]
+        code, out, timed_out = await _run_process(
+            cmd, self._stage_timeout(), self.env, "triage"
+        )
+        await self._echo(out)
+        await self._record_output("triage", out, code, timed_out)
+        events = await replay_task_events(self.js, self.task_id)
+        assessed = _has_type(events, SUBJECTS["factory.triage.assessed"])
+
+        cls: Classification | None = None
+        errors: list[str] = []
+        if not timed_out and code == 0 and assessed:
+            try:
+                raw = json.loads(self._paths().triage.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                errors = [f"triage.json unreadable: {exc}"]
+            else:
+                cls, errors = parse_classification(raw)
+                if cls is not None:
+                    errors = validate_classification(
+                        cls, self._classification_signals()
+                    )
+        if cls is None or errors:
+            reason = (
+                "timeout" if timed_out
+                else f"triage exit {code}" if code != 0
+                else "triage did not publish a classification"
+                if not assessed
+                else "triage classification invalid: " + ", ".join(errors)
+            )
+            await self._reject(reason, role="triage", status="timeout" if timed_out else "crash")
+            return False
+
+        self._apply_classification(cls)
+        # Render the human-readable decision record next to the machine
+        # record; both are sidecar evidence, never worktree files.
+        try:
+            self._paths().architecture.write_text(
+                render_architecture_md(cls), encoding="utf-8"
+            )
+        except OSError:
+            pass
+        await self._publish_triage_decided(
+            # The event source mirrors the resolved strategySource so the
+            # evidence chain and the checkpoint never disagree: an
+            # explicit operator hint wins the workflow (source operator),
+            # otherwise the triage classification decided it.
+            source=self.strategy_source,
+            outcome=self.state.triage_outcome or "run",
+            reason_code=self.state.triage_reason_code or None,
+            reason=self.state.triage_reason
+            or f"triage classified work intent {cls.work_intent!r}",
+            suggested=self.state.strategy_id,
+        )
+        return self.state.triage_outcome != "needs_human"
+
+    def _apply_classification(self, cls: Classification) -> None:
+        """Resolve workflow, budgets and research duty from a record."""
+        summary = classification_summary(cls)
+        workflow = workflow_for(cls)
+        explicit_hint = self.strategy_hint != "auto"
+        # Budgets always resolve from the record; explicit operator
+        # values keep winning (resolve_* honour the operator value).
+        # effective_max_turns is the Builder budget: the class floor
+        # resolved against the operator value (None operator -> floor).
+        self.state.classification = classification_to_dict(cls)
+        self.state.effort_class = summary["effortClass"]
+        self.state.effective_max_turns = resolve_role_turns(
+            "builder", self.state.effort_class, self.operator_max_turns
+        )
+        self.state.effective_timeout = (
+            resolve_timeout(self.state.effort_class, None)
+            if self.operator_timeout is None
+            else self.operator_timeout
+        )
+        self.state.effective_max_repairs = (
+            resolve_max_repairs(self.state.effort_class, None)
+            if self.operator_max_repairs is None
+            else self.operator_max_repairs
+        )
+        self.state.research_required = bool(
+            cls.needs_research
+            or workflow == "research-only"
+            or self.research_mode == "on"
+        )
+        escalation = escalation_reason_code(cls)
+        if escalation:
+            self.state.triage_outcome = "needs_human"
+            self.state.triage_reason_code = escalation
+            self.state.triage_reason = (
+                f"triage agent escalated the ticket ({escalation}); "
+                "a human decides whether this run should continue"
+            )
+            self.state.strategy_source = "triage-agent"
+            return
+        if explicit_hint:
+            # Operator hint wins the workflow; the classification (and
+            # its budgets/research duty) is still recorded as evidence.
+            self.state.strategy_id = self.strategy_hint
+            self.strategy_source = "operator"
+        else:
+            self.state.strategy_id = workflow
+            self.state.strategy_source = "triage-agent"
+        self.strategy = get_strategy(self.state.strategy_id)
+        if self.strategy.terminal != "merge" and self.apply:
+            # An adopted output terminal never applies; clearing is
+            # evidence-visible via triage.decided, unlike a usage error.
+            self.apply = False
+            self.state.triage_reason = (
+                "apply cleared: classified workflow is an output terminal"
+            )
+
+    def _classification_dict(self) -> dict[str, Any] | None:
+        if not self.state.classification:
+            return None
+        try:
+            return classification_summary(
+                classification_from_dict(self.state.classification)
+            )
+        except ValueError:
+            return None
+
+    def _effort_flag(self, role: str) -> list[str]:
+        if not self.state.effort_class:
+            return []
+        floor = {"lean": "medium", "thorough": "high"}.get(self.state.effort_class)
+        if not floor:
+            return []
+        return ["--effort", effort_at_least(None, floor) or floor] if floor else []
 
     def _result(self) -> PipelineResult:
         strategy = get_strategy(self.state.strategy_id)
@@ -788,22 +1112,26 @@ class Pipeline:
         reason: str,
         suggested: str | None,
     ) -> None:
+        payload: dict[str, Any] = {
+            "strategyId": self.state.strategy_id,
+            "strategyCatalogVersion": CATALOG_VERSION,
+            "source": source,
+            "outcome": outcome,
+            "reasonCode": reason_code,
+            "reason": reason,
+            "suggestedStrategy": suggested,
+            "warnings": list(self.triage.warnings),
+        }
+        summary = self._classification_dict()
+        if summary:
+            payload["classification"] = summary
         await publish_event(
             self.js,
             make_event(
                 self.task_id,
                 AGENT_ORCHESTRATOR,
                 SUBJECTS["factory.triage.decided"],
-                {
-                    "strategyId": self.state.strategy_id,
-                    "strategyCatalogVersion": CATALOG_VERSION,
-                    "source": source,
-                    "outcome": outcome,
-                    "reasonCode": reason_code,
-                    "reason": reason,
-                    "suggestedStrategy": suggested,
-                    "warnings": list(self.triage.warnings),
-                },
+                payload,
             ),
         )
 
@@ -824,6 +1152,11 @@ class Pipeline:
         if self.state.triage_outcome:
             payload["triageOutcome"] = self.state.triage_outcome
             payload["reasonCode"] = self.state.triage_reason_code or None
+        summary = self._classification_dict()
+        if summary:
+            payload["classification"] = summary
+            payload["effortClass"] = summary.get("effortClass", "")
+            payload["architectureShape"] = summary.get("architectureShape", "")
         await publish_event(
             self.js,
             make_event(
@@ -1050,21 +1383,18 @@ class Pipeline:
     # -- stages ------------------------------------------------------------
 
     async def _research(self) -> bool:
-        if not self.researcher:
-            if self.state.strategy_id == "research-only":
-                # The strategy requires the researcher; without one the
-                # plan sidecar is still a valid output artifact.
-                return True
-            return True
-        cmd = _command(self.researcher) + self.common + [
+        module = self._research_module()
+        cmd = _command(module) + self.common + [
             "--max-turns",
-            str(DEFAULT_MAX_TURNS["researcher"]),
+            str(self._role_turns("researcher")),
             "--ticket",
             str(self.ticket),
             "--output",
             str(self._paths().research),
-        ]
-        code, out, timed_out = await _run_process(cmd, self.timeout, self.env, "researcher")
+        ] + self._effort_flag("researcher")
+        code, out, timed_out = await _run_process(
+            cmd, self._stage_timeout(), self.env, "researcher"
+        )
         await self._echo(out)
         await self._record_output("researcher", out, code, timed_out)
         events = await replay_task_events(self.js, self.task_id)
@@ -1084,15 +1414,19 @@ class Pipeline:
     async def _plan(self) -> bool:
         cmd = _command(self.planner) + self.common + [
             "--max-turns",
-            str(DEFAULT_MAX_TURNS["planner"]),
+            str(self._role_turns("planner")),
             "--ticket",
             str(self.ticket),
             "--output",
             str(self._paths().plan),
-        ]
-        if self.researcher:
+            "--triage",
+            str(self._paths().triage),
+        ] + self._effort_flag("planner")
+        if self._research_module() and self._paths().research.is_file():
             cmd += ["--research", str(self._paths().research)]
-        code, out, timed_out = await _run_process(cmd, self.timeout, self.env, "planner")
+        code, out, timed_out = await _run_process(
+            cmd, self._stage_timeout(), self.env, "planner"
+        )
         await self._echo(out)
         await self._record_output("planner", out, code, timed_out)
         events = await replay_task_events(self.js, self.task_id)
@@ -1115,9 +1449,33 @@ class Pipeline:
                 status="error",
             )
             return False
-        await self._confirm_strategy(plan_text)
-        if self.state.triage_outcome == "needs_human":
-            return False
+        # Plan schema v3: the plan must carry the triage classification.
+        # A mismatch is a planner error rejected exactly like a missing
+        # section — the planner no longer chooses the workflow.
+        if self.state.classification is not None:
+            line = task_class_line(plan_text)
+            stored = self._classification_dict() or {}
+            if line.task_class is None:
+                await self._reject(
+                    "invalid plan schema: missing task_class line",
+                    role="planner",
+                    status="error",
+                )
+                return False
+            if line.task_class != stored.get("artifactType"):
+                await self._reject(
+                    "invalid plan schema: task_class does not match triage classification",
+                    role="planner",
+                    status="error",
+                )
+                return False
+            if line.architecture and line.architecture != stored.get("architectureShape"):
+                await self._reject(
+                    "invalid plan schema: architecture does not match triage classification",
+                    role="planner",
+                    status="error",
+                )
+                return False
         if self.state.strategy_id == "research-only":
             self._collect_output_artifacts()
         return True
@@ -1125,6 +1483,8 @@ class Pipeline:
     def _collect_output_artifacts(self) -> None:
         artifacts: list[dict[str, Any]] = []
         candidates = (
+            ("triage", self._paths().triage),
+            ("architecture", self._paths().architecture),
             ("research", self._paths().research),
             ("plan", self._paths().plan),
         )
@@ -1169,69 +1529,12 @@ class Pipeline:
         self.state.output_artifacts = tuple(artifacts)
 
     async def _confirm_strategy(self, plan_text: str) -> None:
-        """Planner confirmation of the resolved strategy (layer 2).
+        """Catalog v3: classification already resolved the workflow.
 
-        The planner's strategy line may adopt ``docs``/``research-only``
-        over an ``implement`` default suggestion, or escalate to
-        ``needs_human``. It never produces the terminal reject. An
-        explicit operator hint always wins; a planner deviation is then
-        only recorded in the plan sidecar (already evidence) plus a
-        printed warning.
+        Kept as a no-op anchor for callers that still invoke it; the
+        plan schema check in ``_plan`` enforces the classification.
         """
-        line = strategy_line(plan_text)
-        planner_id = line.strategy_id
-        reason_code = line.reason_code
-        current = self.state.strategy_id
-        explicit_hint = self.strategy_hint != "auto"
-
-        if planner_id == "reject" and not explicit_hint:
-            code = reason_code if reason_code in PLANNER_REASON_CODES else "ambiguous_ticket"
-            self.state.triage_outcome = "needs_human"
-            self.state.triage_reason_code = code
-            self.state.triage_reason = (
-                f"planner classified the ticket as reject ({code}); "
-                "a human decides whether this run should continue"
-            )
-            self.state.strategy_source = "planner"
-            await self._publish_triage_decided(
-                source="planner",
-                outcome="needs_human",
-                reason_code=code,
-                reason=self.state.triage_reason,
-                suggested=self.state.strategy_id,
-            )
-            return
-
-        if (
-            planner_id in ("docs", "refactor", "research-only", "test-only")
-            and not explicit_hint
-            and current == "implement"
-        ):
-            if planner_id in ("research-only", "test-only"):
-                # Output terminals never apply.
-                self.apply = False
-            self.state.strategy_id = planner_id
-            self.state.strategy_source = "planner"
-            self.strategy = get_strategy(planner_id)
-            await self._publish_triage_decided(
-                source="planner",
-                outcome="run",
-                reason_code=None,
-                reason=f"planner adopted strategy {planner_id!r} over the implement default",
-                suggested=planner_id,
-            )
-            return
-
-        if explicit_hint and planner_id and planner_id != current:
-            print(
-                f"strategy hint {self.strategy_hint!r} wins over planner "
-                f"strategy {planner_id!r} (recorded in the plan sidecar)",
-                file=sys.stderr,
-            )
-        if planner_id == current:
-            self.state.strategy_source = (
-                "operator" if explicit_hint else self.state.strategy_source
-            )
+        return None
 
     async def _test(self) -> bool:
         contract = self.contract
@@ -1246,7 +1549,7 @@ class Pipeline:
             + test_command_flags(contract)
             + [
                 "--max-turns",
-                str(DEFAULT_MAX_TURNS["tester"]),
+                str(self._role_turns("tester")),
                 "--strategy",
                 self.state.strategy_id,
                 "--ticket",
@@ -1254,10 +1557,15 @@ class Pipeline:
                 "--plan",
                 str(self._paths().plan),
             ]
+            + self._effort_flag("tester")
         )
-        if self.researcher:
+        if self._paths().triage.is_file():
+            cmd += ["--triage", str(self._paths().triage)]
+        if self._paths().research.is_file():
             cmd += ["--research", str(self._paths().research)]
-        code, out, timed_out = await _run_process(cmd, self.timeout, self.env, "tester")
+        code, out, timed_out = await _run_process(
+            cmd, self._stage_timeout(), self.env, "tester"
+        )
         await self._echo(out)
         await self._record_output("tester", out, code, timed_out)
         if timed_out or code != 0:
@@ -1268,7 +1576,9 @@ class Pipeline:
             )
             return False
         if is_green(
-            run_command(self.worktree_path, contract.command, timeout=self.timeout)[0],
+            run_command(
+                self.worktree_path, contract.command, timeout=self._stage_timeout()
+            )[0],
             contract.tester_red_exit_codes or contract.green_exit_codes,
         ):
             await self._reject("tester did not leave failing tests")
@@ -1309,7 +1619,7 @@ class Pipeline:
                 exit_code, output = run_command(
                     self.worktree_path,
                     contract.command,
-                    timeout=self.timeout,
+                    timeout=self._stage_timeout(),
                 )
                 tests_ok = is_green(exit_code, contract.green_exit_codes)
                 if exit_code == 5 and any(
@@ -1340,6 +1650,7 @@ class Pipeline:
                 )
                 lock_path = self._paths().baseline_lock
         while True:
+            builder_turns = self._role_turns("builder")
             cmd = (
                 _command(self.builder)
                 + self.common
@@ -1347,7 +1658,7 @@ class Pipeline:
                 + test_command_flags(contract)
                 + [
                     "--max-turns",
-                    str(self.max_turns),
+                    str(builder_turns),
                     "--strategy",
                     self.state.strategy_id,
                     "--ticket",
@@ -1355,12 +1666,17 @@ class Pipeline:
                     "--plan",
                     str(self._paths().plan),
                 ]
+                + self._effort_flag("builder")
             )
-            if self.researcher:
+            if self._paths().triage.is_file():
+                cmd += ["--triage", str(self._paths().triage)]
+            if self._paths().research.is_file():
                 cmd += ["--research", str(self._paths().research)]
             if self.state.attempt_repair_reason:
                 cmd += ["--repair-reason", self.state.attempt_repair_reason]
-            code, out, timed_out = await _run_process(cmd, self.timeout, self.env, "builder")
+            code, out, timed_out = await _run_process(
+                cmd, self._stage_timeout(), self.env, "builder"
+            )
             await self._echo(out)
             await self._record_output("builder", out, code, timed_out)
             self.state.builder_attempts += 1
@@ -1394,7 +1710,7 @@ class Pipeline:
 
             v_cmd = _command(self.verifier) + self.common + gate_cli_flags(contract) + [
                 "--timeout",
-                str(self.timeout),
+                str(self._stage_timeout()),
                 "--output-dir",
                 str(self._paths().outputs),
             ]
@@ -1408,7 +1724,7 @@ class Pipeline:
                     # tester-red mode: the verifier enforces the tester lock.
                     v_cmd += ["--tester-lock", str(self._paths().lock)]
             v_code, v_out, v_timeout = await _run_process(
-                v_cmd, self.timeout, self.env, "verifier"
+                v_cmd, self._stage_timeout(), self.env, "verifier"
             )
             await self._echo(v_out)
             await self._record_output("verifier", v_out, v_code, v_timeout)
@@ -1456,7 +1772,8 @@ class Pipeline:
 
             if self.state.gate == "passed":
                 return True
-            if self.state.builder_attempts > 0 and self.state.repairs < self.max_repairs:
+            _turns, _timeout, repair_budget = self._budgets()
+            if self.state.builder_attempts > 0 and self.state.repairs < repair_budget:
                 self.state.repairs += 1
                 self.state.attempt_repair_reason = self.state.reason
                 await publish_event(
@@ -1476,11 +1793,16 @@ class Pipeline:
             return True
         cmd = _command(self.reviewer) + self.common + [
             "--max-turns",
-            str(DEFAULT_MAX_TURNS["reviewer"]),
+            str(self._role_turns("reviewer")),
             "--output-dir",
             str(self._paths().outputs),
-        ]
-        code, out, timed_out = await _run_process(cmd, self.timeout, self.env, "reviewer")
+        ] + self._effort_flag("reviewer")
+        summary = self._classification_dict()
+        if summary:
+            cmd += ["--architecture", str(summary.get("architectureShape") or "")]
+        code, out, timed_out = await _run_process(
+            cmd, self._stage_timeout(), self.env, "reviewer"
+        )
         await self._echo(out)
         await self._record_output("reviewer", out, code, timed_out)
         if timed_out or code not in (0, 1):

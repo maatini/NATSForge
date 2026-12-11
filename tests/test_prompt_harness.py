@@ -170,6 +170,7 @@ def test_default_max_turns_per_role():
     from agents.harness import DEFAULT_MAX_TURNS
 
     assert DEFAULT_MAX_TURNS == {
+        "triage": 12,
         "researcher": 30,
         "planner": 20,
         "tester": 20,

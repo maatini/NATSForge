@@ -377,6 +377,7 @@ def prompt_hash(*parts: str) -> str:
 # The pipeline passes the resolved values explicitly per stage, so the
 # argparse defaults in the agents mirror the floors for direct calls.
 DEFAULT_MAX_TURNS: dict[str, int] = {
+    "triage": 12,
     "researcher": 30,
     "planner": 20,
     "tester": 20,

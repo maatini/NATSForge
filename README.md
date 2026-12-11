@@ -196,11 +196,11 @@ Kurzform: `mise run run`.
 
 #### Modelle pro Rolle mit `models.toml` routen (optional)
 
-Ohne Datei bleibt alles wie oben: ein globaler Upstream aus `.env`. Für gemischte Upstreams pro Rolle (z. B. OpenRouter für alle Agenten, DeepSeek als Fallback) `models.example.toml` nach `models.toml` kopieren. Jeder Provider nennt `base_url` und die Env-Variante mit seinem Key (`OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY` in `.env`); jede Rolle bindet `provider` + `model` und optional `fallback_provider` + `fallback_model` + `effort` (`low`|`medium`|`high`|`xhigh`|`max`, das SDK-Denkenbudget pro Stufe). Der Key wandert nie in die TOML-Datei, sondern wird dem SDK-Prozess der Rolle als `ANTHROPIC_API_KEY` injiziert. Das Muster in `models.example.toml` routet alle fünf LLM-Rollen auf OpenRouter (`meta/muse-ember-1.1:free`, Anthropic-kompatible API unter `https://openrouter.ai/api`) mit DeepSeek (`deepseek-flash`) als SDK-Fallback. Reihenfolge: `FACTORY_MODEL_<ROLE>` schlägt die TOML-Datei, diese schlägt `FACTORY_MODEL`; für `effort` gilt analog `FACTORY_EFFORT_<ROLE>` > TOML > `FACTORY_EFFORT` (ein ungültiger Wert bricht den Start ab). Pfad per `FACTORY_MODELS` setzbar (Default `./models.toml`); eine ungültige Datei bricht den Start mit Fehler ab statt still den falschen Upstream zu nutzen. `factory.agent.started` publiziert `model`, `provider` und `effort`.
+Ohne Datei bleibt alles wie oben: ein globaler Upstream aus `.env`. Für gemischte Upstreams pro Rolle (z. B. OpenRouter für alle Agenten, DeepSeek als Fallback) `models.example.toml` nach `models.toml` kopieren. Jeder Provider nennt `base_url` und die Env-Variante mit seinem Key (`OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY` in `.env`); jede Rolle bindet `provider` + `model` und optional `fallback_provider` + `fallback_model` + `effort` (`low`|`medium`|`high`|`xhigh`|`max`, das SDK-Denkenbudget pro Stufe). Der Key wandert nie in die TOML-Datei, sondern wird dem SDK-Prozess der Rolle als `ANTHROPIC_API_KEY` injiziert. Das Muster in `models.example.toml` routet alle sechs LLM-Rollen (inkl. Triage) auf OpenRouter (`meta/muse-ember-1.1:free`, Anthropic-kompatible API unter `https://openrouter.ai/api`) mit DeepSeek (`deepseek-flash`) als SDK-Fallback. Reihenfolge: `FACTORY_MODEL_<ROLE>` schlägt die TOML-Datei, diese schlägt `FACTORY_MODEL`; für `effort` gilt analog `FACTORY_EFFORT_<ROLE>` > TOML > `FACTORY_EFFORT` (ein ungültiger Wert bricht den Start ab). Pfad per `FACTORY_MODELS` setzbar (Default `./models.toml`); eine ungültige Datei bricht den Start mit Fehler ab statt still den falschen Upstream zu nutzen. `factory.agent.started` publiziert `model`, `provider` und `effort`.
 
-Das Gate braucht keinen Key. Es entscheidet nur über den Testbefehl und den gehashten Änderungsstand. Planner, Tester, Builder und der Live-Reviewer brauchen den Key (oder die Fake-Module aus Schritt 3). Ohne Key endet der Live-Reviewer im Default `FACTORY_REVIEW_MODE=strict` mit `unavailable` und Exit `1`. Für einen Demo-Lauf ohne Modell bleibt Schritt 3 (Fakes); `--review-mode demo` ist ein explizites Opt-in und kennzeichnet das Ergebnis als `passed (demo)`.
+Das Gate braucht keinen Key. Es entscheidet nur über den Testbefehl und den gehashten Änderungsstand. Triage, Planner, Tester, Builder und der Live-Reviewer brauchen den Key (oder die Fake-Module aus Schritt 3). Ohne Key endet der Live-Reviewer im Default `FACTORY_REVIEW_MODE=strict` mit `unavailable` und Exit `1`. Für einen Demo-Lauf ohne Modell bleibt Schritt 3 (Fakes); `--review-mode demo` ist ein explizites Opt-in und kennzeichnet das Ergebnis als `passed (demo)`.
 
-Researcher ist standardmäßig aus. Einschalten mit `--researcher` (dann `agents.researcher`) oder `--researcher pfad/zum/modul`.
+Researcher läuft automatisch, wenn die Triage-Klassifikation `needsResearch` setzt (`--research-mode auto`, Default); `--research-mode on` schaltet ihn immer an, `off` immer aus (`research-only` ausgenommen). `--researcher` wählt weiterhin das Modul (ohne Wert: `agents.researcher`) und impliziert früher `on`.
 
 ### 5. Die Event-Kette anschauen
 
@@ -318,8 +318,8 @@ Jedes Event ist JSON. Das Feld `type` ist identisch mit dem NATS-Subject.
 | `--ticket` | Pfad zum Ticket (Markdown) |
 | `--repo` | Git-Repo oder Verzeichnis, aus dem der Worktree entsteht (Default `examples/target`) |
 | `--nats-url` | Default `nats://127.0.0.1:4222` bzw. `NATS_URL` |
-| `--max-turns` | Schritt-Limit pro Stufe (SDK `max_turns`); der Wert ist eine Untergrenze: researcher/planner/tester/reviewer bekommen mindestens 30/20/20/12, der Builder exakt den Wert |
-| `--timeout` | Timeout **pro Stufe** in Sekunden, auch Repair-Builder |
+| `--max-turns` | Optionaler Operator-Wert (Untergrenze pro Stufe). Ohne Wert leitet die Triage-Klassifikation die Budgets aus der Aufwand-Klasse ab (`lean`/`standard`/`thorough`); Env `FACTORY_MAX_TURNS` wirkt als gesetzter Wert |
+| `--timeout` | Timeout **pro Stufe** in Sekunden, auch Repair-Builder. Optional; ohne Wert Faktor der Aufwand-Klasse auf 600 s (0,5× / 1× / 1,5×) |
 | `--cleanup` | Worktree und `_meta/{taskId}` nach dem Lauf entfernen |
 | `--apply` | Nach `gate: passed` und `review: passed` den **versiegelten** Stand (Receipt) nach `--repo` kopieren |
 | `--review-mode` | `strict` (Default, `FACTORY_REVIEW_MODE`) oder `demo` (Opt-in, Ergebnis `passed (demo)`) |
@@ -328,28 +328,66 @@ Jedes Event ist JSON. Das Feld `type` ist identisch mit dem NATS-Subject.
 | `--builder` | Default `agents.builder` |
 | `--verifier` | Default `agents.verifier` (das Gate) |
 | `--reviewer` | Default `agents.reviewer` |
-| `--researcher` | Optional. Ohne Wert: `agents.researcher`. Default aus. |
+| `--triage` | Triage-Agent (Modul oder Pfad). Default `agents.triage` |
+| `--research-mode` | `auto` (Default, folgt der Klassifikation), `on` immer, `off` nie (außer `research-only`) |
+| `--researcher` | Optional. Ohne Wert: `agents.researcher`. Impliziert früher `on` |
 | `--repair-of` | Task-ID, die dieser Lauf als manueller Repair fortsetzt (UI: *Repair as new run*) |
 | `--repair-reason` | Menschliche Begründung; startet den ersten Builder-Versuch mit diesem Grund |
 | `--task-id` | Vorab vergebene Task-ID (die Monitor-UI kennt sie schon vor dem Start) |
 | `--worktree-root` | Ablage der Worktrees. Default `$FACTORY_WORKTREE_ROOT` bzw. `.factory-worktrees/` |
-| `--max-repairs` | Extra Builder+Gate nach Gate-Reject. Default `2` bzw. `FACTORY_MAX_REPAIRS` |
-| `--strategy` | Operator-Hinweis: `auto` (Default) oder eine Katalog-ID (`implement`, `docs`, `research-only`, `refactor`, `test-only`). Der Planner darf ohne Hinweis `docs`, `research-only`, `refactor` oder `test-only` über einem `implement`-Default adoptieren; ein expliziter Hint gewinnt immer. `reject` ist kein Operator-Wert. |
+| `--max-repairs` | Extra Builder+Gate nach Gate-Reject. Optional; ohne Wert aus der Aufwand-Klasse (1/2/3) bzw. `FACTORY_MAX_REPAIRS` |
+| `--strategy` | Operator-Override: `auto` (Default — der Triage-Agent klassifiziert) oder eine Katalog-ID (`implement`, `docs`, `research-only`, `refactor`, `test-only`, `reject`). Ein expliziter Hint gewinnt immer den Workflow; die Klassifikation und ihre Budgets werden trotzdem als Evidence gespeichert. `reject` ist kein üblicher Operator-Wert |
 
-### Strategiekatalog (v2)
+### Autonome Klassifikation (Katalog v3)
 
-Der geschlossene Katalog in `orchestrator/strategies.py` (`CATALOG_VERSION = 2`) legt Stages, Gate-Modus und Terminal fest. Die deterministische Triage (Schicht 1) schlägt nie `docs`, `research-only`, `refactor` oder `test-only` vor — diese kommen nur per `--strategy`-Hint oder Planner-Adoption (Schicht 2). Ein Planner-`reject` wird zu `needs_human`; das LLM rejects nie selbst terminal.
+Bevor Researcher oder Planner Turns verbrauchen, läuft der **Triage-Agent** (`agents/triage.py`, erste Stage jeder ausführbaren Strategie). Er klassifiziert das Ticket read-only und schreibt einen strukturierten Record nach `_meta/{taskId}/triage.json`; die Pipeline validiert ihn mechanisch gegen geschlossene Enums und Repo-Signale (`orchestrator/classification.py`), leitet Workflow und Aufwand ab und rendert den Decision Record nach `_meta/{taskId}/architecture.md`. Die deterministische Preflight-Triage (Schicht 0) bleibt unverändert davor und besitzt die harten Rejects. Der Planner wählt keine Strategie mehr: Er echo`t `task_class:` (artifactType) und `architecture:` (shape) aus der Klassifikation im Plan; Abweichungen sind Plan-Schema-Fehler. Der Reviewer bekommt nur die Shape als String — kein Ticket, kein Plan, keine Triage-Datei.
+
+Beispiel-Record (Auszug aus `triage.json`):
+
+```json
+{
+  "workIntent": "implement",
+  "artifactType": "web-app",
+  "scope": "medium",
+  "risk": "medium",
+  "confidence": "high",
+  "needsResearch": true,
+  "researchReason": "HTMX partials pattern in this repo is undocumented",
+  "rationale": "New dashboard view on the existing FastAPI app; checkable acceptance via the target test command.",
+  "architecture": {
+    "shape": "modular-monolith",
+    "layout": "single-repo",
+    "organization": "layered",
+    "alternatives": ["vertical-slice"],
+    "rationale": "The app is one deployable; a vertical slice would split the shared session domain."
+  }
+}
+```
+
+Aus dem Record leitet die Pipeline deterministisch ab:
+
+- **Workflow**: `workIntent` → Katalog-ID 1:1. `reject`-Intent oder `confidence: low` eskalieren immer zu `needs_human` (das LLM rejectet nie terminal).
+- **Aufwand-Klasse**: `thorough` bei hohem Risiko, großem Scope oder neuer Web-App/Service ≥ medium; `lean` bei trivial/klein + niedrigem Risiko; sonst `standard`. Daraus folgen Rollen-Turn-Fußböden (z. B. `standard`: triage 12 / researcher 30 / planner 20 / tester 20 / builder 20 / reviewer 12), Timeout-Faktor (0,5× / 1× / 1,5× von 600 s), Repair-Cap (1/2/3) und Effort-Fußboden (`lean` ≥ medium, `thorough` ≥ high). Explizite `--max-turns`/`--timeout`/`--max-repairs` gewinnen immer.
+- **Researcher**: läuft bei `needsResearch`, bei Workflow `research-only` oder `--research-mode on`.
+
+Validierungsregeln (fail-closed, ein Retry für den Agenten): `microservices` braucht Alternativen + Scope ≥ medium; neue Shape auf nicht-leerem Baum braucht Alternativen; `existing-tree` braucht einen nicht-leeren Baum; `monorepo` + `existing-tree` ist verboten; `refactor` braucht Bestandssuite; `test-only` braucht Write-Roots; `research-only` braucht `needsResearch`.
+
+Events: `factory.triage.assessed` (Agent-Report), `factory.triage.decided` mit `source: triage-agent` und `classification`-Summary; `factory.task.completed` trägt `classification`, `effortClass`, `architectureShape`.
+
+### Strategiekatalog (v3)
+
+Der geschlossene Katalog in `orchestrator/strategies.py` (`CATALOG_VERSION = 3`) legt Stages, Gate-Modus und Terminal fest. Jede ausführbare Strategie beginnt mit der `triage`-Stage. Die Klassifikation schlägt jeden Workflow vor (inkl. `docs`/`research-only`/`refactor`/`test-only`); der Operator-Override gewinnt.
 
 | Strategie | Stages | Gate | Terminal | `--apply` |
 | --- | --- | --- | --- | --- |
-| `implement` | Research (?), Plan, Test, Build+Gate, Review, Sealed | Tester-RED + Tester-Lock | `merge` | erlaubt |
-| `docs` | Research (?), Plan, Build+Gate, Review, Sealed | Contract-Befehl grün, kein Lock | `merge` | erlaubt |
-| `refactor` | Research (?), Plan, Build+Gate, Review, Sealed | Baseline: Bestandssuite grün vor dem Builder + Baseline-Lock (`baseline.lock.json`) | `merge` | erlaubt |
-| `research-only` | Research (?), Plan | keins | `output` | verboten |
-| `test-only` | Research (?), Plan, Test | keins — bestätigtes RED ist der Erfolg | `output` | verboten |
+| `implement` | Triage, Research (?), Plan, Test, Build+Gate, Review, Sealed | Tester-RED + Tester-Lock | `merge` | erlaubt |
+| `docs` | Triage, Research (?), Plan, Build+Gate, Review, Sealed | Contract-Befehl grün, kein Lock | `merge` | erlaubt |
+| `refactor` | Triage, Research (?), Plan, Build+Gate, Review, Sealed | Baseline: Bestandssuite grün vor dem Builder + Baseline-Lock (`baseline.lock.json`) | `merge` | erlaubt |
+| `research-only` | Triage, Research, Plan | keins | `output` | verboten |
+| `test-only` | Triage, Research (?), Plan, Test | keins — bestätigtes RED ist der Erfolg | `output` | verboten |
 | `reject` | — | — | `reject` | verboten |
 
-Bei `refactor` ohne Lock-Schutz (`write_roots` auf `"."` gesetzt, was den ganzen Baum einfrieren würde) fehlt der Baseline-Lock; dann schützt nur die Reviewer-Checkliste. Mit `--apply` für `research-only`/`test-only` endet der Start mit Exit `2`. Wegen des Katalog-Bumps auf v2 fallen v1-Checkpoints fail-closed (`StateError` beim Resume) — betroffene Läufe müssen neu gestartet werden.
+Bei `refactor` ohne Lock-Schutz (`write_roots` auf `"."` gesetzt, was den ganzen Baum einfrieren würde) fehlt der Baseline-Lock; dann schützt nur die Reviewer-Checkliste. Mit explizitem Output-Hint + `--apply` endet der Start mit Exit `2`; klassifiziert die Triage einen Output-Workflow, wird Apply mit Evidence geräumt. Wegen des Katalog-Bumps auf v3 fallen v2-Checkpoints fail-closed (`StateError` beim Resume), ebenso Checkpoints hinter der Triage-Stage ohne gespeicherte Klassifikation — betroffene Läufe müssen neu gestartet werden.
 
 Exit-Code `0` nur wenn das letzte Gate `passed` ist, `factory.review.passed` existiert **und** ein etwaiges `--apply` ohne Fehler durchlief. `output`-Strategien (`research-only`, `test-only`) enden erfolgreich mit `0`, ohne Merge-Versprechen (`Merge allowed: no`). `unavailable`, Reject, `needs_human`, Timeout, Crash und ein schon grüner Tester enden mit `1` und `Merge allowed: no`. Exit-Code `2` bedeutet: Vertragsfehler vor dem Start (ungültige `factory.toml`, Stack-Marker ohne Vertrag, fehlende Gate-Binary) — der Lauf startet gar nicht erst.
 
@@ -423,10 +461,10 @@ Die CLI-Flags des Orchestrators stehen unter [Flags](#flags); diese Tabelle list
 | `FACTORY_MODEL_<ROLE>` | `FACTORY_MODEL` | Optional pro Rolle (`RESEARCHER`, `PLANNER`, `TESTER`, `BUILDER`, `REVIEWER`); Fallback ist `FACTORY_MODEL` |
 | `FACTORY_MODELS` | `./models.toml` | Pfad zur Modell-Routing-Datei (siehe `models.example.toml`); ohne Datei bleibt die `.env`-Konfiguration maßgeblich |
 | `FACTORY_EFFORT` / `FACTORY_EFFORT_<ROLE>` | — (SDK-Default) | Denkbudget pro Stufe oder pro Rolle (`low`\|`medium`\|`high`\|`xhigh`\|`max`); TOML-`effort` schlägt `FACTORY_EFFORT`, Rolle schlägt beides |
-| `FACTORY_MAX_TURNS` | `20` | Schritt-Limit pro Stufe (`--max-turns`); Untergrenze der Rollen-Fußböden researcher 30 / planner 20 / tester 20 / reviewer 12 — ein höherer Wert budgetiert jede Stufe, der Builder bekommt exakt den Wert |
-| `FACTORY_TIMEOUT_SECONDS` | `600` | Prozess-Timeout pro Stufe (`--timeout`); Kill der Prozessgruppe |
+| `FACTORY_MAX_TURNS` | _(leer)_ | Schritt-Limit pro Stufe (`--max-turns`); ohne Wert leitet die Triage-Klassifikation die Budgets ab, gesetzte Werte wirken als Untergrenze der Rollen-Fußböden (triage 12 / researcher 30 / planner 20 / tester 20 / reviewer 12 in `standard`) |
+| `FACTORY_TIMEOUT_SECONDS` | _(leer)_ | Prozess-Timeout pro Stufe (`--timeout`); ohne Wert Faktor der Aufwand-Klasse (0,5×/1×/1,5× von 600 s); Kill der Prozessgruppe |
 | `FACTORY_RUN_LAUNCHER` | `subprocess` | `queue`: UI publiziert nur, ein separater Worker (`mise run worker`) führt aus. Von `mise run ui:queue` gesetzt |
-| `FACTORY_MAX_REPAIRS` | `2` | Extra Builder+Gate-Versuche nach Gate-Reject (`--max-repairs`) |
+| `FACTORY_MAX_REPAIRS` | _(leer)_ | Extra Builder+Gate-Versuche nach Gate-Reject (`--max-repairs`); ohne Wert aus der Aufwand-Klasse (1/2/3) |
 | `FACTORY_WORKTREE_ROOT` | `.factory-worktrees/` | Ablage der Worktrees (`--worktree-root`) |
 | `FACTORY_SANDBOX` | `process` | `docker` nur für den eingefrorenen Testbefehl (Docker nötig). |
 | `FACTORY_SANDBOX_IMAGE` | `python:3.11-slim` | Image für den Test-Container. |

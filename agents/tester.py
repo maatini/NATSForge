@@ -48,6 +48,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--write-root", action="append", required=True)
     parser.add_argument("--mutable-existing", action="append", default=None)
     parser.add_argument("--test-command", action="append", default=None)
+    parser.add_argument("--triage", default=None)
+    parser.add_argument("--architecture", default=None)
+    parser.add_argument("--effort", default=None)
     return parser.parse_args(argv)
 
 
@@ -100,6 +103,9 @@ async def run_tester(args: argparse.Namespace) -> int:
     ticket_text = Path(args.ticket).read_text()
     plan_text = Path(args.plan).read_text() if args.plan else ""
     research_text = Path(args.research).read_text() if args.research else ""
+    triage_text = Path(args.triage).read_text() if getattr(args, "triage", None) else ""
+    effort = getattr(args, "effort", None) or agent_effort("tester")
+    arch_shape = getattr(args, "architecture", None) or ""
     nc, js = await connect_js(args.nats_url)
     task_id = args.task_id
     model = agent_model("tester")
@@ -127,6 +133,14 @@ async def run_tester(args: argparse.Namespace) -> int:
             research_text,
             max_chars=FENCE_CAPS["untrusted_research"],
         )
+    if triage_text:
+        prompt += fenced_block(
+            "untrusted_triage",
+            triage_text,
+            max_chars=FENCE_CAPS["untrusted_research"],
+        )
+    elif arch_shape:
+        prompt += f"\nArchitecture shape decided by triage: {arch_shape}\n"
     if args.test_command:
         command = " ".join(args.test_command)
         prompt += (
@@ -153,7 +167,7 @@ async def run_tester(args: argparse.Namespace) -> int:
                     "pid": os.getpid(),
                     "model": model,
                     "provider": agent_provider_name("tester"),
-                    "effort": agent_effort("tester"),
+                    "effort": effort,
                     "promptHash": prompt_hash(system_prompt, prompt),
                 },
             ),
@@ -171,7 +185,7 @@ async def run_tester(args: argparse.Namespace) -> int:
             hooks=make_hooks(js, task_id, AGENT_TESTER, worktree=worktree, policy=policy),
             model=model,
             fallback_model=agent_fallback_model("tester"),
-            effort=agent_effort("tester"),
+            effort=effort,
             env=agent_sdk_env("tester"),
             setting_sources=[],
         )

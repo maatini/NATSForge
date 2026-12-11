@@ -263,6 +263,11 @@ def render_event(
     if event_type == SUBJECTS["factory.review.rejected"]:
         return _verdict_line("Review rejected", payload, tone="fail", kind="review")
 
+    if event_type == SUBJECTS["factory.triage.assessed"]:
+        return _triage_assessed_line(
+            payload, worktree=worktree, sidecar_dir=sidecar_dir
+        )
+
     if event_type == SUBJECTS["factory.triage.decided"]:
         return _triage_line(payload, rejected=False)
 
@@ -339,6 +344,9 @@ def render_event(
         timeout = payload.get("timeout")
         if isinstance(timeout, int):
             bits.append(f"timeout {timeout}s")
+        research_mode = str(payload.get("researchMode") or "")
+        if research_mode:
+            bits.append(f"research {research_mode}")
         if payload.get("researcher"):
             bits.append("researcher")
         repair_reason = str(payload.get("repairReason") or "")
@@ -401,6 +409,42 @@ def render_event(
     )
 
 
+def _classification_chips(source: dict[str, Any]) -> list[str]:
+    """Display chips for the classification keys a payload carries."""
+    chips: list[str] = []
+    for key in ("workIntent", "artifactType", "effortClass", "architectureShape"):
+        value = source.get(key)
+        if value is not None and str(value):
+            chips.append(f"{key} {value}")
+    if source.get("needsResearch") is not None:
+        chips.append(
+            "needs research" if source.get("needsResearch") else "no research"
+        )
+    return chips
+
+
+def _triage_assessed_line(
+    payload: dict[str, Any], *, worktree: str | None, sidecar_dir: str | None
+) -> EventLine:
+    bits = ["Triage assessed"]
+    short = _path(str(payload.get("path") or ""), worktree=worktree, sidecar_dir=sidecar_dir)
+    if short:
+        bits.append(short)
+    chars = payload.get("chars")
+    if isinstance(chars, int):
+        bits.append(f"{format_count(chars)} chars")
+    digest = str(payload.get("sha256") or "")
+    if digest:
+        bits.append(f"sha {digest[:8]}")
+    return EventLine(
+        kind="triage",
+        text=" · ".join(bits),
+        detail=str(payload.get("path") or ""),
+        tone="ok",
+        chips=tuple(_classification_chips(payload)),
+    )
+
+
 def _triage_line(payload: dict[str, Any], *, rejected: bool) -> EventLine:
     """One sentence for a triage decision (spec §6).
 
@@ -440,12 +484,26 @@ def _triage_line(payload: dict[str, Any], *, rejected: bool) -> EventLine:
         chips.append(strategy)
     if reason_code:
         chips.append(reason_code)
+    classification = payload.get("classification")
+    if isinstance(classification, dict):
+        for key in ("effortClass", "architectureShape", "scope", "risk"):
+            value = classification.get(key)
+            if value is not None and str(value):
+                bits.append(f"{key} {value}")
+                chips.append(f"{key} {value}")
+        chips.extend(_classification_chips(classification))
+    elif rejected:
+        for key in ("effortClass", "architectureShape"):
+            value = payload.get(key)
+            if value is not None and str(value):
+                bits.append(f"{key} {value}")
+                chips.append(f"{key} {value}")
     return EventLine(
         kind="triage",
         text=" · ".join(bits),
         detail=reason,
         tone=tone,
-        chips=tuple(chips),
+        chips=tuple(dict.fromkeys(chips)),
     )
 
 
@@ -517,6 +575,7 @@ _SCOPE_LABEL = {
 
 _INPUT_LABEL = {
     "ticket": "Ticket",
+    "classification": "Classification",
     "plan": "Plan",
     "research": "Research",
     "repair": "Repair reason",
@@ -761,8 +820,10 @@ def _completion_detail(flow: Flow) -> str:
     # runs (and unknown ids) keep the full ROLE_ORDER scan.
     expected_roles = catalog_roles if catalog_roles is not None else ROLE_ORDER
     for role in expected_roles:
-        if role == "researcher":
-            continue  # optional stage; absence says nothing about the run
+        if role in {"researcher", "triage"}:
+            # Optional stages: their absence says nothing about the run.
+            # The triage card appears only when the run actually triaged.
+            continue
         role_runs = [run for number, run in numbered if run.role == role]
         if not role_runs:
             skipped.append(f"{role_label(role)}: not started.")
@@ -811,7 +872,15 @@ def _step_state(status: str) -> tuple[str, str]:
 
 
 # Stepper roles derive from the strategy catalog stages.
-_FULL_STEP_ROLES = ("researcher", "planner", "tester", "builder", "gate", "reviewer")
+_FULL_STEP_ROLES = (
+    "triage",
+    "researcher",
+    "planner",
+    "tester",
+    "builder",
+    "gate",
+    "reviewer",
+)
 
 
 def _stepper(flow: Flow, cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -866,7 +935,7 @@ def _stepper(flow: Flow, cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
         allow_apply = True
     for role in role_order:
         card = by_role.get(role)
-        if role == "researcher" and card is None:
+        if card is None and role in {"researcher", "triage"}:
             continue
         add(_ROLE_LABEL[role], card, str(card["status"]) if card else "pending")
     needs_human_step = outcome.review == "needs_human" or "human" in by_role
@@ -1083,6 +1152,7 @@ def flow_view(flow: Flow, *, now: datetime | None = None) -> dict[str, Any]:
         "triage_reason_code": (
             flow.outcome.triage_reason_code or context.triage_reason_code or ""
         ),
+        "classification": flow.outcome.classification or context.classification or {},
         "human": flow.outcome.human,
         "human_label": {
             "missing": "pending",

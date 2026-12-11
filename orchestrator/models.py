@@ -40,7 +40,7 @@ from typing import Literal
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
 EFFORT_LEVELS: tuple[str, ...] = ("low", "medium", "high", "xhigh", "max")
 
-LLM_ROLES = ("researcher", "planner", "tester", "builder", "reviewer")
+LLM_ROLES = ("triage", "researcher", "planner", "tester", "builder", "reviewer")
 
 
 class ModelConfigError(ValueError):

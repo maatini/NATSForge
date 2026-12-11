@@ -36,6 +36,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--repair-reason", default=None)
     parser.add_argument("--write-root", action="append", default=None)
     parser.add_argument("--test-command", action="append", default=None)
+    parser.add_argument("--triage", default=None)
+    parser.add_argument("--architecture", default=None)
+    parser.add_argument("--effort", default=None)
     return parser.parse_args(argv)
 
 

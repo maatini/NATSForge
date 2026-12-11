@@ -14,13 +14,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-CATALOG_VERSION = 2
+CATALOG_VERSION = 3
 
 # Stage vocabulary shared with orchestrator.pipeline.STAGES (re-exported
 # from there). Kept here so the catalog can validate itself at import
 # time without a circular import; a test pins the two tuples together.
+# ``triage`` (catalog v3) is the autonomous-classification stage: every
+# executable strategy starts there, before research/plan.
 STAGES: tuple[str, ...] = (
     "created",
+    "triage",
     "research",
     "plan",
     "test",
@@ -79,7 +82,7 @@ class Strategy:
 CATALOG: dict[str, Strategy] = {
     "implement": Strategy(
         id="implement",
-        stages=("plan", "test", "build_gate", "review", "sealed"),
+        stages=("triage", "plan", "test", "build_gate", "review", "sealed"),
         gate_mode="tester-red",
         terminal="merge",
         allow_researcher=True,
@@ -88,7 +91,7 @@ CATALOG: dict[str, Strategy] = {
     ),
     "research-only": Strategy(
         id="research-only",
-        stages=("research", "plan"),
+        stages=("triage", "research", "plan"),
         gate_mode="none",
         terminal="output",
         allow_researcher=True,
@@ -97,7 +100,7 @@ CATALOG: dict[str, Strategy] = {
     ),
     "docs": Strategy(
         id="docs",
-        stages=("plan", "build_gate", "review", "sealed"),
+        stages=("triage", "plan", "build_gate", "review", "sealed"),
         gate_mode="contract",
         terminal="merge",
         allow_researcher=True,
@@ -106,7 +109,7 @@ CATALOG: dict[str, Strategy] = {
     ),
     "refactor": Strategy(
         id="refactor",
-        stages=("plan", "build_gate", "review", "sealed"),
+        stages=("triage", "plan", "build_gate", "review", "sealed"),
         gate_mode="baseline",
         terminal="merge",
         allow_researcher=True,
@@ -115,7 +118,7 @@ CATALOG: dict[str, Strategy] = {
     ),
     "test-only": Strategy(
         id="test-only",
-        stages=("plan", "test"),
+        stages=("triage", "plan", "test"),
         gate_mode="none",
         terminal="output",
         allow_researcher=True,
@@ -133,8 +136,13 @@ CATALOG: dict[str, Strategy] = {
     ),
 }
 
-# The operator may also pass "auto" (deterministic triage decides).
+# The operator may also pass "auto" (the triage agent classifies).
 HINT_IDS = ("auto", *CATALOG)
+
+# Researcher automation (catalog v3): ``auto`` follows the triage
+# record's needsResearch, ``on`` always runs the researcher, ``off``
+# suppresses it except for the research-only workflow.
+RESEARCH_MODES = ("auto", "on", "off")
 
 
 class UnknownStrategyError(ValueError):

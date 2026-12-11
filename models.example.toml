@@ -42,6 +42,13 @@ api_key_env = "DEEPSEEK_API_KEY"
 # low | medium | high | xhigh | max (omit for the SDK default).
 # Deeper roles (builder, reviewer) earn more than cheap ones (researcher).
 
+[roles.triage]
+provider = "openrouter"
+model = "meta/muse-ember-1.1:free"
+effort = "medium"
+fallback_provider = "deepseek"
+fallback_model = "deepseek-flash"
+
 [roles.researcher]
 provider = "openrouter"
 model = "meta/muse-ember-1.1:free"

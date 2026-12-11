@@ -25,7 +25,7 @@ from typing import Any
 
 from events.schema import SUBJECTS
 
-ROLE_ORDER = ("researcher", "planner", "tester", "builder", "gate", "reviewer")
+ROLE_ORDER = ("triage", "researcher", "planner", "tester", "builder", "gate", "reviewer")
 
 
 @dataclass(frozen=True)
@@ -106,6 +106,10 @@ class RunContext:
     strategy_hint: str | None = None
     triage_outcome: str | None = None
     triage_reason_code: str | None = None
+    # Catalog-v3 classification summary (triage agent): a flat dict of the
+    # scalar classification keys, read defensively from the event payloads.
+    # None until a triage.assessed/decided/completed event carries one.
+    classification: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -122,6 +126,9 @@ class Outcome:
     strategy_id: str | None = None
     triage_outcome: str | None = None
     triage_reason_code: str | None = None
+    # Same classification summary as RunContext, mirrored from the terminal
+    # event when it carries one.
+    classification: dict[str, Any] | None = None
 
 
 @dataclass
@@ -358,6 +365,8 @@ def build_flow(events: list[dict[str, Any]], *, worktree_root: Path | None = Non
     outcome_strategy_id: str | None = None
     outcome_triage_outcome: str | None = None
     outcome_triage_reason_code: str | None = None
+    classification: dict[str, Any] | None = None
+    outcome_classification: dict[str, Any] | None = None
 
     runs: list[StageRun] = []
     open_runs: dict[str, StageRun] = {}
@@ -370,6 +379,33 @@ def build_flow(events: list[dict[str, Any]], *, worktree_root: Path | None = Non
         if worktree_root is not None and task_id
         else None
     )
+
+    def classification_of(payload: dict[str, Any]) -> dict[str, Any] | None:
+        """Flat classification projection of one payload, or None.
+
+        ``triage.decided``/``task.completed`` carry a nested
+        ``classification`` dict; ``triage.assessed`` carries the same keys
+        flat. Only values the payload actually carries are copied —
+        running statuses stay unknown instead of guessed.
+        """
+        raw = payload.get("classification")
+        source = raw if isinstance(raw, dict) else payload
+        keys = (
+            "workIntent",
+            "artifactType",
+            "scope",
+            "risk",
+            "confidence",
+            "effortClass",
+            "needsResearch",
+            "architectureShape",
+            "architectureLayout",
+            "architectureOrganization",
+        )
+        projected = {key: source[key] for key in keys if source.get(key) is not None}
+        if not projected and isinstance(raw, dict):
+            return {str(key): value for key, value in raw.items() if value is not None}
+        return projected or None
 
     def inputs_for(role: str, *, repair: str | None) -> list[StageInput]:
         ticket = StageInput(kind="ticket", path=ticket_path)
@@ -388,6 +424,8 @@ def build_flow(events: list[dict[str, Any]], *, worktree_root: Path | None = Non
             if worktree
             else [StageInput(kind="evidence")]
         )
+        if role == "triage":
+            return [ticket]
         if role == "researcher":
             return [ticket]
         if role == "planner":
@@ -494,6 +532,43 @@ def build_flow(events: list[dict[str, Any]], *, worktree_root: Path | None = Non
             runs.append(run)
             last_runs["triage"] = run
 
+        elif event_type == SUBJECTS["factory.triage.assessed"]:
+            # Catalog v3: the triage agent published its classification.
+            # The assembled summary lands on the context; the event joins
+            # the triage card an agent.started opened, or opens one when
+            # the agent published no started event.
+            assessed = classification_of(payload)
+            if assessed:
+                classification = assessed
+            run_lookup = open_runs.get("triage") or last_runs.get("triage")
+            if run_lookup is None:
+                run = StageRun(
+                    role="triage",
+                    attempt=1,
+                    source="agent",
+                    status="ok",
+                    started_at=timestamp,
+                    finished_at=timestamp,
+                    duration_s=0.0,
+                    inputs=inputs_for("triage", repair=None),
+                )
+                runs.append(run)
+                open_runs["triage"] = run
+                last_runs["triage"] = run
+            else:
+                run = run_lookup
+            run.events.append(event)
+            if payload.get("path"):
+                chars = payload.get("chars")
+                run.outputs.append(
+                    StageInput(
+                        kind="classification",
+                        path=str(payload["path"]) or None,
+                        chars=int(chars) if isinstance(chars, int) else None,
+                        event_index=index,
+                    )
+                )
+
         elif event_type == SUBJECTS["factory.triage.decided"]:
             # Planner adoption / escalation (spec §5). Only terminal
             # outcomes (reject/needs_human) get a stage card; a plain
@@ -507,6 +582,9 @@ def build_flow(events: list[dict[str, Any]], *, worktree_root: Path | None = Non
                 triage_outcome = decided_outcome
             if decided_reason_code:
                 triage_reason_code = decided_reason_code
+            decided_classification = classification_of(payload)
+            if decided_classification:
+                classification = decided_classification
             if decided_outcome in {"reject", "needs_human"}:
                 status = "rejected" if decided_outcome == "reject" else "needs_human"
                 run = StageRun(
@@ -757,6 +835,15 @@ def build_flow(events: list[dict[str, Any]], *, worktree_root: Path | None = Non
             outcome_strategy_id = str(payload.get("strategyId") or "") or None
             outcome_triage_outcome = str(payload.get("triageOutcome") or "") or None
             outcome_triage_reason_code = str(payload.get("reasonCode") or "") or None
+            completed_classification = classification_of(payload)
+            if completed_classification:
+                outcome_classification = completed_classification
+            elif payload.get("effortClass") or payload.get("architectureShape"):
+                outcome_classification = {
+                    key: payload[key]
+                    for key in ("effortClass", "architectureShape")
+                    if payload.get(key) is not None
+                }
             for run in list(open_runs.values()):
                 finish(run, "incomplete", timestamp)
 
@@ -785,6 +872,7 @@ def build_flow(events: list[dict[str, Any]], *, worktree_root: Path | None = Non
         strategy_id=outcome_strategy_id,
         triage_outcome=outcome_triage_outcome or triage_outcome,
         triage_reason_code=outcome_triage_reason_code or triage_reason_code,
+        classification=outcome_classification or classification,
     )
     context = RunContext(
         ticket_path=ticket_path,
@@ -797,6 +885,7 @@ def build_flow(events: list[dict[str, Any]], *, worktree_root: Path | None = Non
         strategy_hint=strategy_hint,
         triage_outcome=triage_outcome,
         triage_reason_code=triage_reason_code,
+        classification=classification,
     )
     return Flow(
         context=context,

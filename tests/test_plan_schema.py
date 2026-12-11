@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import pytest
+
 from agents.builder import BUILDER_SYSTEM
 from agents.plan_schema import (
     REQUIRED_SECTIONS,
     format_plan_schema_reason,
+    strategy_line,
+    task_class_line,
     validate_plan,
 )
 from agents.planner import PLANNER_SYSTEM
@@ -13,7 +17,8 @@ from agents.planner import PLANNER_SYSTEM
 VALID_PLAN = """# Plan
 
 ## Task type
-strategy: implement
+task_class: existing-change
+architecture: existing-tree
 function — a single helper in an existing module.
 
 ## Architecture
@@ -67,6 +72,78 @@ def test_reason_lists_errors():
     assert reason == "invalid plan schema: missing Layers, empty Simplicity"
 
 
+def test_task_class_line_extraction():
+    line = task_class_line(VALID_PLAN)
+    assert line.task_class == "existing-change"
+    assert line.architecture == "existing-tree"
+
+
+def test_missing_task_class_or_architecture_line_is_a_plan_schema_error():
+    text = VALID_PLAN.replace(
+        "task_class: existing-change\narchitecture: existing-tree\n",
+        "function — a single helper in an existing module.\n",
+    )
+    errors = validate_plan(text)
+    assert "missing task_class line" in errors
+    assert "missing architecture line" in errors
+    assert task_class_line(text).task_class is None
+    assert task_class_line(text).architecture is None
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_task_class", "expected_architecture"),
+    [
+        (
+            VALID_PLAN.replace(
+                "task_class: existing-change", "Task_Class: Existing-Change"
+            ),
+            "existing-change",
+            "existing-tree",
+        ),
+        (
+            VALID_PLAN.replace(
+                "architecture: existing-tree", "Architecture: Modular-Monolith"
+            ),
+            "existing-change",
+            "modular-monolith",
+        ),
+    ],
+)
+def test_task_class_line_is_case_insensitive(
+    text: str, expected_task_class: str, expected_architecture: str
+):
+    line = task_class_line(text)
+    assert line.task_class == expected_task_class
+    assert line.architecture == expected_architecture
+    assert validate_plan(text) == []
+
+
+def test_unknown_task_class_is_a_plan_schema_error():
+    text = VALID_PLAN.replace(
+        "task_class: existing-change", "task_class: banana-change"
+    )
+    assert "unknown task_class: banana-change" in validate_plan(text)
+
+
+def test_unknown_architecture_is_a_plan_schema_error():
+    text = VALID_PLAN.replace(
+        "architecture: existing-tree", "architecture: banana-shape"
+    )
+    assert "unknown architecture: banana-shape" in validate_plan(text)
+
+
+def test_strategy_line_stays_available_for_compat():
+    # Catalog v3 supersedes the strategy line with task_class/architecture,
+    # but strategy_line remains exported for legacy callers and tests.
+    text = VALID_PLAN.replace(
+        "task_class: existing-change\narchitecture: existing-tree\n",
+        "strategy: reject reason_code: scope_too_large\n",
+    )
+    line = strategy_line(text)
+    assert line.strategy_id == "reject"
+    assert line.reason_code == "scope_too_large"
+
+
 def test_required_sections_are_stable():
     assert REQUIRED_SECTIONS == (
         "Task type",
@@ -98,21 +175,24 @@ def test_planner_prompt_sections_match_schema_exactly():
 
 
 def test_planner_prompt_demands_task_type_and_defaults():
-    assert "modular monolith" in PLANNER_SYSTEM.lower()
+    assert "existing-tree" in PLANNER_SYSTEM.lower()
     assert "web-app" in PLANNER_SYSTEM.lower() or "web app" in PLANNER_SYSTEM.lower()
     assert "YAGNI" in PLANNER_SYSTEM or "simplicity" in PLANNER_SYSTEM.lower()
 
 
-def test_planner_prompt_names_every_strategy_and_reason_code():
-    # Prompt/catalog sync: every catalog id and every planner reason code
-    # must appear in PLANNER_SYSTEM, so prompt and closed catalog cannot
-    # drift apart unnoticed.
-    from orchestrator.strategies import CATALOG, PLANNER_REASON_CODES
+def test_planner_prompt_echoes_triage_classification():
+    # Catalog v3: the planner no longer chooses the workflow. The prompt
+    # must demand the triage echo (task_class/architecture) and name the
+    # closed enums so prompt and schema cannot drift apart unnoticed.
+    from orchestrator.classification import ARCH_SHAPES, ARTIFACT_TYPES
 
-    for strategy_id in CATALOG:
-        assert strategy_id in PLANNER_SYSTEM, strategy_id
-    for code in PLANNER_REASON_CODES:
-        assert code in PLANNER_SYSTEM, code
+    assert "task_class:" in PLANNER_SYSTEM
+    assert "architecture:" in PLANNER_SYSTEM
+    assert "triage" in PLANNER_SYSTEM.lower()
+    for artifact_type in ARTIFACT_TYPES:
+        assert artifact_type in PLANNER_SYSTEM, artifact_type
+    for shape in ARCH_SHAPES:
+        assert shape in PLANNER_SYSTEM, shape
 
 
 def test_builder_prompt_follows_plan_shape():

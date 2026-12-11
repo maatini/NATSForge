@@ -24,6 +24,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--nats-url", required=True)
     parser.add_argument("--max-turns", type=int, default=20)
     parser.add_argument("--output", required=True)
+    parser.add_argument("--effort", default=None)
     return parser.parse_args(argv)
 
 

@@ -1,16 +1,16 @@
-"""Deterministic triage (layer 1) and planner confirmation (layer 2)."""
+"""Deterministic triage (layer 0) and autonomous classification (layer 1)."""
 
 from __future__ import annotations
 
+import json
 import shutil
 import sys
 from pathlib import Path
 
 import pytest
 
-from agents.plan_schema import strategy_line, validate_plan
+from agents.plan_schema import strategy_line, task_class_line, validate_plan
 from events.schema import SUBJECTS
-from orchestrator.main import run_pipeline
 from orchestrator.nats_client import connect_js, replay_task_events
 from orchestrator.pipeline import Pipeline
 from orchestrator.target_contract import triage
@@ -22,8 +22,14 @@ FAKE_BUILDER = ROOT / "tests" / "fakes" / "fake_builder.py"
 FAKE_VERIFIER = ROOT / "tests" / "fakes" / "fake_verifier.py"
 FAKE_REVIEWER = ROOT / "tests" / "fakes" / "fake_reviewer.py"
 FAKE_RESEARCHER = ROOT / "tests" / "fakes" / "fake_researcher.py"
+FAKE_TRIAGE = ROOT / "tests" / "fakes" / "fake_triage.py"
 SAMPLE_TICKET = ROOT / "examples" / "sample_ticket.md"
 SAMPLE_TARGET = ROOT / "examples" / "target"
+
+# run_pipeline (orchestrator.main) still lacks triage_agent/research_mode
+# passthrough; the Pipeline class accepts both. Tests that need them use
+# _run_pipeline_kwargs(), which routes via Pipeline until main lands them.
+_MAIN_PASSTHROUGH = {"triage_agent", "research_mode"}
 
 
 def _fakes(**overrides) -> dict:
@@ -34,10 +40,35 @@ def _fakes(**overrides) -> dict:
         verifier=str(FAKE_VERIFIER),
         reviewer=str(FAKE_REVIEWER),
         researcher=None,
+        triage_agent=str(FAKE_TRIAGE),
         max_repairs=2,
     )
     params.update(overrides)
     return params
+
+
+async def _run(nats_url: str, tmp_path: Path, task_id: str, **kwargs):
+    """Run a pipeline with fake agents, tolerating main.py lag.
+
+    triage_agent / research_mode live only on Pipeline today (parent is
+    adding them to run_pipeline); they are routed through Pipeline while
+    run_pipeline would reject them as unknown kwargs.
+    """
+    merged = {**_fakes(), **kwargs}
+    extra = {k: merged.pop(k) for k in list(merged) if k in _MAIN_PASSTHROUGH}
+    merged.setdefault("cleanup", True)
+    merged.setdefault("max_turns", 5)
+    merged.setdefault("timeout", 30)
+    merged.setdefault("worktree_root", tmp_path / "wt")
+    merged.setdefault("ticket", SAMPLE_TICKET)
+    merged.setdefault("repo", tmp_path / "target")
+    pipeline = Pipeline(
+        nats_url=nats_url,
+        task_id=task_id,
+        **merged,
+        **extra,
+    )
+    return await pipeline.execute()
 
 
 def _copy_target(tmp_path: Path) -> Path:
@@ -183,14 +214,14 @@ def test_apply_with_research_hint_is_a_usage_error(tmp_path: Path):
         )
 
 
-# -- planner strategy line ---------------------------------------------------
+# -- plan schema v3: task_class / architecture echo ---------------------------
 
 
-def _plan_with(strategy_line_text: str) -> str:
+def _plan_with(task_lines: str) -> str:
     return f"""# Plan
 
 ## Task type
-{strategy_line_text}
+{task_lines}
 function — a single helper.
 
 ## Architecture
@@ -208,37 +239,61 @@ No extras.
 
 
 @pytest.mark.parametrize(
-    ("text", "expected_id", "expected_code"),
+    ("text", "expected_class", "expected_arch"),
     [
-        ("strategy: implement\n", "implement", None),
-        ("strategy: docs\n", "docs", None),
-        ("strategy: research-only\n", "research-only", None),
-        ("strategy: reject reason_code: scope_too_large\n", "reject", "scope_too_large"),
-        ("Strategy: Implement\n", "implement", None),
+        (
+            "task_class: existing-change\narchitecture: existing-tree\n",
+            "existing-change",
+            "existing-tree",
+        ),
+        (
+            "task_class: function\narchitecture: modular-monolith\n",
+            "function",
+            "modular-monolith",
+        ),
+        (
+            "Task_Class: Existing-Change\nArchitecture: Existing-Tree\n",
+            "existing-change",
+            "existing-tree",
+        ),
     ],
 )
-def test_strategy_line_extraction(text: str, expected_id: str, expected_code):
-    line = strategy_line(_plan_with(text))
-    assert line.strategy_id == expected_id
-    assert line.reason_code == expected_code
+def test_task_class_line_extraction(text: str, expected_class: str, expected_arch: str):
+    line = task_class_line(_plan_with(text))
+    assert line.task_class == expected_class
+    assert line.architecture == expected_arch
+    assert validate_plan(_plan_with(text)) == []
 
 
-def test_missing_strategy_line_is_a_plan_schema_error():
+def test_missing_task_class_line_is_a_plan_schema_error():
     text = _plan_with("function — a single helper.\n")
-    assert "missing strategy line" in validate_plan(text)
+    errors = validate_plan(text)
+    assert "missing task_class line" in errors
+    assert "missing architecture line" in errors
 
 
-def test_unknown_strategy_line_is_a_plan_schema_error():
-    text = _plan_with("strategy: banana\nfunction — a single helper.\n")
-    assert "unknown strategy: banana" in validate_plan(text)
+def test_unknown_task_class_is_a_plan_schema_error():
+    text = _plan_with(
+        "task_class: banana-change\narchitecture: existing-tree\n"
+    )
+    assert "unknown task_class: banana-change" in validate_plan(text)
 
 
-def test_unknown_reason_code_is_dropped_not_fatal():
-    text = _plan_with("strategy: reject reason_code: banana\nfunction — x.\n")
+def test_unknown_architecture_line_is_a_plan_schema_error():
+    text = _plan_with(
+        "task_class: existing-change\narchitecture: banana-shape\n"
+    )
+    assert "unknown architecture: banana-shape" in validate_plan(text)
+
+
+def test_strategy_line_stays_extracted_for_compat():
+    # strategy_line remains exported for legacy callers even though the
+    # planner no longer emits a strategy line (catalog v3).
+    text = _plan_with("strategy: reject reason_code: scope_too_large\n")
     line = strategy_line(text)
     assert line.strategy_id == "reject"
-    assert line.reason_code is None
-    assert validate_plan(text) == []
+    assert line.reason_code == "scope_too_large"
+    assert line.reason_code == "scope_too_large"
 
 
 # -- pipeline integration with fakes -----------------------------------------
@@ -253,25 +308,19 @@ async def _events(nats_url: str, task_id: str) -> list[dict]:
 
 
 async def test_research_only_ends_after_plan_with_output_artifacts(
-    nats_url: str, tmp_path: Path
+    nats_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     repo = _copy_target(tmp_path)
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
+    monkeypatch.setenv("FAKE_TRIAGE_WORK_INTENT", "research-only")
+    monkeypatch.setenv("FAKE_TRIAGE_NEEDS_RESEARCH", "1")
+    monkeypatch.setenv("FAKE_TRIAGE_RESEARCH_REASON", "open question")
+    result = await _run(
+        nats_url,
+        tmp_path,
+        "triage-research-1",
         repo=repo,
-        nats_url=nats_url,
-        worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
-        cleanup=True,
-        task_id="triage-research-1",
         strategy="research-only",
-        researcher=str(FAKE_RESEARCHER),
-        **{
-            k: v
-            for k, v in _fakes().items()
-            if k not in ("researcher",)
-        },
+        **_fakes(researcher=str(FAKE_RESEARCHER)),
     )
     assert result.exit_code == 0
     assert result.strategy_id == "research-only"
@@ -301,17 +350,8 @@ async def test_docs_skips_tester_and_gate_without_lock(
     (repo / "tests" / "test_utils.py").write_text(
         "from utils import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n"
     )
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
-        repo=repo,
-        nats_url=nats_url,
-        worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
-        cleanup=True,
-        task_id="triage-docs-1",
-        strategy="docs",
-        **_fakes(),
+    result = await _run(
+        nats_url, tmp_path, "triage-docs-1", repo=repo, strategy="docs", **_fakes()
     )
     assert result.exit_code == 0
     assert result.strategy_id == "docs"
@@ -335,17 +375,7 @@ async def test_deterministic_reject_publishes_three_event_chain(
 ):
     repo = _copy_target(tmp_path)
     (repo / "go.mod").write_text("module example.com/x\n")
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
-        repo=repo,
-        nats_url=nats_url,
-        worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
-        cleanup=True,
-        task_id="triage-reject-1",
-        **_fakes(),
-    )
+    result = await _run(nats_url, tmp_path, "triage-reject-1", repo=repo, **_fakes())
     assert result.exit_code == 1
     assert result.strategy_id == "reject"
     assert result.triage_reason_code == "missing_contract"
@@ -358,7 +388,7 @@ async def test_deterministic_reject_publishes_three_event_chain(
     ]
     created = events[0]["payload"]
     assert created["strategyId"] == "reject"
-    assert created["strategyCatalogVersion"] == 2
+    assert created["strategyCatalogVersion"] == 3
     assert created["strategyHint"] == "auto"
     assert created["triageOutcome"] == "reject"
     assert created["triageReasonCode"] == "missing_contract"
@@ -380,16 +410,8 @@ async def test_needs_human_triage_surfaces_awaiting_human(
     (repo / "pyproject.toml").write_text("[project]\nname = 'x'\n")
     ticket = tmp_path / "go-ticket.md"
     ticket.write_text("# Space Invaders\nImplementierung mit Go + HTMX\n")
-    result = await run_pipeline(
-        ticket=ticket,
-        repo=repo,
-        nats_url=nats_url,
-        worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
-        cleanup=True,
-        task_id="triage-human-1",
-        **_fakes(),
+    result = await _run(
+        nats_url, tmp_path, "triage-human-1", ticket=ticket, repo=repo, **_fakes()
     )
     assert result.exit_code == 1
     assert result.triage_outcome == "needs_human"
@@ -400,26 +422,18 @@ async def test_needs_human_triage_surfaces_awaiting_human(
     assert completed["payload"].get("triageOutcome") == "needs_human"
 
 
-async def test_planner_adopts_docs_over_implement_default(
+async def test_triage_docs_intent_runs_docs_workflow(
     nats_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     repo = _copy_target(tmp_path)
-    # Adopted docs also needs an already-green declared command.
+    # Docs also needs an already-green declared command.
     (repo / "tests").mkdir(exist_ok=True)
     (repo / "tests" / "test_utils.py").write_text(
         "from utils import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n"
     )
-    monkeypatch.setenv("FAKE_PLAN_STRATEGY", "docs")
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
-        repo=repo,
-        nats_url=nats_url,
-        worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
-        cleanup=True,
-        task_id="triage-adopt-docs-1",
-        **_fakes(),
+    monkeypatch.setenv("FAKE_TRIAGE_WORK_INTENT", "docs")
+    result = await _run(
+        nats_url, tmp_path, "triage-adopt-docs-1", repo=repo, **_fakes()
     )
     assert result.exit_code == 0
     assert result.strategy_id == "docs"
@@ -428,8 +442,10 @@ async def test_planner_adopts_docs_over_implement_default(
         e for e in events if e["type"] == SUBJECTS["factory.triage.decided"]
     ]
     assert decided
-    assert decided[-1]["payload"]["source"] == "planner"
+    assert decided[-1]["payload"]["source"] == "triage-agent"
     assert decided[-1]["payload"]["strategyId"] == "docs"
+    classification = decided[-1]["payload"].get("classification") or {}
+    assert classification.get("workIntent") == "docs"
     tester_starts = [
         e
         for e in events
@@ -439,22 +455,14 @@ async def test_planner_adopts_docs_over_implement_default(
     assert tester_starts == []
 
 
-async def test_planner_reject_escalates_to_needs_human(
+async def test_triage_reject_intent_escalates_to_needs_human(
     nats_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     repo = _copy_target(tmp_path)
-    monkeypatch.setenv("FAKE_PLAN_STRATEGY", "reject")
-    monkeypatch.setenv("FAKE_PLAN_REASON_CODE", "scope_too_large")
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
-        repo=repo,
-        nats_url=nats_url,
-        worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
-        cleanup=True,
-        task_id="triage-planner-reject-1",
-        **_fakes(),
+    monkeypatch.setenv("FAKE_TRIAGE_WORK_INTENT", "reject")
+    monkeypatch.setenv("FAKE_TRIAGE_REASON_CODE", "scope_too_large")
+    result = await _run(
+        nats_url, tmp_path, "triage-planner-reject-1", repo=repo, **_fakes()
     )
     assert result.exit_code == 1
     assert result.triage_outcome == "needs_human"
@@ -469,30 +477,47 @@ async def test_planner_reject_escalates_to_needs_human(
     completed = [e for e in events if e["type"] == SUBJECTS["factory.task.completed"]][-1]
     assert completed["payload"].get("awaitingHuman") is True
     assert completed["payload"].get("triageOutcome") == "needs_human"
+    planner_starts = [
+        e
+        for e in events
+        if e["type"] == SUBJECTS["factory.agent.started"]
+        and e.get("payload", {}).get("role") == "planner"
+    ]
+    assert planner_starts == []
 
 
-async def test_operator_hint_wins_over_planner(
+async def test_operator_hint_wins_workflow_but_classification_persisted(
     nats_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     repo = _copy_target(tmp_path)
-    monkeypatch.setenv("FAKE_PLAN_STRATEGY", "docs")
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
+    monkeypatch.setenv("FAKE_TRIAGE_WORK_INTENT", "docs")
+    result = await _run(
+        nats_url,
+        tmp_path,
+        "triage-hint-wins-1",
         repo=repo,
-        nats_url=nats_url,
-        worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
-        cleanup=True,
-        task_id="triage-hint-wins-1",
+        cleanup=False,
         strategy="implement",
         **_fakes(),
     )
     assert result.exit_code == 0
     assert result.strategy_id == "implement"
     events = await _events(nats_url, result.task_id)
-    types = [e["type"] for e in events]
-    assert SUBJECTS["factory.triage.decided"] not in types
+    decided = [
+        e for e in events if e["type"] == SUBJECTS["factory.triage.decided"]
+    ]
+    assert decided
+    assert decided[-1]["payload"]["strategyId"] == "implement"
+    state_path = tmp_path / "wt" / "_meta" / "triage-hint-wins-1" / "state.json"
+    persisted = json.loads(state_path.read_text(encoding="utf-8"))
+    assert persisted["strategySource"] == "operator"
+    assert persisted["strategyId"] == "implement"
+    assert persisted["classification"]["workIntent"] == "docs"
+    # The event source mirrors the resolved strategySource: the explicit
+    # operator hint won the workflow, the classification is evidence.
+    assert decided[-1]["payload"]["source"] == "operator"
+    classification = decided[-1]["payload"].get("classification") or {}
+    assert classification.get("workIntent") == "docs"
     tester_starts = [
         e
         for e in events
@@ -518,15 +543,12 @@ async def test_refactor_runs_baseline_then_gate_with_lock(
 ):
     repo = _copy_target(tmp_path)
     _green_suite(repo)
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
+    result = await _run(
+        nats_url,
+        tmp_path,
+        "triage-refactor-1",
         repo=repo,
-        nats_url=nats_url,
-        worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
         cleanup=False,
-        task_id="triage-refactor-1",
         strategy="refactor",
         **_fakes(),
     )
@@ -558,15 +580,11 @@ async def test_refactor_red_baseline_rejects_before_builder(
     (repo / "tests" / "test_utils.py").write_text(
         "from utils import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n"
     )
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
+    result = await _run(
+        nats_url,
+        tmp_path,
+        "triage-refactor-red-1",
         repo=repo,
-        nats_url=nats_url,
-        worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
-        cleanup=True,
-        task_id="triage-refactor-red-1",
         strategy="refactor",
         **_fakes(),
     )
@@ -593,7 +611,7 @@ async def test_refactor_builder_touching_tests_trips_baseline_lock(
         "from pathlib import Path\n"
         "p = argparse.ArgumentParser()\n"
         "for flag in ('--task-id', '--worktree', '--ticket', '--nats-url', "
-        "'--plan', '--max-turns', '--strategy', '--repair-reason'):\n"
+        "'--plan', '--max-turns', '--strategy', '--repair-reason', '--triage', '--effort', '--architecture'):\n"
         "    p.add_argument(flag, default='x')\n"
         "p.add_argument('--research', default=None)\n"
         "p.add_argument('--write-root', action='append', default=None)\n"
@@ -606,15 +624,11 @@ async def test_refactor_builder_touching_tests_trips_baseline_lock(
         "print('weakened the suite')\n"
     )
 
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
+    result = await _run(
+        nats_url,
+        tmp_path,
+        "triage-refactor-lock-1",
         repo=repo,
-        nats_url=nats_url,
-        worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
-        cleanup=True,
-        task_id="triage-refactor-lock-1",
         strategy="refactor",
         **_fakes(builder=str(breaker)),
     )
@@ -632,15 +646,11 @@ async def test_refactor_builder_touching_tests_trips_baseline_lock(
 
 async def test_test_only_ends_after_tester_with_output(nats_url: str, tmp_path: Path):
     repo = _copy_target(tmp_path)
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
+    result = await _run(
+        nats_url,
+        tmp_path,
+        "triage-testonly-1",
         repo=repo,
-        nats_url=nats_url,
-        worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
-        cleanup=True,
-        task_id="triage-testonly-1",
         strategy="test-only",
         **_fakes(),
     )
@@ -680,21 +690,13 @@ def test_apply_with_test_only_hint_is_a_usage_error(tmp_path: Path):
         )
 
 
-async def test_planner_adopts_test_only_over_default(
+async def test_triage_test_only_intent_runs_test_only_workflow(
     nats_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     repo = _copy_target(tmp_path)
-    monkeypatch.setenv("FAKE_PLAN_STRATEGY", "test-only")
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
-        repo=repo,
-        nats_url=nats_url,
-        worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
-        cleanup=True,
-        task_id="triage-adopt-testonly-1",
-        **_fakes(),
+    monkeypatch.setenv("FAKE_TRIAGE_WORK_INTENT", "test-only")
+    result = await _run(
+        nats_url, tmp_path, "triage-adopt-testonly-1", repo=repo, **_fakes()
     )
     assert result.exit_code == 0
     assert result.strategy_id == "test-only"
@@ -703,8 +705,115 @@ async def test_planner_adopts_test_only_over_default(
         e for e in events if e["type"] == SUBJECTS["factory.triage.decided"]
     ]
     assert decided
-    assert decided[-1]["payload"]["source"] == "planner"
+    assert decided[-1]["payload"]["source"] == "triage-agent"
     assert decided[-1]["payload"]["strategyId"] == "test-only"
+    builder_starts = [
+        e
+        for e in events
+        if e["type"] == SUBJECTS["factory.agent.started"]
+        and e.get("payload", {}).get("role") == "builder"
+    ]
+    assert builder_starts == []
+
+
+async def test_triage_low_confidence_escalates_without_planner(
+    nats_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    repo = _copy_target(tmp_path)
+    monkeypatch.setenv("FAKE_TRIAGE_CONFIDENCE", "low")
+    result = await _run(
+        nats_url, tmp_path, "triage-low-conf-1", repo=repo, **_fakes()
+    )
+    assert result.exit_code == 1
+    assert result.triage_outcome == "needs_human"
+    assert result.triage_reason_code == "ambiguous_ticket"
+    events = await _events(nats_url, result.task_id)
+    types = [e["type"] for e in events]
+    assert SUBJECTS["factory.triage.decided"] in types
+    assert SUBJECTS["factory.gate.passed"] not in types
+    planner_starts = [
+        e
+        for e in events
+        if e["type"] == SUBJECTS["factory.agent.started"]
+        and e.get("payload", {}).get("role") == "planner"
+    ]
+    assert planner_starts == []
+    completed = [e for e in events if e["type"] == SUBJECTS["factory.task.completed"]][-1]
+    assert completed["payload"].get("awaitingHuman") is True
+
+
+async def test_invalid_triage_record_fails_closed(
+    nats_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # FAKE_TRIAGE_WORK_INTENT=bogus makes the fake emit an unknown enum;
+    # the pipeline must reject the run before any planner turn.
+    repo = _copy_target(tmp_path)
+    monkeypatch.setenv("FAKE_TRIAGE_WORK_INTENT", "bogus")
+    result = await _run(
+        nats_url, tmp_path, "triage-invalid-1", repo=repo, **_fakes()
+    )
+    assert result.exit_code == 1
+    events = await _events(nats_url, result.task_id)
+    types = [e["type"] for e in events]
+    assert SUBJECTS["factory.plan.published"] not in types
+    assert SUBJECTS["factory.gate.passed"] not in types
+    planner_starts = [
+        e
+        for e in events
+        if e["type"] == SUBJECTS["factory.agent.started"]
+        and e.get("payload", {}).get("role") == "planner"
+    ]
+    assert planner_starts == []
+    rejected = [
+        e for e in events if e["type"] == SUBJECTS["factory.gate.rejected"]
+    ]
+    assert rejected
+    assert "triage" in str(rejected[-1]["payload"].get("reason", ""))
+
+
+async def test_needs_research_runs_researcher_before_plan(
+    nats_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    repo = _copy_target(tmp_path)
+    monkeypatch.setenv("FAKE_TRIAGE_NEEDS_RESEARCH", "1")
+    monkeypatch.setenv("FAKE_TRIAGE_RESEARCH_REASON", "check existing patterns")
+    result = await _run(
+        nats_url,
+        tmp_path,
+        "triage-research-auto-1",
+        repo=repo,
+        research_mode="auto",
+        **_fakes(researcher=str(FAKE_RESEARCHER)),
+    )
+    assert result.exit_code == 0
+    events = await _events(nats_url, result.task_id)
+    types = [e["type"] for e in events]
+    assert SUBJECTS["factory.research.published"] in types
+    assert types.index(SUBJECTS["factory.research.published"]) < types.index(
+        SUBJECTS["factory.plan.published"]
+    )
+
+
+async def test_research_mode_off_suppresses_optional_research(
+    nats_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    repo = _copy_target(tmp_path)
+    monkeypatch.setenv("FAKE_TRIAGE_NEEDS_RESEARCH", "1")
+    monkeypatch.setenv("FAKE_TRIAGE_RESEARCH_REASON", "check existing patterns")
+    result = await _run(
+        nats_url,
+        tmp_path,
+        "triage-research-off-1",
+        repo=repo,
+        research_mode="off",
+        **_fakes(researcher=str(FAKE_RESEARCHER)),
+    )
+    assert result.exit_code == 0
+    assert result.strategy_id == "implement"
+    events = await _events(nats_url, result.task_id)
+    types = [e["type"] for e in events]
+    assert SUBJECTS["factory.research.published"] not in types
+    assert SUBJECTS["factory.plan.published"] in types
 
 
 async def test_tester_rewriting_existing_tests_is_rejected(
@@ -718,7 +827,7 @@ async def test_tester_rewriting_existing_tests_is_rejected(
         "from pathlib import Path\n"
         "p = argparse.ArgumentParser()\n"
         "for flag in ('--task-id', '--worktree', '--ticket', '--nats-url', "
-        "'--plan', '--max-turns', '--strategy'):\n"
+        "'--plan', '--max-turns', '--strategy', '--triage', '--effort', '--architecture'):\n"
         "    p.add_argument(flag, default='x')\n"
         "p.add_argument('--research', default=None)\n"
         "p.add_argument('--write-root', action='append', default=None)\n"
@@ -729,15 +838,11 @@ async def test_tester_rewriting_existing_tests_is_rejected(
         "'def test_missing():\\n    assert False\\n')\n"
         "print('wrote tests')\n"
     )
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
+    result = await _run(
+        nats_url,
+        tmp_path,
+        "triage-tester-guard-1",
         repo=repo,
-        nats_url=nats_url,
-        worktree_root=tmp_path / "wt",
-        max_turns=5,
-        timeout=30,
-        cleanup=True,
-        task_id="triage-tester-guard-1",
         strategy="implement",
         **_fakes(tester=str(vandal)),
     )
@@ -753,3 +858,23 @@ async def test_tester_rewriting_existing_tests_is_rejected(
     ]
     assert builder_starts == []
     assert not lock.exists()
+
+
+def _protocol_tester_script() -> str:
+    return (
+        "import argparse\n"
+        "from pathlib import Path\n"
+        "p = argparse.ArgumentParser()\n"
+        "for flag in ('--task-id', '--worktree', '--ticket', '--nats-url', "
+        "'--plan', '--max-turns', '--strategy', '--triage', '--effort', '--architecture'):\n"
+        "    p.add_argument(flag, default='x')\n"
+        "p.add_argument('--research', default=None)\n"
+        "p.add_argument('--write-root', action='append', default=None)\n"
+        "p.add_argument('--test-command', action='append', default=None)\n"
+        "a = p.parse_args()\n"
+        "wt = Path(a.worktree)\n"
+        "(wt / 'tests' / 'test_protocol.py').write_text(\n"
+        "    'from utils import add\\n\\n\\ndef test_protocol():\\n"
+        "    assert add(2, 3) == 6\\n')\n"
+        "print('protocol tests written')\n"
+    )

@@ -29,6 +29,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-turns", type=int, default=20)
     parser.add_argument("--output", required=True)
     parser.add_argument("--research", default=None)
+    parser.add_argument("--triage", default=None)
+    parser.add_argument("--effort", default=None)
     parser.add_argument("--planner-retries", type=int, default=1)
     return parser.parse_args(argv)
 
@@ -49,16 +51,28 @@ async def run(args: argparse.Namespace) -> int:
         )
         ticket = Path(args.ticket).read_text()
         first = ticket.strip().splitlines()[0] if ticket.strip() else "plan"
-        strategy = os.environ.get("FAKE_PLAN_STRATEGY", "implement")
-        reason_code = os.environ.get("FAKE_PLAN_REASON_CODE", "")
-        strategy_line = f"strategy: {strategy}"
-        if reason_code:
-            strategy_line += f" reason_code: {reason_code}"
+        # Echo the triage classification (catalog v3); env overrides let
+        # tests exercise the pipeline's mismatch rejection.
+        task_class = os.environ.get("FAKE_PLAN_TASK_CLASS", "")
+        arch_shape = os.environ.get("FAKE_PLAN_ARCHITECTURE", "")
+        if (not task_class or not arch_shape) and getattr(args, "triage", None):
+            import json
+
+            try:
+                record = json.loads(Path(args.triage).read_text())
+            except (OSError, ValueError):
+                record = {}
+            task_class = task_class or str(record.get("artifactType") or "")
+            arch = record.get("architecture") or {}
+            arch_shape = arch_shape or str(arch.get("shape") or "")
+        task_class = task_class or "existing-change"
+        arch_shape = arch_shape or "existing-tree"
         text = (
             "# Plan\n\n"
             "## Task type\n"
-            f"{strategy_line}\n"
-            "function — follow the ticket as a small change.\n\n"
+            f"task_class: {task_class}\n"
+            f"architecture: {arch_shape}\n"
+            "existing-change — follow the ticket as a small change.\n\n"
             "## Architecture\n"
             "existing tree: keep the current module layout.\n\n"
             "## Layers\n"

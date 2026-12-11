@@ -30,6 +30,7 @@ AGENT_PLANNER = "planner"
 AGENT_TESTER = "tester"
 AGENT_RESEARCHER = "researcher"
 AGENT_REVIEWER = "reviewer"
+AGENT_TRIAGE = "triage"
 AGENT_HUMAN = "human"
 
 # Keys equal values so callers can write SUBJECTS["factory.task.created"].
@@ -58,6 +59,7 @@ SUBJECTS = {
     "factory.output.published": "factory.output.published",
     "factory.triage.decided": "factory.triage.decided",
     "factory.triage.rejected": "factory.triage.rejected",
+    "factory.triage.assessed": "factory.triage.assessed",
     "factory.task.cancelled": "factory.task.cancelled",
     "factory.task.paused": "factory.task.paused",
     "factory.task.resumed": "factory.task.resumed",

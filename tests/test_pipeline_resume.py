@@ -24,7 +24,7 @@ import pytest
 
 from events.schema import SUBJECTS
 from orchestrator.changeset import changeset_hash, snapshot_changes
-from orchestrator.main import run_pipeline
+from orchestrator.classification import classification_to_dict, parse_classification
 from orchestrator.nats_client import connect_js, replay_task_events
 from orchestrator.pipeline import (
     STAGES,
@@ -42,6 +42,7 @@ FAKE_VERIFIER = ROOT / "tests" / "fakes" / "fake_verifier.py"
 FAKE_PLANNER = ROOT / "tests" / "fakes" / "fake_planner.py"
 FAKE_TESTER = ROOT / "tests" / "fakes" / "fake_tester.py"
 FAKE_REVIEWER = ROOT / "tests" / "fakes" / "fake_reviewer.py"
+FAKE_TRIAGE = ROOT / "tests" / "fakes" / "fake_triage.py"
 SAMPLE_TICKET = ROOT / "examples" / "sample_ticket.md"
 SAMPLE_TARGET = ROOT / "examples" / "target"
 
@@ -70,10 +71,48 @@ def _fakes(**overrides) -> dict:
         verifier=str(FAKE_VERIFIER),
         reviewer=str(FAKE_REVIEWER),
         researcher=None,
+        triage_agent=str(FAKE_TRIAGE),
         max_repairs=2,
     )
     params.update(overrides)
     return params
+
+
+async def _run(nats_url: str, tmp_path: Path, task_id: str, **kwargs):
+    """Run via Pipeline directly (run_pipeline lacks triage_agent passthrough)."""
+    merged = {**_fakes(), **kwargs}
+    merged.setdefault("ticket", SAMPLE_TICKET)
+    merged.setdefault("worktree_root", tmp_path / "wt")
+    merged.setdefault("max_turns", 5)
+    merged.setdefault("timeout", 30)
+    merged.setdefault("cleanup", False)
+    extra = {k: merged.pop(k) for k in ("triage_agent", "research_mode") if k in merged}
+    pipeline = Pipeline(nats_url=nats_url, task_id=task_id, **merged, **extra)
+    return await pipeline.execute()
+
+
+def _classification_dict() -> dict:
+    cls, errors = parse_classification(
+        {
+            "workIntent": "implement",
+            "artifactType": "existing-change",
+            "scope": "small",
+            "risk": "low",
+            "confidence": "high",
+            "needsResearch": False,
+            "researchReason": "",
+            "rationale": "Small change.",
+            "architecture": {
+                "shape": "existing-tree",
+                "layout": "existing-tree",
+                "organization": "none",
+                "alternatives": [],
+                "rationale": "Keep the tree.",
+            },
+        }
+    )
+    assert errors == [] and cls is not None
+    return classification_to_dict(cls)
 
 
 def _pipeline(repo: Path, worktree_root: Path, task_id: str) -> Pipeline:
@@ -155,17 +194,31 @@ def test_state_roundtrip_keeps_every_field():
         applied=("utils.py", "tests/test_utils.py"),
         apply_error=None,
         strategy_id="docs",
-        strategy_catalog_version=1,
+        strategy_catalog_version=3,
         strategy_hint="docs",
         strategy_source="operator",
         triage_outcome="",
         triage_reason_code="",
         triage_reason="",
         output_artifacts=(),
+        classification=_classification_dict(),
+        effort_class="lean",
+        research_required=True,
+        effective_max_turns=12,
+        effective_timeout=300,
+        effective_max_repairs=1,
     )
     data = state.to_dict()
     assert data["taskId"] == "task-1"
     assert data["applied"] == ["utils.py", "tests/test_utils.py"]
+    assert data["strategyCatalogVersion"] == 3
+    assert data["classification"]["artifactType"] == "existing-change"
+    assert data["classification"]["architecture"]["shape"] == "existing-tree"
+    assert data["effortClass"] == "lean"
+    assert data["researchRequired"] is True
+    assert data["effectiveMaxTurns"] == 12
+    assert data["effectiveTimeout"] == 300
+    assert data["effectiveMaxRepairs"] == 1
     assert PipelineState.from_dict(data) == state
     # JSON turns tuples into lists; from_dict restores the tuple.
     assert PipelineState.from_dict(json.loads(json.dumps(data))) == state
@@ -180,6 +233,12 @@ def test_state_defaults_for_minimal_document():
     assert state.applied == ()
     assert state.attempt_repair_reason is None
     assert state.apply_error is None
+    assert state.classification is None
+    assert state.effort_class == ""
+    assert state.research_required is False
+    assert state.effective_max_turns is None
+    assert state.effective_timeout is None
+    assert state.effective_max_repairs is None
 
 
 def test_state_save_and_load_are_atomic(tmp_path: Path):
@@ -244,16 +303,17 @@ def test_checkpoint_mismatch_raises_runtime_error(tmp_path: Path):
         ensure_checkpoint_matches(state, repo)
 
 
-def test_v1_checkpoint_fails_closed_on_catalog_v2():
-    # A pre-v2 checkpoint must not resume under catalog 2: the bump
+@pytest.mark.parametrize("version", [1, 2])
+def test_old_catalog_checkpoint_fails_closed_on_catalog_v3(version: int):
+    # A pre-v3 checkpoint must not resume under catalog 3: the bump
     # ends those runs deliberately, and they have to be restarted.
     state = PipelineState(
-        task_id="task-v1",
+        task_id="task-old",
         stage="plan",
         strategy_id="implement",
-        strategy_catalog_version=1,
+        strategy_catalog_version=version,
     )
-    with pytest.raises(StateError, match="catalog version 1"):
+    with pytest.raises(StateError, match=f"catalog version {version}"):
         ensure_strategy_matches(state, "auto")
 
 
@@ -264,12 +324,23 @@ def test_refactor_checkpoint_keeps_persisted_baseline_exit_code():
         task_id="task-refactor",
         stage="build_gate",
         strategy_id="refactor",
-        strategy_catalog_version=2,
+        strategy_catalog_version=3,
         baseline_exit_code=0,
+        classification=_classification_dict(),
     )
     data = state.to_dict()
     assert data["baselineExitCode"] == 0
     assert PipelineState.from_dict(json.loads(json.dumps(data))) == state
+
+
+def test_state_load_rejects_invalid_classification():
+    payload = {
+        "taskId": "task-bad-cls",
+        "strategyCatalogVersion": 3,
+        "classification": {"workIntent": "bogus"},
+    }
+    with pytest.raises(StateError, match="invalid stored classification"):
+        PipelineState.from_dict(payload)
 
 
 def test_checkpoint_matches_after_new_worktree(tmp_path: Path):
@@ -302,36 +373,23 @@ async def test_resume_from_test_stage_skips_plan_for_unchanged_worktree(
     repo = _copy_target(tmp_path)
     worktree_root = tmp_path / "wt"
     task_id = "resume-task"
-    first = await run_pipeline(
-        ticket=SAMPLE_TICKET,
-        repo=repo,
-        nats_url=nats_url,
-        worktree_root=worktree_root,
-        max_turns=5,
-        timeout=30,
-        cleanup=False,
-        task_id=task_id,
-        **_fakes(),
+    first = await _run(
+        nats_url, tmp_path, task_id, repo=repo, worktree_root=worktree_root
     )
     assert first.exit_code == 0
     state_path = worktree_root / "_meta" / task_id / "state.json"
     state = json.loads(state_path.read_text(encoding="utf-8"))
     assert state["stage"] == "done"
+    assert state["strategyCatalogVersion"] == 3
+    assert state["classification"] is not None
+    assert state["classification"]["workIntent"] == "implement"
     # Rewind the checkpoint to the "test" milestone: plan and tester already
     # ran and the worktree still matches the recorded changeset hash.
     state["stage"] = "test"
     state_path.write_text(json.dumps(state, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
-    second = await run_pipeline(
-        ticket=SAMPLE_TICKET,
-        repo=repo,
-        nats_url=nats_url,
-        worktree_root=worktree_root,
-        max_turns=5,
-        timeout=30,
-        cleanup=False,
-        task_id=task_id,
-        **_fakes(),
+    second = await _run(
+        nats_url, tmp_path, task_id, repo=repo, worktree_root=worktree_root
     )
     assert second.exit_code == 0
     assert second.gate == "passed"
@@ -348,6 +406,16 @@ async def test_resume_from_test_stage_skips_plan_for_unchanged_worktree(
     types = [event["type"] for event in events]
     assert types.count(SUBJECTS["factory.plan.published"]) == 1
     assert types.count(SUBJECTS["factory.task.created"]) == 1
+    # Triage ran exactly once across both legs: the resume does not
+    # re-classify a checkpoint that is already past the triage stage.
+    triage_starts = [
+        e
+        for e in events
+        if e["type"] == SUBJECTS["factory.agent.started"]
+        and e.get("payload", {}).get("role") == "triage"
+    ]
+    assert len(triage_starts) == 1
+    assert types.count(SUBJECTS["factory.triage.decided"]) == 1
     # The tester milestone was skipped, the builder/gate/review ran again.
     assert types.count(SUBJECTS["factory.review.passed"]) == 2
     assert types.count(SUBJECTS["factory.task.completed"]) == 2
@@ -363,30 +431,14 @@ async def test_resume_refuses_worktree_changed_after_checkpoint(
     repo = _copy_target(tmp_path)
     worktree_root = tmp_path / "wt"
     task_id = "tampered-task"
-    first = await run_pipeline(
-        ticket=SAMPLE_TICKET,
-        repo=repo,
-        nats_url=nats_url,
-        worktree_root=worktree_root,
-        max_turns=5,
-        timeout=30,
-        cleanup=False,
-        task_id=task_id,
-        **_fakes(),
+    first = await _run(
+        nats_url, tmp_path, task_id, repo=repo, worktree_root=worktree_root
     )
     assert first.exit_code == 0
     (first.worktree / "utils.py").write_text("def add(a, b):\n    return a - b\n")
 
-    second = await run_pipeline(
-        ticket=SAMPLE_TICKET,
-        repo=repo,
-        nats_url=nats_url,
-        worktree_root=worktree_root,
-        max_turns=5,
-        timeout=30,
-        cleanup=False,
-        task_id=task_id,
-        **_fakes(),
+    second = await _run(
+        nats_url, tmp_path, task_id, repo=repo, worktree_root=worktree_root
     )
     # The checkpoint guard raises RuntimeError; execute's existing catch-all
     # reports it as a rejected run instead of resuming on unknown content.
@@ -413,17 +465,7 @@ async def test_existing_worktree_without_state_rejects_run(
         raise AssertionError("create_worktree must not run for an existing worktree")
 
     monkeypatch.setattr("orchestrator.pipeline.create_worktree", _no_second_worktree)
-    result = await run_pipeline(
-        ticket=SAMPLE_TICKET,
-        repo=repo,
-        nats_url=nats_url,
-        worktree_root=worktree_root,
-        max_turns=5,
-        timeout=30,
-        cleanup=False,
-        task_id=task_id,
-        **_fakes(),
-    )
+    result = await _run(nats_url, tmp_path, task_id, repo=repo, worktree_root=worktree_root)
     assert result.exit_code == 1
     assert result.gate == "rejected"
     assert "worktree already exists" in result.reason

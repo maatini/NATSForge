@@ -53,7 +53,7 @@
       <input name="new_repo" id="run-new-repo" type="text"
              value="{{ form.get('new_repo', '') }}" placeholder="target-pomodoro"
              pattern="[a-z0-9][a-z0-9_-]*" maxlength="64">
-      <span class="hint">Creates examples/&lt;name&gt; with the Python pytest scaffold (pytest.ini, .gitignore, tests/) and starts the run there. An existing folder is reused unchanged.</span>
+      <span class="hint">Creates examples/&lt;name&gt; as a complete target project: the stack is detected from the ticket (Python by default) and gets its scaffold plus a matching factory.toml (gate + tester contract). An existing folder keeps its files; only missing scaffold files are added.</span>
     </label>
     <label>
       <span>Review mode</span>
@@ -63,7 +63,7 @@
       </select>
     </label>
     <label>
-      <span>Strategy</span>
+      <span>Strategy override</span>
       <select name="strategy" id="run-strategy">
         <option value="auto" {% if form.get('strategy', 'auto') == 'auto' %}selected{% endif %}>auto (triage decides)</option>
         <option value="implement" {% if form.get('strategy', 'auto') == 'implement' %}selected{% endif %}>implement</option>
@@ -75,12 +75,20 @@
       </select>
     </label>
     <label>
+      <span>Research</span>
+      <select name="research_mode" id="run-research-mode">
+        <option value="auto" {% if form.get('research_mode', 'auto') == 'auto' %}selected{% endif %}>Auto (from classification)</option>
+        <option value="on" {% if form.get('research_mode', 'auto') == 'on' %}selected{% endif %}>Immer</option>
+        <option value="off" {% if form.get('research_mode', 'auto') == 'off' %}selected{% endif %}>Nie</option>
+      </select>
+    </label>
+    <label>
       <span>Max turns (floor per stage)</span>
-      <input name="max_turns" id="run-max-turns" type="number" min="1" max="200" value="{{ form.get('max_turns', '20') }}">
+      <input name="max_turns" id="run-max-turns" type="number" min="1" max="200" placeholder="auto" value="{{ form.get('max_turns', '') }}">
     </label>
     <label>
       <span>Timeout (s)</span>
-      <input name="timeout" id="run-timeout" type="number" min="10" max="86400" value="{{ form.get('timeout', '600') }}">
+      <input name="timeout" id="run-timeout" type="number" min="10" max="86400" placeholder="auto" value="{{ form.get('timeout', '') }}">
     </label>
     <label class="check">
       <input type="checkbox" name="researcher" id="run-researcher" value="on" {% if form.get('researcher') %}checked{% endif %}>
@@ -160,7 +168,7 @@
         repoSelect.required = !on;
       }
       if (hint) hint.textContent = on
-        ? 'a new examples/ folder will be scaffolded and used as the target'
+        ? 'a new examples/ folder will be scaffolded from the ticket stack (factory.toml included) and used as the target'
         : (repoSelect && repoSelect.options[repoSelect.selectedIndex]
             && repoSelect.options[repoSelect.selectedIndex].getAttribute('data-hint')
             ? 'likely test command: ' + repoSelect.options[repoSelect.selectedIndex].getAttribute('data-hint')
@@ -182,6 +190,7 @@
         if (state.repo && repoSelect) repoSelect.value = state.repo;
         if (state.review_mode) document.getElementById('run-review-mode').value = state.review_mode;
         if (state.strategy) document.getElementById('run-strategy').value = state.strategy;
+        if (state.research_mode) document.getElementById('run-research-mode').value = state.research_mode;
         if (state.max_turns) document.getElementById('run-max-turns').value = state.max_turns;
         if (state.timeout) document.getElementById('run-timeout').value = state.timeout;
         if (state.researcher) document.getElementById('run-researcher').checked = true;
@@ -196,6 +205,7 @@
             repo: repoSelect ? repoSelect.value : '',
             review_mode: document.getElementById('run-review-mode').value,
             strategy: document.getElementById('run-strategy').value,
+            research_mode: document.getElementById('run-research-mode').value,
             max_turns: document.getElementById('run-max-turns').value,
             timeout: document.getElementById('run-timeout').value,
             researcher: document.getElementById('run-researcher').checked,

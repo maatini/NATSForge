@@ -11,6 +11,7 @@ from orchestrator.strategies import (
     HINT_IDS,
     PLANNER_REASON_CODES,
     REASON_CODES,
+    RESEARCH_MODES,
     STAGES,
     UnknownStrategyError,
     get_strategy,
@@ -20,11 +21,11 @@ from orchestrator.strategies import (
 )
 
 
-def test_catalog_version_is_two():
-    assert CATALOG_VERSION == 2
+def test_catalog_version_is_three():
+    assert CATALOG_VERSION == 3
 
 
-def test_catalog_ids_are_the_v2_strategies():
+def test_catalog_ids_are_the_v3_strategies():
     assert set(CATALOG) == {
         "implement",
         "research-only",
@@ -34,17 +35,34 @@ def test_catalog_ids_are_the_v2_strategies():
         "reject",
     }
     assert CATALOG["implement"].stages == (
+        "triage",
         "plan",
         "test",
         "build_gate",
         "review",
         "sealed",
     )
-    assert CATALOG["research-only"].stages == ("research", "plan")
-    assert CATALOG["docs"].stages == ("plan", "build_gate", "review", "sealed")
-    assert CATALOG["refactor"].stages == ("plan", "build_gate", "review", "sealed")
-    assert CATALOG["test-only"].stages == ("plan", "test")
+    assert CATALOG["research-only"].stages == ("triage", "research", "plan")
+    assert CATALOG["docs"].stages == (
+        "triage",
+        "plan",
+        "build_gate",
+        "review",
+        "sealed",
+    )
+    assert CATALOG["refactor"].stages == (
+        "triage",
+        "plan",
+        "build_gate",
+        "review",
+        "sealed",
+    )
+    assert CATALOG["test-only"].stages == ("triage", "plan", "test")
     assert CATALOG["reject"].stages == ()
+
+
+def test_research_modes_are_closed():
+    assert RESEARCH_MODES == ("auto", "on", "off")
 
 
 def test_catalog_gate_modes_and_terminals():

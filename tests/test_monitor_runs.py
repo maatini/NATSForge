@@ -95,10 +95,12 @@ def test_scaffold_target_repo_is_idempotent_and_never_overwrites(tmp_path: Path)
     (existing / "tests").mkdir(parents=True)
     (existing / "pytest.ini").write_text("[pytest]\ncustom = 1\n")
     (existing / "keep.txt").write_text("mine\n")
+    (existing / "factory.toml").write_text("# my contract\n")
     target = scaffold_target_repo(factory, "target-custom")
     assert target == existing
     assert (target / "pytest.ini").read_text() == "[pytest]\ncustom = 1\n"
     assert (target / "keep.txt").read_text() == "mine\n"
+    assert (target / "factory.toml").read_text() == "# my contract\n"
     assert (target / ".gitignore").is_file()
     assert (target / "tests" / "__init__.py").is_file()
     # Second call is a no-op.
@@ -938,3 +940,52 @@ async def test_queue_accepts_more_pending_runs_than_parallel_limit(tmp_path: Pat
     assert len({handle.task_id for handle in handles}) == 4
     assert manager.active_count() == 4
     assert manager.queued_count() == 4
+
+
+# -- Catalog v3: research mode and optional budgets ---------------------------
+
+
+async def test_start_forwards_research_mode_and_omits_empty_budgets(
+    tmp_path: Path,
+) -> None:
+    manager = _manager(tmp_path)
+    events: list = []
+    manager.publisher = _collect(events)
+    handle = await manager.start(
+        ticket="# Ticket\n",
+        repo="target-a",
+        research_mode="on",
+        max_turns="",
+        timeout=None,
+    )
+    await handle.process.wait()
+    payload = events[0][2]
+    assert payload["researchMode"] == "on"
+    assert "maxTurns" not in payload
+    assert "timeout" not in payload
+    cmd = handle.extra["cmd"]
+    assert cmd[cmd.index("--research-mode") + 1] == "on"
+    assert "--max-turns" not in cmd
+    assert "--timeout" not in cmd
+    assert handle.extra["researchMode"] == "on"
+    assert handle.extra["maxTurns"] is None
+    assert handle.extra["timeout"] is None
+
+
+async def test_start_rejects_unknown_research_mode(tmp_path: Path) -> None:
+    manager = _manager(tmp_path)
+    manager.publisher = _collect([])
+    with pytest.raises(RunRequestError, match="Research mode"):
+        await manager.start(ticket="x", repo="target-a", research_mode="yolo")
+
+
+async def test_queue_start_forwards_research_mode_without_cli_flag(
+    tmp_path: Path,
+) -> None:
+    manager = _queue_manager(tmp_path)
+    events: list = []
+    manager.publisher = _collect(events)
+    handle = await manager.start(ticket="x", repo="target-a", research_mode="off")
+    assert handle.state == "queued"
+    assert events[0][2]["researchMode"] == "off"
+    assert "--research-mode" not in handle.extra["cmd"]
