@@ -36,8 +36,13 @@ Output only the plan in markdown. The plan is invalid unless it contains
 every heading below, each with a non-empty body:
 
 ## Task type
-Classify the work as one of: function, library, cli, web-app, service,
-game, script, or existing-code change. One sentence why.
+The first line must start with `strategy: <id>` where `<id>` is one of
+implement, research-only, docs, or reject. Append
+`reason_code: <code>` when the id is reject (one of
+no_testable_acceptance, scope_too_large, requires_external_state,
+forbidden_action, ambiguous_ticket). Then classify the work as one of:
+function, library, cli, web-app, service, game, script, or
+existing-code change. One sentence why.
 
 ## Architecture
 Name a proven shape for that type, or quote the existing tree.

@@ -32,7 +32,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
-from agents.plan_schema import format_plan_schema_reason, validate_plan
+from agents.plan_schema import (
+    format_plan_schema_reason,
+    strategy_line,
+    validate_plan,
+)
 from events.schema import AGENT_ORCHESTRATOR, SUBJECTS, make_event, new_task_id
 from orchestrator.apply import (
     ApplyError,
@@ -51,15 +55,28 @@ from orchestrator.nats_client import connect_js, publish_event, replay_task_even
 from orchestrator.outputs import write_output
 from orchestrator.policy import is_valid_task_id
 from orchestrator.sandbox import run_process
+from orchestrator.strategies import (
+    CATALOG_VERSION,
+    HINT_OVERRIDABLE,
+    PLANNER_REASON_CODES,
+    Strategy,
+    UnknownStrategyError,
+    get_strategy,
+    is_valid_hint,
+)
+from orchestrator.strategies import (
+    STAGES as STRATEGY_STAGES,
+)
 from orchestrator.target_contract import (
     ContractError,
+    TriageDecision,
     gate_cli_flags,
     is_green,
     load_contract,
-    preflight,
     run_command,
     test_command_flags,
     tester_cli_flags,
+    triage,
 )
 from orchestrator.worktree import (
     create_worktree,
@@ -70,16 +87,10 @@ from orchestrator.worktree import (
 
 FACTORY_ROOT = Path(__file__).resolve().parents[1]
 
-STAGES: tuple[str, ...] = (
-    "created",
-    "research",
-    "plan",
-    "test",
-    "build_gate",
-    "review",
-    "sealed",
-    "done",
-)
+# STAGES stays the resume/checkpoint vocabulary. The closed strategy
+# catalog (orchestrator.strategies) declares per-strategy stage
+# subsequences of this tuple; the two are pinned together by a test.
+STAGES: tuple[str, ...] = STRATEGY_STAGES
 
 STATE_FILE = "state.json"
 
@@ -105,6 +116,14 @@ class PipelineState:
     attempt_repair_reason: str | None = None
     applied: tuple[str, ...] = ()
     apply_error: str | None = None
+    strategy_id: str = "implement"
+    strategy_catalog_version: int = CATALOG_VERSION
+    strategy_hint: str = "auto"
+    strategy_source: str = "deterministic"
+    triage_outcome: str = ""
+    triage_reason_code: str = ""
+    triage_reason: str = ""
+    output_artifacts: tuple[dict[str, Any], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -121,6 +140,14 @@ class PipelineState:
             "attemptRepairReason": self.attempt_repair_reason,
             "applied": list(self.applied),
             "applyError": self.apply_error,
+            "strategyId": self.strategy_id,
+            "strategyCatalogVersion": self.strategy_catalog_version,
+            "strategyHint": self.strategy_hint,
+            "strategySource": self.strategy_source,
+            "triageOutcome": self.triage_outcome,
+            "triageReasonCode": self.triage_reason_code,
+            "triageReason": self.triage_reason,
+            "outputArtifacts": [dict(item) for item in self.output_artifacts],
         }
 
     @classmethod
@@ -141,6 +168,14 @@ class PipelineState:
         for name, value in (("repairs", repairs), ("builderAttempts", builder_attempts)):
             if isinstance(value, bool) or not isinstance(value, int):
                 raise StateError(f"pipeline state {name!r} must be an integer")
+        raw_version = data.get("strategyCatalogVersion", 0)
+        if isinstance(raw_version, bool) or not isinstance(raw_version, int):
+            raise StateError("pipeline state 'strategyCatalogVersion' must be an integer")
+        raw_artifacts = data.get("outputArtifacts") or []
+        if not isinstance(raw_artifacts, list) or not all(
+            isinstance(item, dict) for item in raw_artifacts
+        ):
+            raise StateError("pipeline state 'outputArtifacts' must be a list of objects")
         return cls(
             task_id=task_id,
             stage=stage,
@@ -155,6 +190,14 @@ class PipelineState:
             attempt_repair_reason=_optional_text(data, "attemptRepairReason"),
             applied=tuple(applied),
             apply_error=_optional_text(data, "applyError"),
+            strategy_id=_text(data, "strategyId") or "implement",
+            strategy_catalog_version=raw_version,
+            strategy_hint=_text(data, "strategyHint") or "auto",
+            strategy_source=_text(data, "strategySource") or "deterministic",
+            triage_outcome=_text(data, "triageOutcome"),
+            triage_reason_code=_text(data, "triageReasonCode"),
+            triage_reason=_text(data, "triageReason"),
+            output_artifacts=tuple(dict(item) for item in raw_artifacts),
         )
 
     @classmethod
@@ -217,6 +260,30 @@ def ensure_checkpoint_matches(state: PipelineState, worktree: Path) -> None:
         raise RuntimeError("worktree changed since checkpoint")
 
 
+def ensure_strategy_matches(state: PipelineState, hint: str) -> None:
+    """Fail closed on a strategy or catalog-version mismatch at resume.
+
+    A legacy checkpoint (no strategy fields, catalog version 0) may
+    finish only as ``implement``; anything else fails closed.
+    """
+    if state.strategy_catalog_version == 0:
+        if state.strategy_id != "implement":
+            raise StateError(
+                "legacy checkpoint carries no strategy; "
+                f"refusing to resume as {state.strategy_id!r}"
+            )
+    elif state.strategy_catalog_version != CATALOG_VERSION:
+        raise StateError(
+            f"checkpoint catalog version {state.strategy_catalog_version} "
+            f"does not match running catalog version {CATALOG_VERSION}"
+        )
+    if state.strategy_hint != hint:
+        raise StateError(
+            "resume --strategy hint differs from the recorded hint "
+            f"({state.strategy_hint!r} != {hint!r})"
+        )
+
+
 @dataclass(frozen=True)
 class PipelinePaths:
     """Sidecar files of one task. None of them live inside the worktree."""
@@ -257,6 +324,11 @@ class PipelineResult:
     applied: tuple[str, ...] = ()
     apply_error: str | None = None
     review_mode: str = ""
+    strategy_id: str = "implement"
+    strategy_source: str = "deterministic"
+    triage_outcome: str = ""
+    triage_reason_code: str = ""
+    output_artifacts: tuple[dict[str, Any], ...] = ()
 
 
 def _command(target: str) -> list[str]:
@@ -368,6 +440,7 @@ class Pipeline:
         task_id: str | None = None,
         repair_reason: str | None = None,
         repair_of: str | None = None,
+        strategy: str = "auto",
     ) -> None:
         self.ticket = Path(ticket).resolve()
         self.repo = Path(repo).resolve()
@@ -377,17 +450,57 @@ class Pipeline:
         elif not is_valid_task_id(task_id):
             raise ValueError(f"invalid task id: {task_id!r}")
         self.task_id = task_id
-        # Raises before any NATS connection or worktree is created.
-        self.contract = load_contract(self.repo)
+        # Strategy resolution (layers 0+1) runs before any NATS
+        # connection, exactly where load_contract/preflight ran before.
+        # Deterministic decisions never raise: Pipeline.__init__ cannot
+        # publish events, so a reject/needs_human outcome is carried
+        # into the run and published as evidence once connected.
+        hint = str(strategy or "auto")
+        if not is_valid_hint(hint):
+            raise UnknownStrategyError(f"unknown strategy: {hint}")
+        self.strategy_hint = hint
         try:
             ticket_text = self.ticket.read_text(encoding="utf-8")[:200_000]
         except (OSError, UnicodeDecodeError):
             ticket_text = ""
-        pf_errors, pf_warnings = preflight(self.repo, ticket_text)
-        if pf_errors:
-            raise ContractError("; ".join(pf_errors))
-        for warning in pf_warnings:
+        self.contract = self._load_contract_for_triage()
+        decision = triage(self.repo, ticket_text)
+        if hint != "auto" and decision.outcome != "run" and decision.reason_code in HINT_OVERRIDABLE:
+            # The operator asserts the Python default is intended.
+            decision = TriageDecision(
+                "run", None, "", hint, decision.warnings
+            )
+        if hint != "auto" and decision.outcome == "run":
+            resolved_id, source = hint, "operator"
+        elif decision.outcome == "run":
+            resolved_id, source = "implement", "deterministic"
+        elif decision.outcome == "reject":
+            resolved_id, source = "reject", "deterministic"
+        else:
+            resolved_id, source = "implement", "deterministic"
+        self.triage = decision
+        self.strategy: Strategy = get_strategy(resolved_id)
+        self.strategy_source = source
+        if decision.outcome != "run":
+            self.strategy_id = resolved_id
+        elif hint != "auto":
+            self.strategy_id = hint
+        else:
+            self.strategy_id = "implement"
+        # --apply against an output/reject terminal is a usage error
+        # surfaced before any stage runs (exit 2 at the CLI boundary).
+        if apply and self.strategy.terminal != "merge":
+            raise ContractError(
+                f"--apply is not valid with strategy {self.strategy.id!r} "
+                f"(terminal {self.strategy.terminal!r})"
+            )
+        for warning in decision.warnings:
             print(f"preflight warning: {warning}", file=sys.stderr)
+        if decision.outcome != "run":
+            print(
+                f"strategy triage: {decision.outcome} ({decision.reason_code})",
+                file=sys.stderr,
+            )
         self.nats_url = nats_url
         self.max_turns = max_turns
         self.timeout = timeout
@@ -413,6 +526,25 @@ class Pipeline:
         self.env: dict[str, str] = {}
         self.common: list[str] = []
 
+    def _load_contract_for_triage(self):
+        """Frozen target contract, or the Python default when invalid/missing.
+
+        The triage decision (not this loader) owns the reject outcome;
+        the contract is still needed for the ``task.created`` payload on
+        the reject path.
+        """
+        try:
+            return load_contract(self.repo)
+        except ContractError:
+            from orchestrator.target_contract import TargetContract
+
+            return TargetContract(
+                command=(sys.executable, "-m", "pytest", "-q"),
+                green_exit_codes=(0,),
+                write_roots=("tests",),
+                tester_red_exit_codes=(0, 5),
+            )
+
     # -- run ---------------------------------------------------------------
 
     async def execute(self) -> PipelineResult:
@@ -421,6 +553,12 @@ class Pipeline:
             self.worktree = await self._open_worktree()
             self._prepare_env()
             finished = self.state.stage == "done"
+            if not finished and self.triage.outcome != "run":
+                # Deterministic reject / needs_human: evidence chain only,
+                # zero agent turns. task.created was published (with the
+                # triage fields) by _create_worktree before this point.
+                await self._publish_triage_terminal()
+                return self._terminal_result()
             if not finished:
                 await self._run_stages()
                 await self._publish_completed()
@@ -445,7 +583,11 @@ class Pipeline:
                     self.task_id,
                     AGENT_ORCHESTRATOR,
                     SUBJECTS["factory.task.completed"],
-                    {"gate": self.state.gate, "reason": reason},
+                    {
+                        "gate": self.state.gate,
+                        "reason": reason,
+                        "strategyId": self.state.strategy_id,
+                    },
                 ),
             )
             return PipelineResult(
@@ -456,6 +598,11 @@ class Pipeline:
                 1,
                 self.state.review,
                 self.state.repairs,
+                strategy_id=self.state.strategy_id,
+                strategy_source=self.state.strategy_source,
+                triage_outcome=self.state.triage_outcome,
+                triage_reason_code=self.state.triage_reason_code,
+                output_artifacts=self.state.output_artifacts,
             )
         finally:
             if self.cleanup and self.worktree is not None:
@@ -476,14 +623,46 @@ class Pipeline:
             await self._apply_sealed()
             self._advance("done")
             return
-        for stage in STAGES[STAGES.index(self.state.stage) + 1 :]:
-            if stage == "done":
+        # The strategy's stage list drives the walk; STAGES stays the
+        # checkpoint vocabulary. The walk re-reads the current strategy
+        # after every stage because the planner may adopt a new one
+        # after the plan stage (layer 2). A stage the strategy does not
+        # declare (e.g. test under docs) is skipped, never invented.
+        # The optional researcher stage is not part of the implement/docs
+        # stage lists: it runs before plan whenever the operator enabled
+        # it, and the checkpoint milestone advances to "research".
+        current = (
+            STAGES.index(self.state.stage) if self.state.stage in STAGES else -1
+        )
+        while True:
+            strategy = get_strategy(self.state.strategy_id)
+            if (
+                self.state.stage == "created"
+                and strategy.allow_researcher
+                and self.researcher
+            ):
+                if await self._research():
+                    self._advance("research")
+                    current = STAGES.index("research")
+                    if self.state.triage_outcome == "needs_human":
+                        return
+                    continue
+                return
+            next_stage = None
+            for stage in strategy.stages:
+                if STAGES.index(stage) > current:
+                    next_stage = stage
+                    break
+            if next_stage is None:
                 self._advance("done")
-                break
-            completed = await handlers[stage]()
+                return
+            completed = await handlers[next_stage]()
             if not completed:
                 return
-            self._advance(stage)
+            self._advance(next_stage)
+            current = STAGES.index(next_stage)
+            if self.state.triage_outcome == "needs_human":
+                return
 
     def _advance(self, stage: str) -> None:
         """Checkpoint: hash the worktree and record the completed milestone."""
@@ -492,37 +671,154 @@ class Pipeline:
         self.state.save(self._paths().state)
 
     def _result(self) -> PipelineResult:
-        passed = (
-            self.state.gate == "passed"
-            and self.state.review == "passed"
-            and self.state.apply_error is None
-        )
+        strategy = get_strategy(self.state.strategy_id)
+        if strategy.terminal == "output":
+            ok = (
+                self.state.triage_outcome == ""
+                and self.state.stage == "done"
+                and self.state.apply_error is None
+                and not self.state.reason
+            )
+            exit_code = 0 if ok else 1
+        elif strategy.terminal == "reject":
+            exit_code = 1
+        else:
+            passed = (
+                self.state.gate == "passed"
+                and self.state.review == "passed"
+                and self.state.apply_error is None
+                and self.state.triage_outcome == ""
+            )
+            exit_code = 0 if passed else 1
         return PipelineResult(
             self.task_id,
             self.state.gate,
             self.state.reason,
             self.worktree or Path("."),
-            0 if passed else 1,
+            exit_code,
             self.state.review,
             self.state.repairs,
             self.state.applied,
             self.state.apply_error,
             self.state.review_mode,
+            strategy_id=self.state.strategy_id,
+            strategy_source=self.state.strategy_source,
+            triage_outcome=self.state.triage_outcome,
+            triage_reason_code=self.state.triage_reason_code,
+            output_artifacts=self.state.output_artifacts,
         )
 
-    async def _publish_completed(self) -> None:
+    def _terminal_result(self) -> PipelineResult:
+        return PipelineResult(
+            self.task_id,
+            self.state.gate,
+            self.state.reason,
+            self.worktree or Path("."),
+            1,
+            self.state.review,
+            self.state.repairs,
+            strategy_id=self.state.strategy_id,
+            strategy_source=self.state.strategy_source,
+            triage_outcome=self.state.triage_outcome,
+            triage_reason_code=self.state.triage_reason_code,
+            output_artifacts=self.state.output_artifacts,
+        )
+
+    async def _publish_triage_terminal(self) -> None:
+        """Evidence chain for a deterministic reject / needs_human."""
+        decision = self.triage
+        self.state.reason = decision.reason
+        self.state.gate = "rejected"
+        self.state.review = "missing"
+        self.state.save(self._paths().state)
+        if decision.outcome == "reject":
+            await publish_event(
+                self.js,
+                make_event(
+                    self.task_id,
+                    AGENT_ORCHESTRATOR,
+                    SUBJECTS["factory.triage.rejected"],
+                    {
+                        "reasonCode": decision.reason_code,
+                        "reason": decision.reason,
+                        "strategyId": "reject",
+                        "strategyCatalogVersion": CATALOG_VERSION,
+                    },
+                ),
+            )
+        payload: dict[str, Any] = {
+            "gate": "rejected",
+            "review": "missing",
+            "reason": decision.reason,
+            "strategyId": self.state.strategy_id,
+            "triageOutcome": decision.outcome,
+            "reasonCode": decision.reason_code,
+        }
+        if decision.outcome == "needs_human":
+            payload["awaitingHuman"] = True
         await publish_event(
             self.js,
             make_event(
                 self.task_id,
                 AGENT_ORCHESTRATOR,
                 SUBJECTS["factory.task.completed"],
+                payload,
+            ),
+        )
+        self._advance("done")
+
+    async def _publish_triage_decided(
+        self,
+        *,
+        source: str,
+        outcome: str,
+        reason_code: str | None,
+        reason: str,
+        suggested: str | None,
+    ) -> None:
+        await publish_event(
+            self.js,
+            make_event(
+                self.task_id,
+                AGENT_ORCHESTRATOR,
+                SUBJECTS["factory.triage.decided"],
                 {
-                    "gate": self.state.gate,
-                    "review": self.state.review,
-                    "reason": self.state.reason,
-                    "awaitingHuman": self.state.review == "needs_human",
+                    "strategyId": self.state.strategy_id,
+                    "strategyCatalogVersion": CATALOG_VERSION,
+                    "source": source,
+                    "outcome": outcome,
+                    "reasonCode": reason_code,
+                    "reason": reason,
+                    "suggestedStrategy": suggested,
+                    "warnings": list(self.triage.warnings),
                 },
+            ),
+        )
+
+    async def _publish_completed(self) -> None:
+        strategy = get_strategy(self.state.strategy_id)
+        payload: dict[str, Any] = {
+            "gate": self.state.gate,
+            "review": self.state.review,
+            "reason": self.state.reason,
+            "awaitingHuman": self.state.review == "needs_human"
+            or self.state.triage_outcome == "needs_human",
+            "strategyId": self.state.strategy_id,
+        }
+        if strategy.terminal == "output":
+            payload["outputArtifacts"] = [
+                dict(item) for item in self.state.output_artifacts
+            ]
+        if self.state.triage_outcome:
+            payload["triageOutcome"] = self.state.triage_outcome
+            payload["reasonCode"] = self.state.triage_reason_code or None
+        await publish_event(
+            self.js,
+            make_event(
+                self.task_id,
+                AGENT_ORCHESTRATOR,
+                SUBJECTS["factory.task.completed"],
+                payload,
             ),
         )
 
@@ -551,6 +847,7 @@ class Pipeline:
             raise StateError(
                 f"pipeline state belongs to {state.task_id!r}, not {self.task_id!r}"
             )
+        ensure_strategy_matches(state, self.strategy_hint)
         ensure_checkpoint_matches(state, worktree)
         self.state = state
         return worktree
@@ -566,6 +863,13 @@ class Pipeline:
         self.state = PipelineState(
             task_id=self.task_id,
             attempt_repair_reason=self.repair_reason or None,
+            strategy_id=self.strategy_id,
+            strategy_catalog_version=CATALOG_VERSION,
+            strategy_hint=self.strategy_hint,
+            strategy_source=self.strategy_source,
+            triage_outcome=self.triage.outcome if self.triage.outcome != "run" else "",
+            triage_reason_code=self.triage.reason_code or "",
+            triage_reason=self.triage.reason,
         )
         # Scoped lookup only: a brand-new task must not trigger a full-stream replay.
         events = await replay_task_events(self.js, self.task_id, include_legacy=False)
@@ -608,6 +912,18 @@ class Pipeline:
                     "testerRedExitCodes": list(contract.tester_red_exit_codes),
                     "testerWriteRoots": list(contract.write_roots),
                     "repairOf": self.repair_of or "",
+                    "strategyId": self.state.strategy_id,
+                    "strategyCatalogVersion": CATALOG_VERSION,
+                    "strategyHint": self.strategy_hint,
+                    **(
+                        {
+                            "triageOutcome": self.triage.outcome,
+                            "triageReasonCode": self.triage.reason_code,
+                            "triageReason": self.triage.reason,
+                        }
+                        if self.triage.outcome != "run"
+                        else {}
+                    ),
                 },
             ),
         )
@@ -725,6 +1041,10 @@ class Pipeline:
 
     async def _research(self) -> bool:
         if not self.researcher:
+            if self.state.strategy_id == "research-only":
+                # The strategy requires the researcher; without one the
+                # plan sidecar is still a valid output artifact.
+                return True
             return True
         cmd = _command(self.researcher) + self.common + [
             "--ticket",
@@ -781,7 +1101,92 @@ class Pipeline:
                 status="error",
             )
             return False
+        await self._confirm_strategy(plan_text)
+        if self.state.triage_outcome == "needs_human":
+            return False
+        if self.state.strategy_id == "research-only":
+            self._collect_output_artifacts()
         return True
+
+    def _collect_output_artifacts(self) -> None:
+        artifacts: list[dict[str, Any]] = []
+        candidates = (
+            ("research", self._paths().research),
+            ("plan", self._paths().plan),
+        )
+        for role, path in candidates:
+            try:
+                text = path.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            artifacts.append(
+                {
+                    "role": role,
+                    "path": str(path),
+                    "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                    "chars": len(text),
+                }
+            )
+        self.state.output_artifacts = tuple(artifacts)
+
+    async def _confirm_strategy(self, plan_text: str) -> None:
+        """Planner confirmation of the resolved strategy (layer 2).
+
+        The planner's strategy line may adopt ``docs``/``research-only``
+        over an ``implement`` default suggestion, or escalate to
+        ``needs_human``. It never produces the terminal reject. An
+        explicit operator hint always wins; a planner deviation is then
+        only recorded in the plan sidecar (already evidence) plus a
+        printed warning.
+        """
+        line = strategy_line(plan_text)
+        planner_id = line.strategy_id
+        reason_code = line.reason_code
+        current = self.state.strategy_id
+        explicit_hint = self.strategy_hint != "auto"
+
+        if planner_id == "reject" and not explicit_hint:
+            code = reason_code if reason_code in PLANNER_REASON_CODES else "ambiguous_ticket"
+            self.state.triage_outcome = "needs_human"
+            self.state.triage_reason_code = code
+            self.state.triage_reason = (
+                f"planner classified the ticket as reject ({code}); "
+                "a human decides whether this run should continue"
+            )
+            self.state.strategy_source = "planner"
+            await self._publish_triage_decided(
+                source="planner",
+                outcome="needs_human",
+                reason_code=code,
+                reason=self.state.triage_reason,
+                suggested=self.state.strategy_id,
+            )
+            return
+
+        if planner_id in ("docs", "research-only") and not explicit_hint and current == "implement":
+            self.apply = False
+            self.state.strategy_id = planner_id
+            self.state.strategy_source = "planner"
+            self.strategy = get_strategy(planner_id)
+            await self._publish_triage_decided(
+                source="planner",
+                outcome="run",
+                reason_code=None,
+                reason=f"planner adopted strategy {planner_id!r} over the implement default",
+                suggested=planner_id,
+            )
+            return
+
+        if explicit_hint and planner_id and planner_id != current:
+            print(
+                f"strategy hint {self.strategy_hint!r} wins over planner "
+                f"strategy {planner_id!r} (recorded in the plan sidecar)",
+                file=sys.stderr,
+            )
+        if planner_id == current:
+            self.state.strategy_source = (
+                "operator" if explicit_hint else self.state.strategy_source
+            )
 
     async def _test(self) -> bool:
         contract = self.contract
@@ -829,6 +1234,8 @@ class Pipeline:
 
     async def _build_gate(self) -> bool:
         contract = self.contract
+        strategy = get_strategy(self.state.strategy_id)
+        contract_mode = strategy.gate_mode == "contract"
         while True:
             cmd = (
                 _command(self.builder)
@@ -881,11 +1288,13 @@ class Pipeline:
             v_cmd = _command(self.verifier) + self.common + gate_cli_flags(contract) + [
                 "--timeout",
                 str(self.timeout),
-                "--tester-lock",
-                str(self._paths().lock),
                 "--output-dir",
                 str(self._paths().outputs),
             ]
+            if not contract_mode:
+                # tester-red mode: the verifier enforces the tester lock.
+                # contract mode (docs): no lock file, no lock check.
+                v_cmd += ["--tester-lock", str(self._paths().lock)]
             v_code, v_out, v_timeout = await _run_process(
                 v_cmd, self.timeout, self.env, "verifier"
             )

@@ -29,6 +29,7 @@ from orchestrator.pipeline import (
     gate_approved_hash as gate_approved_hash,
 )
 from orchestrator.sandbox import kill_active_processes
+from orchestrator.strategies import HINT_IDS
 from orchestrator.target_contract import ContractError
 
 
@@ -121,6 +122,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Task id this run continues as a manual repair",
     )
+    parser.add_argument(
+        "--strategy",
+        choices=HINT_IDS,
+        default="auto",
+        help="Execution strategy: auto (deterministic triage) or a catalog id",
+    )
     return parser.parse_args(argv)
 
 
@@ -144,6 +151,7 @@ async def run_pipeline(
     task_id: str | None = None,
     repair_reason: str | None = None,
     repair_of: str | None = None,
+    strategy: str = "auto",
 ) -> PipelineResult:
     """Run one task through the stage pipeline (see orchestrator.pipeline)."""
     pipeline = Pipeline(
@@ -166,6 +174,7 @@ async def run_pipeline(
         task_id=task_id,
         repair_reason=repair_reason,
         repair_of=repair_of,
+        strategy=strategy,
     )
     return await pipeline.execute()
 
@@ -174,14 +183,27 @@ def _print_result(result: PipelineResult, repo: Path) -> None:
     allowed = "yes" if result.exit_code == 0 else "no"
     print()
     print(f"taskId:        {result.task_id}")
+    print(f"strategy:      {result.strategy_id} (source: {result.strategy_source})")
     print(f"gate:          {result.gate}")
     review_label = result.review
     if result.review == "passed" and result.review_mode == "demo":
         review_label = "passed (demo)"
     print(f"review:        {review_label}")
     print(f"repairs:       {result.repairs}")
-    if result.review == "needs_human":
+    if result.review == "needs_human" or result.triage_outcome == "needs_human":
         print("human:         waiting for a decision in the monitor")
+    if result.triage_outcome:
+        label = f"triage:        {result.triage_outcome}"
+        if result.triage_reason_code:
+            label += f" ({result.triage_reason_code})"
+        print(label)
+    if result.output_artifacts:
+        print("output:        ")
+        for artifact in result.output_artifacts:
+            role = artifact.get("role") or "output"
+            path = artifact.get("path") or ""
+            digest = str(artifact.get("sha256") or "")[:12]
+            print(f"  {role}: {path} sha256={digest}")
     print(f"reason:        {result.reason}")
     print(f"worktree:      {result.worktree}")
     if result.applied:
@@ -223,6 +245,7 @@ async def _amain(args: argparse.Namespace) -> int:
         task_id=args.task_id,
         repair_reason=args.repair_reason,
         repair_of=args.repair_of,
+        strategy=args.strategy,
     )
     _print_result(result, Path(args.repo))
     return result.exit_code

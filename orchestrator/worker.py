@@ -52,6 +52,7 @@ from orchestrator.policy import (
     resolve_inside,
 )
 from orchestrator.run_register import read_register, register_path, update_register
+from orchestrator.strategies import is_valid_hint
 
 logger = logging.getLogger("orchestrator.worker")
 
@@ -85,6 +86,7 @@ class CommandSpec:
     repair_of: str | None
     repair_reason: str
     requested: dict[str, Any]
+    strategy: str = "auto"
 
 
 def _bounded_int(raw: object, *, field: str, default: int, low: int, high: int) -> int:
@@ -165,6 +167,15 @@ def parse_command(
     repair_reason = str(payload.get("repairReason") or "").strip()
     if len(repair_reason) > REASON_CAP:
         raise CommandError(f"repair reason is too long (limit {REASON_CAP:,} chars)")
+    raw_strategy = payload.get("strategy")
+    if raw_strategy is None or (isinstance(raw_strategy, str) and not raw_strategy.strip()):
+        strategy = "auto"
+    elif is_valid_hint(raw_strategy):
+        strategy = str(raw_strategy)
+    else:
+        raise CommandError(
+            "strategy must be one of auto, implement, research-only, docs, reject"
+        )
 
     return CommandSpec(
         event_id=event_id,
@@ -179,6 +190,7 @@ def parse_command(
         repair_of=repair_of,
         repair_reason=repair_reason,
         requested=payload,
+        strategy=strategy,
     )
 
 
@@ -217,6 +229,8 @@ def command_argv(
         argv += ["--repair-reason", spec.repair_reason]
     if spec.repair_of:
         argv += ["--repair-of", spec.repair_of]
+    if spec.strategy != "auto":
+        argv += ["--strategy", spec.strategy]
     return argv
 
 
@@ -365,7 +379,10 @@ class Worker:
             if not task_id:
                 continue
             kind = event.get("type")
-            if kind == SUBJECTS["factory.task.created"]:
+            if kind in (
+                SUBJECTS["factory.task.created"],
+                SUBJECTS["factory.triage.rejected"],
+            ):
                 self.created_tasks.add(task_id)
             elif kind == SUBJECTS["factory.task.cancelled"]:
                 self.cancelled_tasks.add(task_id)
@@ -631,7 +648,10 @@ class Worker:
     ) -> bool:
         async def wait_event() -> bool:
             async for event in follow_task_events(js, task_id, include_history=True):
-                if event.get("type") == SUBJECTS["factory.task.created"]:
+                if event.get("type") in (
+                    SUBJECTS["factory.task.created"],
+                    SUBJECTS["factory.triage.rejected"],
+                ):
                     return True
                 if event.get("type") == SUBJECTS["factory.task.completed"]:
                     return False

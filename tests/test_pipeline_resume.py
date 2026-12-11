@@ -33,7 +33,6 @@ from orchestrator.pipeline import (
     StateError,
     ensure_checkpoint_matches,
 )
-from orchestrator.target_contract import ContractError
 from orchestrator.worktree import create_worktree, ensure_git_repo
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -93,8 +92,12 @@ def _pipeline(repo: Path, worktree_root: Path, task_id: str) -> Pipeline:
 def test_pipeline_rejects_go_marker_repo_without_factory_toml(tmp_path: Path):
     repo = _copy_target(tmp_path)
     (repo / "go.mod").write_text("module example.com/x\n")
-    with pytest.raises(ContractError, match="factory.toml"):
-        _pipeline(repo, tmp_path / "wt", "preflight-reject-1")
+    # Deterministic triage: the constructor no longer raises; the
+    # reject decision is published as evidence once connected (§4, §6).
+    pipeline = _pipeline(repo, tmp_path / "wt", "preflight-reject-1")
+    assert pipeline.triage.outcome == "reject"
+    assert pipeline.triage.reason_code == "missing_contract"
+    assert pipeline.strategy_id == "reject"
 
 
 def test_pipeline_warns_on_go_ticket_without_factory_toml(
@@ -117,7 +120,10 @@ def test_pipeline_warns_on_go_ticket_without_factory_toml(
     captured = capsys.readouterr()
     assert "preflight warning" in captured.err
     assert "Go" in captured.err
-    # Warning only: the frozen contract stays the Python default.
+    # Promoted to a human decision (§4): the run does not start stages,
+    # but the frozen contract stays the Python default for evidence.
+    assert pipeline.triage.outcome == "needs_human"
+    assert pipeline.triage.reason_code == "stack_mismatch_hint"
     assert pipeline.contract.command[1:] == ("-m", "pytest", "-q")
 
 
@@ -147,6 +153,14 @@ def test_state_roundtrip_keeps_every_field():
         attempt_repair_reason="retry",
         applied=("utils.py", "tests/test_utils.py"),
         apply_error=None,
+        strategy_id="docs",
+        strategy_catalog_version=1,
+        strategy_hint="docs",
+        strategy_source="operator",
+        triage_outcome="",
+        triage_reason_code="",
+        triage_reason="",
+        output_artifacts=(),
     )
     data = state.to_dict()
     assert data["taskId"] == "task-1"

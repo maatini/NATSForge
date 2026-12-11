@@ -130,6 +130,45 @@ def test_parse_command_requires_event_id(tmp_path: Path):
         parse_command(event, factory_root=FACTORY_ROOT, worktree_root=worktree)
 
 
+def test_parse_command_accepts_strategy_and_forwards_it(tmp_path: Path):
+    worktree = _worktree(tmp_path)
+    ticket = _ticket(worktree)
+    event = _command_event("task-strategy", ticket, strategy="docs")
+    spec = parse_command(
+        event,
+        factory_root=FACTORY_ROOT,
+        worktree_root=worktree,
+    )
+    assert spec.strategy == "docs"
+
+    argv = command_argv(spec, worktree_root=worktree)
+    assert "--strategy" in argv
+    assert argv[argv.index("--strategy") + 1] == "docs"
+
+
+def test_parse_command_rejects_unknown_strategy(tmp_path: Path):
+    worktree = _worktree(tmp_path)
+    ticket = _ticket(worktree)
+    event = _command_event("task-strategy-bad", ticket, strategy="banana")
+    with pytest.raises(CommandError, match="strategy must be one of"):
+        parse_command(event, factory_root=FACTORY_ROOT, worktree_root=worktree)
+
+
+def test_parse_command_defaults_strategy_to_auto(tmp_path: Path):
+    worktree = _worktree(tmp_path)
+    ticket = _ticket(worktree)
+    event = _command_event("task-strategy-auto", ticket)
+    spec = parse_command(
+        event,
+        factory_root=FACTORY_ROOT,
+        worktree_root=worktree,
+    )
+    assert spec.strategy == "auto"
+
+    argv = command_argv(spec, worktree_root=worktree)
+    assert "--strategy" not in argv
+
+
 def test_ledger_persists_across_instances(tmp_path: Path):
     ledger = CommandLedger(tmp_path / "wt")
     ledger.mark("evt-1", "started", taskId="t1")
@@ -235,6 +274,93 @@ def test_worker_skips_command_for_existing_task(nats_url: str, tmp_path: Path):
     assert [item["type"] for item in events].count("factory.task.created") == 1
     assert worker.ledger.seen(event["eventId"])["outcome"] == "duplicate"
     assert read_register(worktree, "worker-dup") is None
+
+
+def test_worker_seeds_created_tasks_from_triage_rejected(nats_url: str, tmp_path: Path):
+    worktree = _worktree(tmp_path)
+    _ticket(worktree)
+
+    async def seed() -> None:
+        nc, js = await connect_js(nats_url)
+        try:
+            await publish_event(
+                js,
+                make_event(
+                    "worker-triage",
+                    AGENT_ORCHESTRATOR,
+                    SUBJECTS["factory.triage.rejected"],
+                    {"reasonCode": "repo_missing"},
+                ),
+            )
+        finally:
+            await nc.close()
+
+    asyncio.run(seed())
+
+    worker = Worker(
+        nats_url=nats_url,
+        worktree_root=worktree,
+        factory_root=FACTORY_ROOT,
+        main_module="tests.fake_orchestrator",
+        task_create_timeout=5,
+    )
+
+    async def prime() -> None:
+        nc, js = await connect_js(nats_url)
+        try:
+            await worker._prime_from_stream(js)
+        finally:
+            await nc.close()
+
+    asyncio.run(prime())
+    assert "worker-triage" in worker.created_tasks
+
+
+def test_wait_for_task_created_accepts_triage_rejected(nats_url: str, tmp_path: Path):
+    worktree = _worktree(tmp_path)
+    _ticket(worktree)
+
+    async def seed() -> None:
+        nc, js = await connect_js(nats_url)
+        try:
+            await publish_event(
+                js,
+                make_event(
+                    "worker-triage-wait",
+                    AGENT_ORCHESTRATOR,
+                    SUBJECTS["factory.triage.rejected"],
+                    {"reasonCode": "repo_missing"},
+                ),
+            )
+        finally:
+            await nc.close()
+
+    asyncio.run(seed())
+
+    worker = Worker(
+        nats_url=nats_url,
+        worktree_root=worktree,
+        factory_root=FACTORY_ROOT,
+        main_module="tests.fake_orchestrator",
+        task_create_timeout=5,
+    )
+
+    class _ExitedProcess:
+        returncode = 0
+
+        async def wait(self) -> int:
+            return 0
+
+    async def wait_for_start() -> bool:
+        nc, js = await connect_js(nats_url)
+        try:
+            return await worker._wait_for_task_created(
+                js, "worker-triage-wait", _ExitedProcess()
+            )
+        finally:
+            await nc.close()
+
+    assert asyncio.run(wait_for_start()) is True
 
 
 def test_worker_rejects_bad_command_and_acks_it(nats_url: str, tmp_path: Path):

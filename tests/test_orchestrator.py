@@ -13,7 +13,6 @@ import pytest
 from events.schema import SUBJECTS
 from orchestrator.main import gate_approved_hash, main, run_pipeline
 from orchestrator.nats_client import connect_js, replay_task_events
-from orchestrator.target_contract import ContractError
 
 ROOT = Path(__file__).resolve().parents[1]
 FAKE_BUILDER = ROOT / "tests" / "fakes" / "fake_builder.py"
@@ -689,23 +688,33 @@ async def test_custom_command_exit_0_is_tester_red(nats_url: str, tmp_path: Path
     assert builder_starts == []
 
 
-async def test_invalid_factory_toml_raises_before_nats(tmp_path: Path):
+async def test_invalid_factory_toml_is_triage_reject_with_evidence(tmp_path: Path, nats_url: str):
     repo = tmp_path / "repo"
     repo.mkdir()
     (repo / "factory.toml").write_text("[[[")
     (tmp_path / "ticket.md").write_text("# t\n")
-    with pytest.raises(ContractError, match="invalid factory.toml"):
-        await run_pipeline(
-            ticket=tmp_path / "ticket.md",
-            repo=repo,
-            nats_url="nats://127.0.0.1:1",
-            worktree_root=tmp_path / "wt",
-            max_turns=1,
-            timeout=5,
-            cleanup=True,
-            **_fakes(),
-        )
-    assert not (tmp_path / "wt").exists() or not any((tmp_path / "wt").rglob("*"))
+    result = await run_pipeline(
+        ticket=tmp_path / "ticket.md",
+        repo=repo,
+        nats_url=nats_url,
+        worktree_root=tmp_path / "wt",
+        max_turns=1,
+        timeout=5,
+        cleanup=True,
+        **_fakes(),
+    )
+    assert result.exit_code == 1
+    assert result.strategy_id == "reject"
+    assert result.triage_outcome == "reject"
+    assert result.triage_reason_code == "invalid_contract"
+    assert "invalid factory.toml" in result.reason
+    events = await _events(nats_url, result.task_id)
+    types = [event["type"] for event in events]
+    assert types == [
+        SUBJECTS["factory.task.created"],
+        SUBJECTS["factory.triage.rejected"],
+        SUBJECTS["factory.task.completed"],
+    ]
 
 
 def test_main_maps_contract_error_to_exit_2(tmp_path: Path, monkeypatch, capsys):
@@ -717,12 +726,12 @@ def test_main_maps_contract_error_to_exit_2(tmp_path: Path, monkeypatch, capsys)
     monkeypatch.setattr(
         sys,
         "argv",
-        ["orchestrator", "--ticket", str(ticket), "--repo", str(repo)],
+        ["orchestrator", "--ticket", str(ticket), "--repo", str(repo), "--apply"],
     )
     with pytest.raises(SystemExit) as excinfo:
         main()
     assert excinfo.value.code == 2
-    assert "invalid factory.toml" in capsys.readouterr().err
+    assert "--apply" in capsys.readouterr().err
 
 
 async def test_pipeline_publishes_hashed_output_artifacts(nats_url: str, tmp_path: Path):

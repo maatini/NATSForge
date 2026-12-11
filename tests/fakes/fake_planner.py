@@ -49,9 +49,15 @@ async def run(args: argparse.Namespace) -> int:
         )
         ticket = Path(args.ticket).read_text()
         first = ticket.strip().splitlines()[0] if ticket.strip() else "plan"
+        strategy = os.environ.get("FAKE_PLAN_STRATEGY", "implement")
+        reason_code = os.environ.get("FAKE_PLAN_REASON_CODE", "")
+        strategy_line = f"strategy: {strategy}"
+        if reason_code:
+            strategy_line += f" reason_code: {reason_code}"
         text = (
             "# Plan\n\n"
             "## Task type\n"
+            f"{strategy_line}\n"
             "function — follow the ticket as a small change.\n\n"
             "## Architecture\n"
             "existing tree: keep the current module layout.\n\n"

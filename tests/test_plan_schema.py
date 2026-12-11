@@ -13,6 +13,7 @@ from agents.planner import PLANNER_SYSTEM
 VALID_PLAN = """# Plan
 
 ## Task type
+strategy: implement
 function — a single helper in an existing module.
 
 ## Architecture
