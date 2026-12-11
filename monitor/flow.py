@@ -99,6 +99,13 @@ class RunContext:
     worktree: str | None = None
     sidecar_dir: str | None = None
     test_command: tuple[str, ...] = ()
+    # Strategy triage (spec §6/§9): legacy events without strategyId
+    # project as "implement"; the triage fields stay None until a
+    # task.created/triage.* event names them.
+    strategy_id: str | None = "implement"
+    strategy_hint: str | None = None
+    triage_outcome: str | None = None
+    triage_reason_code: str | None = None
 
 
 @dataclass(frozen=True)
@@ -110,6 +117,11 @@ class Outcome:
     completed: bool = False
     cancelled: bool = False
     human: str = "missing"
+    # Strategy triage projection (spec §6): mirrored from the terminal
+    # event so the flow view needs no second pass over the event chain.
+    strategy_id: str | None = None
+    triage_outcome: str | None = None
+    triage_reason_code: str | None = None
 
 
 @dataclass
@@ -339,6 +351,13 @@ def build_flow(events: list[dict[str, Any]], *, worktree_root: Path | None = Non
     sealed_hash = ""
     outcome_reason = ""
     cancelled = False
+    strategy_id: str | None = None
+    strategy_hint: str | None = None
+    triage_outcome: str | None = None
+    triage_reason_code: str | None = None
+    outcome_strategy_id: str | None = None
+    outcome_triage_outcome: str | None = None
+    outcome_triage_reason_code: str | None = None
 
     runs: list[StageRun] = []
     open_runs: dict[str, StageRun] = {}
@@ -445,6 +464,66 @@ def build_flow(events: list[dict[str, Any]], *, worktree_root: Path | None = Non
             raw_command = payload.get("testCommand")
             if isinstance(raw_command, list):
                 test_command = tuple(str(part) for part in raw_command)
+            strategy_id = str(payload.get("strategyId") or "") or None
+            strategy_hint = str(payload.get("strategyHint") or "") or None
+            triage_outcome = str(payload.get("triageOutcome") or "") or None
+            triage_reason_code = str(payload.get("triageReasonCode") or "") or None
+
+        elif event_type == SUBJECTS["factory.triage.rejected"]:
+            # Deterministic reject chain (spec §6): created -> rejected ->
+            # completed. The event becomes its own triage stage card so the
+            # flow shows it; the run context picks up strategy/outcome.
+            strategy_id = str(payload.get("strategyId") or "") or strategy_id
+            triage_outcome = "reject"
+            triage_reason_code = (
+                str(payload.get("reasonCode") or "") or triage_reason_code
+            )
+            run = StageRun(
+                role="triage",
+                attempt=1,
+                source="orchestrator",
+                status="rejected",
+                started_at=timestamp,
+                finished_at=timestamp,
+                duration_s=0.0,
+                inputs=[StageInput(kind="reason", reason=str(payload.get("reason") or ""))],
+                result=str(payload.get("reason") or "") or "reject",
+                result_detail=str(payload.get("reason") or ""),
+            )
+            run.events.append(event)
+            runs.append(run)
+            last_runs["triage"] = run
+
+        elif event_type == SUBJECTS["factory.triage.decided"]:
+            # Planner adoption / escalation (spec §5). Only terminal
+            # outcomes (reject/needs_human) get a stage card; a plain
+            # "run" adoption stays visible as context + outcome fields.
+            decided_strategy = str(payload.get("strategyId") or "") or None
+            decided_outcome = str(payload.get("outcome") or "") or None
+            decided_reason_code = str(payload.get("reasonCode") or "") or None
+            if decided_strategy:
+                strategy_id = decided_strategy
+            if decided_outcome:
+                triage_outcome = decided_outcome
+            if decided_reason_code:
+                triage_reason_code = decided_reason_code
+            if decided_outcome in {"reject", "needs_human"}:
+                status = "rejected" if decided_outcome == "reject" else "needs_human"
+                run = StageRun(
+                    role="triage",
+                    attempt=1,
+                    source="orchestrator",
+                    status=status,
+                    started_at=timestamp,
+                    finished_at=timestamp,
+                    duration_s=0.0,
+                    inputs=[StageInput(kind="reason", reason=str(payload.get("reason") or ""))],
+                    result=str(payload.get("reason") or "") or status,
+                    result_detail=str(payload.get("reason") or ""),
+                )
+                run.events.append(event)
+                runs.append(run)
+                last_runs["triage"] = run
 
         elif event_type == SUBJECTS["factory.agent.started"]:
             if role == "gate":
@@ -675,6 +754,9 @@ def build_flow(events: list[dict[str, Any]], *, worktree_root: Path | None = Non
             gate_state = str(payload.get("gate") or gate_state)
             review_state = str(payload.get("review") or review_state)
             outcome_reason = str(payload.get("reason") or outcome_reason)
+            outcome_strategy_id = str(payload.get("strategyId") or "") or None
+            outcome_triage_outcome = str(payload.get("triageOutcome") or "") or None
+            outcome_triage_reason_code = str(payload.get("reasonCode") or "") or None
             for run in list(open_runs.values()):
                 finish(run, "incomplete", timestamp)
 
@@ -689,6 +771,9 @@ def build_flow(events: list[dict[str, Any]], *, worktree_root: Path | None = Non
         review_state == "passed"
         or (review_state == "needs_human" and human_state == "approved")
     )
+    # Terminal event wins for the outcome fields; the context keeps the
+    # resolved strategy (a planner adoption after plan still counts).
+    final_strategy_id = outcome_strategy_id or strategy_id or "implement"
     outcome = Outcome(
         gate=gate_state,
         review=review_state,
@@ -697,6 +782,9 @@ def build_flow(events: list[dict[str, Any]], *, worktree_root: Path | None = Non
         completed=finished_at is not None,
         cancelled=cancelled,
         human=human_state,
+        strategy_id=outcome_strategy_id,
+        triage_outcome=outcome_triage_outcome or triage_outcome,
+        triage_reason_code=outcome_triage_reason_code or triage_reason_code,
     )
     context = RunContext(
         ticket_path=ticket_path,
@@ -705,6 +793,10 @@ def build_flow(events: list[dict[str, Any]], *, worktree_root: Path | None = Non
         worktree=worktree,
         sidecar_dir=sidecar_dir,
         test_command=test_command,
+        strategy_id=final_strategy_id,
+        strategy_hint=strategy_hint,
+        triage_outcome=triage_outcome,
+        triage_reason_code=triage_reason_code,
     )
     return Flow(
         context=context,

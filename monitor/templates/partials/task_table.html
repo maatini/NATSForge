@@ -52,6 +52,8 @@
       <td>{% if task.repo %}{{ task.repo.rstrip("/").split("/")[-1] }}{% endif %}</td>
       <td>
         <span class="badge stage-{{ task.stage }}">{{ task.stage }}</span>
+        {% if task.strategy_id and task.strategy_id != 'implement' %}<span class="chip" title="strategy">{{ task.strategy_id }}</span>{% endif %}
+        {% if task.triage_reason_code %}<span class="chip tone-fail" title="triage reason">{{ task.triage_reason_code }}</span>{% endif %}
         {% if task.attempt > 1 %}<span class="chip">attempt {{ task.attempt }}</span>{% endif %}
         {% set prog = dashboard.progress.get(task.task_id) if dashboard.progress else None %}
         {% if prog and prog.active %}

@@ -95,12 +95,24 @@ def task_status(task: TaskSummary) -> str:
         return "active"
     if task.review == "needs_human" and task.human == "missing":
         return "human"
+    # Triage reject is a failure even though no gate ever ran (spec §6).
+    if task.triage_outcome == "reject":
+        return "failed"
+    # research-only reaches its output terminal successfully (spec §6):
+    # completed with no triage outcome reads done, not failed.
+    if task.output_terminal:
+        return "done"
     if task.merge_allowed:
         return "done"
     return "failed"
 
 
 def failure_label(task: TaskSummary) -> str:
+    if task.triage_reason_code:
+        outcome = task.triage_outcome or "reject"
+        return f"triage {outcome} {task.triage_reason_code}"
+    if task.triage_outcome == "reject":
+        return "triage reject"
     if task.gate != "passed":
         return f"gate {task.gate}"
     if task.review != "passed":

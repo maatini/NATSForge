@@ -42,6 +42,7 @@ _ROLE_LABEL = {
     "reviewer": "Reviewer",
     "orchestrator": "Orchestrator",
     "human": "Human",
+    "triage": "Triage",
 }
 
 _TOOL_VERB = {
@@ -257,6 +258,12 @@ def render_event(
     if event_type == SUBJECTS["factory.review.rejected"]:
         return _verdict_line("Review rejected", payload, tone="fail", kind="review")
 
+    if event_type == SUBJECTS["factory.triage.decided"]:
+        return _triage_line(payload, rejected=False)
+
+    if event_type == SUBJECTS["factory.triage.rejected"]:
+        return _triage_line(payload, rejected=True)
+
     if event_type == SUBJECTS["factory.repair.started"]:
         attempt = payload.get("attempt")
         reason = str(payload.get("reason") or "")
@@ -389,6 +396,54 @@ def render_event(
     )
 
 
+def _triage_line(payload: dict[str, Any], *, rejected: bool) -> EventLine:
+    """One sentence for a triage decision (spec §6).
+
+    Deterministic: every present field becomes a ``key value`` bit in a
+    fixed order (strategy, source, outcome, reasonCode, reason), so the
+    same payload always renders the same line.
+    """
+    bits = ["Triage rejected" if rejected else "Triage decided"]
+    strategy = str(payload.get("strategyId") or "")
+    if strategy:
+        bits.append(f"strategy {strategy}")
+    source = str(payload.get("source") or "")
+    if source:
+        bits.append(f"source {source}")
+    outcome = str(payload.get("outcome") or "")
+    if rejected:
+        outcome = outcome or "reject"
+    if outcome:
+        bits.append(f"outcome {outcome}")
+    reason_code = str(payload.get("reasonCode") or "")
+    if reason_code:
+        bits.append(f"reason {reason_code}")
+    reason = str(payload.get("reason") or "")
+    head = first_line(reason)
+    if head:
+        bits.append(head)
+    if rejected:
+        tone = "fail"
+    elif outcome == "needs_human":
+        tone = "run"
+    elif outcome == "reject":
+        tone = "fail"
+    else:
+        tone = "ok"
+    chips: list[str] = []
+    if strategy:
+        chips.append(strategy)
+    if reason_code:
+        chips.append(reason_code)
+    return EventLine(
+        kind="triage",
+        text=" · ".join(bits),
+        detail=reason,
+        tone=tone,
+        chips=tuple(chips),
+    )
+
+
 def _artifact_line(
     word: str,
     payload: dict[str, Any],
@@ -475,6 +530,7 @@ _RUN_TONE = {
     "needs_human": "run",
     "approved": "ok",
     "invalid": "fail",
+    "cancelled": "fail",
 }
 
 
@@ -483,6 +539,8 @@ def _run_tone(status: str) -> str:
 
 
 def _run_summary(run: StageRun) -> str:
+    if run.role == "triage":
+        return first_line(run.result) or run.status
     if run.role == "repair":
         return first_line(run.result) or "repair requested"
     if run.role == "human":
@@ -725,12 +783,27 @@ def _step_state(status: str) -> tuple[str, str]:
     return "○", "muted"
 
 
+# Strategy stepper roles (spec §3/§9): ``build_gate`` covers
+# builder+gate in the monitor vocabulary. ``research-only`` shows
+# Researcher + Planner (no Apply); ``docs`` drops the Tester; ``reject``
+# shows a single Triage step. ``implement`` keeps the full list, with the
+# Researcher shown only when a card exists (today's behaviour).
+_STRATEGY_STEP_ROLES: dict[str, tuple[str, ...]] = {
+    "implement": ("researcher", "planner", "tester", "builder", "gate", "reviewer"),
+    "research-only": ("researcher", "planner"),
+    "docs": ("researcher", "planner", "builder", "gate", "reviewer"),
+    "reject": (),
+}
+
+
 def _stepper(flow: Flow, cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Fixed pipeline stepper derived from the stage cards.
 
     The pipeline is linear with repair loops, so a flat stepper (GitHub
     Actions / Argo style) reads truer than a DAG graph. Each step links
-    to the last card of its role.
+    to the last card of its role. When the run carries a known strategy,
+    the step list follows the strategy (spec §9); legacy runs without a
+    strategy field keep the researcher-only-when-present behaviour.
     """
     by_role: dict[str, dict[str, Any]] = {}
     for entry in cards:
@@ -751,26 +824,46 @@ def _stepper(flow: Flow, cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
             }
         )
 
-    order = ["researcher", "planner", "tester", "builder", "gate", "reviewer"]
-    for role in order:
+    strategy_id = flow.context.strategy_id
+    outcome = flow.outcome
+    # A rejected run (or a planner needs_human escalation) renders one
+    # Triage step instead of the stage list (spec §9).
+    triage_outcome = outcome.triage_outcome or flow.context.triage_outcome
+    if strategy_id == "reject" or triage_outcome == "reject":
+        triage_status = "rejected"
+    elif triage_outcome == "needs_human":
+        triage_status = "needs_human"
+    else:
+        triage_status = ""
+    if triage_status:
+        add("Triage", by_role.get("triage"), triage_status)
+        return steps
+
+    if strategy_id in _STRATEGY_STEP_ROLES:
+        role_order = _STRATEGY_STEP_ROLES[strategy_id]
+        allow_apply = strategy_id in {"implement", "docs"}
+    else:
+        role_order = ("researcher", "planner", "tester", "builder", "gate", "reviewer")
+        allow_apply = True
+    for role in role_order:
         card = by_role.get(role)
         if role == "researcher" and card is None:
             continue
         add(_ROLE_LABEL[role], card, str(card["status"]) if card else "pending")
-    outcome = flow.outcome
     needs_human_step = outcome.review == "needs_human" or "human" in by_role
     if needs_human_step:
         human_status = (
             "needs_human" if outcome.human == "missing" else outcome.human
         )
         add("Human", by_role.get("human"), human_status)
-    if outcome.merge_allowed:
-        apply_status = "ok"
-    elif outcome.completed:
-        apply_status = "rejected"
-    else:
-        apply_status = "pending"
-    add("Apply", None, apply_status)
+    if allow_apply:
+        if outcome.merge_allowed:
+            apply_status = "ok"
+        elif outcome.completed:
+            apply_status = "rejected"
+        else:
+            apply_status = "pending"
+        add("Apply", None, apply_status)
     return steps
 
 
@@ -804,7 +897,15 @@ def _flow_progress(
     elif awaiting:
         current_label = "Human decision"
     elif settled:
-        current_label = "Done" if flow.outcome.merge_allowed else "Finished"
+        # research-only output terminal reads Done (spec §6), like the
+        # status.py progress twin; a rejected triage stays fail.
+        if (
+            flow.context.strategy_id == "research-only"
+            and not (flow.outcome.triage_outcome or flow.context.triage_outcome)
+        ):
+            current_label = "Done"
+        else:
+            current_label = "Done" if flow.outcome.merge_allowed else "Finished"
     elif running is not None:
         current_label = str(running["label"])
     else:
@@ -838,6 +939,11 @@ def _flow_progress(
         "stage": current_label.lower(),
         "tone": "ok"
         if flow.outcome.merge_allowed
+        or (
+            settled
+            and flow.context.strategy_id == "research-only"
+            and not (flow.outcome.triage_outcome or flow.context.triage_outcome)
+        )
         else ("fail" if settled else "run"),
         "elapsed_s": None,
         "elapsed": elapsed,
@@ -959,6 +1065,12 @@ def flow_view(flow: Flow, *, now: datetime | None = None) -> dict[str, Any]:
     outcome = {
         "gate": flow.outcome.gate,
         "review": flow.outcome.review,
+        "strategy_id": context.strategy_id or "",
+        "strategy_hint": context.strategy_hint or "",
+        "triage_outcome": flow.outcome.triage_outcome or context.triage_outcome or "",
+        "triage_reason_code": (
+            flow.outcome.triage_reason_code or context.triage_reason_code or ""
+        ),
         "human": flow.outcome.human,
         "human_label": {
             "missing": "pending",
@@ -969,7 +1081,16 @@ def flow_view(flow: Flow, *, now: datetime | None = None) -> dict[str, Any]:
         "reason_detail": _completion_detail(flow),
         "merge_allowed": flow.outcome.merge_allowed,
         "merge_label": "YES" if flow.outcome.merge_allowed else "NO",
-        "tone": "ok" if flow.outcome.merge_allowed else ("fail" if flow.outcome.completed else "run"),
+        "tone": "ok"
+        if (
+            flow.outcome.merge_allowed
+            or (
+                flow.context.strategy_id == "research-only"
+                and flow.outcome.completed
+                and not (flow.outcome.triage_outcome or context.triage_outcome)
+            )
+        )
+        else ("fail" if flow.outcome.completed else "run"),
         "completed": flow.outcome.completed,
         "cancelled": flow.outcome.cancelled,
         "status": published,

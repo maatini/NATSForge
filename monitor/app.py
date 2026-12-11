@@ -681,6 +681,7 @@ def create_app(
             "name": str(form.get("name") or ""),
             "repo": str(form.get("repo") or ""),
             "review_mode": str(form.get("review_mode") or "strict"),
+            "strategy": str(form.get("strategy") or "auto"),
             "max_turns": str(form.get("max_turns") or "20"),
             "timeout": str(form.get("timeout") or "600"),
             "researcher": str(form.get("researcher") or "") in {"on", "true", "1"},
@@ -719,6 +720,7 @@ def create_app(
                 repo=submitted["repo"],
                 researcher=submitted["researcher"],
                 review_mode=submitted["review_mode"],
+                strategy=submitted["strategy"],
                 max_turns=submitted["max_turns"],
                 timeout=submitted["timeout"],
             )

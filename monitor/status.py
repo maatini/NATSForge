@@ -11,6 +11,17 @@ from monitor.flow import format_duration, format_relative, parse_timestamp
 
 _ROLE_ORDER = ("planner", "tester", "builder", "gate", "reviewer")
 
+# Strategy stage lists mapped to monitor roles (spec §3/§9). ``build_gate``
+# covers tester+builder+gate in the monitor vocabulary, so the role lists
+# below spell those out; unknown or legacy strategies keep the full list.
+_STRATEGY_ROLES: dict[str, tuple[str, ...]] = {
+    "implement": ("planner", "tester", "builder", "gate", "reviewer"),
+    "research-only": ("researcher", "planner"),
+    "docs": ("planner", "builder", "gate", "reviewer"),
+    "reject": (),
+}
+
+
 # No event for this long while a stage owns the run: the agent is probably
 # still thinking between tool calls, or it is stuck. Either way the UI must
 # say so instead of looking frozen.
@@ -45,6 +56,11 @@ class TaskSummary:
     human: str = "missing"
     last_event_at: str | None = None
     stage_started_at: str | None = None
+    # Strategy triage projection (spec §6/§9): legacy events without a
+    # strategyId project as "implement" with empty triage fields.
+    strategy_id: str = "implement"
+    triage_outcome: str = ""
+    triage_reason_code: str = ""
 
     @property
     def progress(self) -> dict[str, Any]:
@@ -62,6 +78,19 @@ class TaskSummary:
     @property
     def awaiting_human(self) -> bool:
         return self.review == "needs_human" and self.human == "missing"
+
+    @property
+    def triage_rejected(self) -> bool:
+        return self.triage_outcome == "reject"
+
+    @property
+    def output_terminal(self) -> bool:
+        """research-only reached its output terminal (no merge promise)."""
+        return (
+            self.strategy_id == "research-only"
+            and self.completed
+            and not self.triage_outcome
+        )
 
 
 def _canon(role: str) -> str:
@@ -82,6 +111,9 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:
     ticket_path: str | None = None
     repo: str | None = None
     worktree: str | None = None
+    strategy_id = "implement"
+    triage_outcome = ""
+    triage_reason_code = ""
     gate = "pending"
     review = "missing"
     repairs = 0
@@ -113,6 +145,27 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:
             ticket_path = payload.get("ticketPath")
             repo = payload.get("repo")
             worktree = payload.get("worktree")
+            strategy_id = str(payload.get("strategyId") or "") or strategy_id
+            triage_outcome = str(payload.get("triageOutcome") or "") or triage_outcome
+            triage_reason_code = (
+                str(payload.get("triageReasonCode") or "") or triage_reason_code
+            )
+        elif event_type == "factory.triage.rejected":
+            strategy_id = str(payload.get("strategyId") or "") or strategy_id
+            triage_outcome = "reject"
+            triage_reason_code = (
+                str(payload.get("reasonCode") or "") or triage_reason_code
+            )
+        elif event_type == "factory.triage.decided":
+            decided_strategy = str(payload.get("strategyId") or "")
+            if decided_strategy:
+                strategy_id = decided_strategy
+            decided_outcome = str(payload.get("outcome") or "")
+            if decided_outcome:
+                triage_outcome = decided_outcome
+            decided_reason_code = str(payload.get("reasonCode") or "")
+            if decided_reason_code:
+                triage_reason_code = decided_reason_code
         elif event_type == "factory.agent.started":
             role = _canon(str(payload.get("role") or agent_id))
             starts[role] = starts.get(role, 0) + 1
@@ -181,6 +234,11 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:
             stage_started_at = last_event_at
         elif event_type == "factory.task.completed":
             completed = True
+            strategy_id = str(payload.get("strategyId") or "") or strategy_id
+            triage_outcome = str(payload.get("triageOutcome") or "") or triage_outcome
+            triage_reason_code = (
+                str(payload.get("reasonCode") or "") or triage_reason_code
+            )
         elif event_type == "factory.task.cancelled":
             # A cancelled run has ended, even without a task.completed event.
             completed = True
@@ -201,8 +259,21 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:
     else:
         stage = "queued"
 
-    names = (("researcher",) if has_researcher else ()) + _ROLE_ORDER
-    if "human" in role_state:
+    # Strategy-derived role list (spec §9): research-only shows only
+    # Researcher + Planner, docs drops the Tester, reject shows no role
+    # steps (the stepper renders a single Triage step instead). Legacy
+    # runs keep the researcher-only-when-present behaviour.
+    if strategy_id in _STRATEGY_ROLES:
+        names = _STRATEGY_ROLES[strategy_id]
+        if strategy_id == "implement" and has_researcher:
+            names = ("researcher",) + names
+        if strategy_id == "docs" and has_researcher:
+            names = ("researcher",) + names
+    else:
+        names = (("researcher",) if has_researcher else ()) + _ROLE_ORDER
+    if triage_outcome == "reject" or strategy_id == "reject":
+        names = ()
+    if "human" in role_state and names:
         names = names + ("human",)
     roles = tuple(RoleState(name=name, state=role_state.get(name, "pending")) for name in names)
     if stage in {"researcher", *_ROLE_ORDER}:
@@ -237,6 +308,9 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:
         human=human,
         last_event_at=last_event_at,
         stage_started_at=stage_started_at,
+        strategy_id=strategy_id,
+        triage_outcome=triage_outcome,
+        triage_reason_code=triage_reason_code,
     )
 
 
@@ -288,6 +362,10 @@ def progress_view(
     elif awaiting:
         current_label = "Human decision"
         tone = "run"
+    elif summary.output_terminal:
+        # research-only terminal success: output published, no merge.
+        current_label = "Done"
+        tone = "ok"
     elif settled:
         current_label = "Done" if summary.merge_allowed else "Finished"
         tone = "ok" if summary.merge_allowed else "fail"

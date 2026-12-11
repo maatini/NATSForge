@@ -31,6 +31,7 @@ from typing import Any
 from events.schema import SUBJECTS, utc_now_iso
 from orchestrator.policy import allowed_repo_roots, bounded_int, is_valid_task_id
 from orchestrator.run_register import read_register, write_register
+from orchestrator.strategies import HINT_IDS
 from orchestrator.target_contract import preflight
 from orchestrator.worktree import remove_worktree, worktree_path
 
@@ -270,6 +271,7 @@ class RunManager:
                 launcher=str(data.get("launcher") or "subprocess"),
                 extra={
                     "reviewMode": str(data.get("reviewMode") or "strict"),
+                    "strategy": str(data.get("strategy") or "auto"),
                     "researcher": bool(data.get("researcher")),
                     "maxTurns": data.get("maxTurns") or 20,
                     "timeout": data.get("timeout") or 600,
@@ -299,6 +301,7 @@ class RunManager:
             "cancelReason": handle.cancel_reason,
             "repairOf": handle.repair_of,
             "reviewMode": handle.extra.get("reviewMode"),
+            "strategy": handle.extra.get("strategy") or "auto",
             "researcher": bool(handle.extra.get("researcher")),
             "maxTurns": handle.extra.get("maxTurns"),
             "timeout": handle.extra.get("timeout"),
@@ -569,6 +572,7 @@ class RunManager:
             repo=handle.repo.name,
             researcher=bool(handle.extra.get("researcher")),
             review_mode=str(handle.extra.get("reviewMode") or "strict"),
+            strategy=str(handle.extra.get("strategy") or "auto"),
             max_turns=handle.extra.get("maxTurns") or 20,
             timeout=handle.extra.get("timeout") or 600,
             repair_reason=text or f"manual repair of {task_id}",
@@ -630,6 +634,7 @@ class RunManager:
         repo: str = "",
         researcher: bool = False,
         review_mode: str = "strict",
+        strategy: str = "auto",
         max_turns: object = 20,
         timeout: object = 600,
         repair_reason: str = "",
@@ -649,6 +654,12 @@ class RunManager:
         review = str(review_mode or "strict")
         if review not in REVIEW_MODES:
             raise RunRequestError("Review mode must be strict or demo.")
+        # UI validation only; the worker validates again in parse_command.
+        strategy_hint = str(strategy or "auto")
+        if strategy_hint not in HINT_IDS:
+            raise RunRequestError(
+                "Strategy must be one of " + ", ".join(HINT_IDS) + "."
+            )
         turns = _bounded_int(max_turns, field="Max turns", default=20, low=1, high=200)
         seconds = _bounded_int(
             timeout, field="Timeout", default=600, low=10, high=86_400
@@ -703,6 +714,10 @@ class RunManager:
         ]
         if researcher:
             cmd.append("--researcher")
+        # In queue mode the worker forwards the strategy from the command
+        # payload; only the subprocess path needs the CLI flag here.
+        if strategy_hint != "auto" and self.launcher != "queue":
+            cmd += ["--strategy", strategy_hint]
         if seed_reason:
             cmd += ["--repair-reason", seed_reason]
         if repair_of:
@@ -716,6 +731,9 @@ class RunManager:
             "ticketChars": len(text),
             "researcher": bool(researcher),
             "reviewMode": review,
+            # Always written so the evidence shows the hint even for auto;
+            # the worker defaults a missing field to auto as well.
+            "strategy": strategy_hint,
             "maxTurns": turns,
             "timeout": seconds,
             "requestedAt": utc_now_iso(),
@@ -736,6 +754,7 @@ class RunManager:
             extra={
                 "cmd": cmd,
                 "reviewMode": review,
+                "strategy": strategy_hint,
                 "researcher": bool(researcher),
                 "maxTurns": turns,
                 "timeout": seconds,

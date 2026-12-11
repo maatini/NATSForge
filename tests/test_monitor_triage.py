@@ -1,0 +1,503 @@
+"""Strategy triage projection: flow, status, stepper, dashboard, start."""
+
+from __future__ import annotations
+
+import pytest
+
+from events.schema import (
+    AGENT_ORCHESTRATOR,
+    AGENT_PLANNER,
+    AGENT_RESEARCHER,
+    SUBJECTS,
+    make_event,
+)
+from monitor.dashboard import failure_label, task_status
+from monitor.flow import build_flow
+from monitor.render import flow_view, render_event
+from monitor.status import summarize
+
+TID = "task-a"
+
+
+def _created(strategy_id: str | None = None, **extra: object):
+    payload: dict[str, object] = {"ticketPath": "/work/t.md"}
+    if strategy_id is not None:
+        payload["strategyId"] = strategy_id
+        payload["strategyCatalogVersion"] = 1
+        payload.setdefault("strategyHint", "auto")
+    payload.update(extra)
+    return make_event(TID, AGENT_ORCHESTRATOR, SUBJECTS["factory.task.created"], payload)
+
+
+def _event(agent: str, type_: str, payload: dict | None = None):
+    return make_event(TID, agent, SUBJECTS[type_], payload or {})
+
+
+def _labels(flow) -> list[str]:
+    return [step["label"] for step in flow_view(flow)["stepper"]]
+
+
+# -- RunContext / build_flow ------------------------------------------------
+
+
+def test_legacy_events_project_as_implement():
+    flow = build_flow([_created()])
+    assert flow.context.strategy_id == "implement"
+    assert flow.context.strategy_hint is None
+    assert flow.context.triage_outcome is None
+    assert flow.context.triage_reason_code is None
+    assert flow.outcome.strategy_id is None
+
+
+def test_run_context_reads_strategy_from_task_created():
+    flow = build_flow(
+        [
+            _created(
+                "research-only",
+                strategyHint="implement",
+                triageOutcome="run",
+                triageReasonCode=None,
+            )
+        ]
+    )
+    assert flow.context.strategy_id == "research-only"
+    assert flow.context.strategy_hint == "implement"
+    assert flow.context.triage_outcome == "run"
+
+
+def test_reject_chain_fills_context_and_outcome():
+    events = [
+        _created("reject", triageOutcome="reject", triageReasonCode="missing_contract"),
+        _event(
+            AGENT_ORCHESTRATOR,
+            "factory.triage.rejected",
+            {
+                "reasonCode": "missing_contract",
+                "reason": "non-Python stack without factory.toml",
+                "strategyId": "reject",
+                "strategyCatalogVersion": 1,
+            },
+        ),
+        _event(
+            AGENT_ORCHESTRATOR,
+            "factory.task.completed",
+            {
+                "gate": "rejected",
+                "review": "missing",
+                "strategyId": "reject",
+                "triageOutcome": "reject",
+                "reasonCode": "missing_contract",
+            },
+        ),
+    ]
+    flow = build_flow(events)
+    assert flow.context.strategy_id == "reject"
+    assert flow.context.triage_outcome == "reject"
+    assert flow.context.triage_reason_code == "missing_contract"
+    assert flow.outcome.strategy_id == "reject"
+    assert flow.outcome.triage_outcome == "reject"
+    assert flow.outcome.triage_reason_code == "missing_contract"
+    triage_runs = [run for run in flow.runs if run.role == "triage"]
+    assert len(triage_runs) == 1
+    assert triage_runs[0].status == "rejected"
+
+
+def test_planner_needs_human_decision_makes_triage_run():
+    events = [
+        _created("implement"),
+        _event(AGENT_PLANNER, "factory.agent.started", {"role": "planner"}),
+        _event(AGENT_PLANNER, "factory.agent.finished", {"role": "planner", "status": "ok"}),
+        _event(
+            AGENT_ORCHESTRATOR,
+            "factory.triage.decided",
+            {
+                "strategyId": "implement",
+                "source": "planner",
+                "outcome": "needs_human",
+                "reasonCode": "ambiguous_ticket",
+                "reason": "planner classified the ticket as reject",
+            },
+        ),
+    ]
+    flow = build_flow(events)
+    assert flow.context.triage_outcome == "needs_human"
+    assert flow.context.triage_reason_code == "ambiguous_ticket"
+    assert flow.outcome.triage_outcome == "needs_human"
+    assert [run.role for run in flow.runs] == ["planner", "triage"]
+
+
+def test_planner_run_adoption_keeps_context_without_triage_card():
+    events = [
+        _created("implement"),
+        _event(AGENT_PLANNER, "factory.agent.started", {"role": "planner"}),
+        _event(AGENT_PLANNER, "factory.agent.finished", {"role": "planner", "status": "ok"}),
+        _event(
+            AGENT_ORCHESTRATOR,
+            "factory.triage.decided",
+            {
+                "strategyId": "docs",
+                "source": "planner",
+                "outcome": "run",
+                "reasonCode": None,
+                "reason": "planner adopted strategy 'docs'",
+            },
+        ),
+    ]
+    flow = build_flow(events)
+    assert flow.context.strategy_id == "docs"
+    assert flow.context.triage_outcome == "run"
+    assert [run.role for run in flow.runs] == ["planner"]
+
+
+# -- TaskSummary / summarize ------------------------------------------------
+
+
+def test_summary_legacy_defaults_to_implement():
+    summary = summarize(TID, [_created()])
+    assert summary.strategy_id == "implement"
+    assert summary.triage_outcome == ""
+    assert summary.triage_reason_code == ""
+    assert [role.name for role in summary.roles] == [
+        "planner",
+        "tester",
+        "builder",
+        "gate",
+        "reviewer",
+    ]
+
+
+def test_summary_research_only_roles_and_progress_done():
+    events = [
+        _created("research-only"),
+        _event(AGENT_RESEARCHER, "factory.agent.started", {"role": "researcher"}),
+        _event(AGENT_RESEARCHER, "factory.agent.finished", {"role": "researcher", "status": "ok"}),
+        _event(AGENT_PLANNER, "factory.agent.started", {"role": "planner"}),
+        _event(AGENT_PLANNER, "factory.agent.finished", {"role": "planner", "status": "ok"}),
+        _event(
+            AGENT_ORCHESTRATOR,
+            "factory.task.completed",
+            {"gate": "pending", "review": "missing", "strategyId": "research-only"},
+        ),
+    ]
+    summary = summarize(TID, events)
+    assert summary.strategy_id == "research-only"
+    assert [role.name for role in summary.roles] == ["researcher", "planner"]
+    assert summary.completed is True
+    assert summary.output_terminal is True
+    progress = summary.progress
+    assert progress["current_label"] == "Done"
+    assert progress["tone"] == "ok"
+    assert progress["percent"] == 100
+    assert task_status(summary) == "done"
+
+
+def test_summary_docs_drops_tester_role():
+    summary = summarize(TID, [_created("docs")])
+    assert summary.strategy_id == "docs"
+    assert [role.name for role in summary.roles] == [
+        "planner",
+        "builder",
+        "gate",
+        "reviewer",
+    ]
+
+
+def test_summary_reject_has_no_roles_and_failed_status():
+    events = [
+        _created("reject", triageOutcome="reject", triageReasonCode="missing_contract"),
+        _event(
+            AGENT_ORCHESTRATOR,
+            "factory.triage.rejected",
+            {
+                "reasonCode": "missing_contract",
+                "reason": "no factory.toml",
+                "strategyId": "reject",
+            },
+        ),
+        _event(
+            AGENT_ORCHESTRATOR,
+            "factory.task.completed",
+            {
+                "gate": "rejected",
+                "review": "missing",
+                "strategyId": "reject",
+                "triageOutcome": "reject",
+                "reasonCode": "missing_contract",
+            },
+        ),
+    ]
+    summary = summarize(TID, events)
+    assert summary.strategy_id == "reject"
+    assert summary.triage_outcome == "reject"
+    assert summary.triage_reason_code == "missing_contract"
+    assert summary.roles == ()
+    assert summary.triage_rejected is True
+    assert task_status(summary) == "failed"
+    assert failure_label(summary) == "triage reject missing_contract"
+
+
+def test_summary_needs_human_from_triage_decided():
+    events = [
+        _created("implement"),
+        _event(
+            AGENT_ORCHESTRATOR,
+            "factory.triage.decided",
+            {
+                "strategyId": "implement",
+                "source": "planner",
+                "outcome": "needs_human",
+                "reasonCode": "scope_too_large",
+                "reason": "ticket needs decomposition",
+            },
+        ),
+    ]
+    summary = summarize(TID, events)
+    assert summary.triage_outcome == "needs_human"
+    assert summary.triage_reason_code == "scope_too_large"
+
+
+# -- Stepper -----------------------------------------------------------------
+
+
+def test_stepper_research_only_shows_researcher_planner_no_apply():
+    events = [
+        _created("research-only"),
+        _event(AGENT_RESEARCHER, "factory.agent.started", {"role": "researcher"}),
+        _event(AGENT_PLANNER, "factory.agent.started", {"role": "planner"}),
+    ]
+    flow = build_flow(events)
+    assert _labels(flow) == ["Researcher", "Planner"]
+
+
+def test_stepper_docs_drops_tester_keeps_apply():
+    flow = build_flow([_created("docs")])
+    labels = _labels(flow)
+    assert "Tester" not in labels
+    assert labels == ["Planner", "Builder", "Gate", "Reviewer", "Apply"]
+
+
+def test_stepper_reject_shows_single_triage_step():
+    events = [
+        _created("reject", triageOutcome="reject", triageReasonCode="missing_contract"),
+        _event(
+            AGENT_ORCHESTRATOR,
+            "factory.triage.rejected",
+            {
+                "reasonCode": "missing_contract",
+                "reason": "no factory.toml",
+                "strategyId": "reject",
+            },
+        ),
+        _event(
+            AGENT_ORCHESTRATOR,
+            "factory.task.completed",
+            {"gate": "rejected", "review": "missing", "strategyId": "reject"},
+        ),
+    ]
+    flow = build_flow(events)
+    steps = flow_view(flow)["stepper"]
+    assert [step["label"] for step in steps] == ["Triage"]
+    assert steps[0]["status"] == "rejected"
+    assert steps[0]["tone"] == "fail"
+
+
+def test_stepper_legacy_keeps_today_behaviour():
+    flow = build_flow([_created()])
+    assert _labels(flow) == ["Planner", "Tester", "Builder", "Gate", "Reviewer", "Apply"]
+
+
+def test_flow_view_exposes_strategy_fields():
+    flow = build_flow([_created("docs", strategyHint="docs")])
+    outcome = flow_view(flow)["outcome"]
+    assert outcome["strategy_id"] == "docs"
+    assert outcome["strategy_hint"] == "docs"
+    assert outcome["triage_outcome"] == ""
+    assert outcome["triage_reason_code"] == ""
+
+
+# -- Event lines --------------------------------------------------------------
+
+
+def test_triage_decided_line_is_deterministic():
+    line = render_event(
+        _event(
+            AGENT_ORCHESTRATOR,
+            "factory.triage.decided",
+            {
+                "strategyId": "docs",
+                "source": "planner",
+                "outcome": "run",
+                "reasonCode": None,
+                "reason": "planner adopted strategy 'docs'",
+            },
+        )
+    )
+    assert line.kind == "triage"
+    assert line.text == (
+        "Triage decided · strategy docs · source planner · outcome run"
+        " · planner adopted strategy 'docs'"
+    )
+    assert line.tone == "ok"
+    assert line.chips == ("docs",)
+
+
+def test_triage_rejected_line_names_reason_code():
+    line = render_event(
+        _event(
+            AGENT_ORCHESTRATOR,
+            "factory.triage.rejected",
+            {
+                "reasonCode": "missing_contract",
+                "reason": "non-Python stack without factory.toml",
+                "strategyId": "reject",
+            },
+        )
+    )
+    assert line.kind == "triage"
+    assert line.text == (
+        "Triage rejected · strategy reject · outcome reject"
+        " · reason missing_contract · non-Python stack without factory.toml"
+    )
+    assert line.tone == "fail"
+    assert line.chips == ("reject", "missing_contract")
+    assert line.detail == "non-Python stack without factory.toml"
+
+
+def test_triage_needs_human_line_tone_is_run():
+    line = render_event(
+        _event(
+            AGENT_ORCHESTRATOR,
+            "factory.triage.decided",
+            {
+                "strategyId": "implement",
+                "source": "planner",
+                "outcome": "needs_human",
+                "reasonCode": "ambiguous_ticket",
+                "reason": "cannot classify",
+            },
+        )
+    )
+    assert line.tone == "run"
+    assert "outcome needs_human" in line.text
+    assert "reason ambiguous_ticket" in line.text
+
+
+# -- dashboard ----------------------------------------------------------------
+
+
+def test_dashboard_failure_label_names_triage_reason():
+    summary = summarize(
+        TID,
+        [
+            _created("reject", triageOutcome="reject", triageReasonCode="repo_missing"),
+            _event(
+                AGENT_ORCHESTRATOR,
+                "factory.task.completed",
+                {"gate": "rejected", "review": "missing"},
+            ),
+        ],
+    )
+    assert task_status(summary) == "failed"
+    assert failure_label(summary) == "triage reject repo_missing"
+
+
+# -- runs.start strategy parameter --------------------------------------------
+
+
+async def test_start_rejects_unknown_strategy(tmp_path):
+    from monitor.runs import RunManager, RunRequestError
+
+    factory = tmp_path / "factory"
+    (factory / "examples" / "target-a").mkdir(parents=True)
+    manager = RunManager(
+        factory_root=factory,
+        worktree_root=tmp_path / "wt",
+        nats_url="nats://example:4222",
+        command_prefix=("python", "-c", "pass"),
+    )
+
+    async def publish(task_id, subject, payload):  # pragma: no cover - never reached
+        raise AssertionError("must not publish")
+
+    manager.publisher = publish
+    with pytest.raises(RunRequestError, match="Strategy must be"):
+        await manager.start(ticket="# T\n", repo="target-a", strategy="yolo")
+
+
+async def test_start_writes_strategy_into_request_and_cmd(tmp_path):
+    import sys
+
+    from monitor.runs import RunManager
+
+    factory = tmp_path / "factory"
+    (factory / "examples" / "target-a").mkdir(parents=True)
+    manager = RunManager(
+        factory_root=factory,
+        worktree_root=tmp_path / "wt",
+        nats_url="nats://example:4222",
+        command_prefix=(sys.executable, "-c", "import sys; print(sys.argv[1:])"),
+    )
+    events: list = []
+
+    async def publish(task_id, subject, payload):
+        events.append((task_id, subject, payload))
+
+    manager.publisher = publish
+    handle = await manager.start(
+        ticket="# T\n", repo="target-a", strategy="research-only", researcher=True
+    )
+    await handle.process.wait()
+    payload = events[0][2]
+    assert payload["strategy"] == "research-only"
+    assert handle.extra["strategy"] == "research-only"
+    cmd = handle.extra["cmd"]
+    assert cmd[cmd.index("--strategy") + 1] == "research-only"
+    assert "--strategy research-only" in manager.tail(handle.task_id)
+
+
+async def test_start_auto_keeps_strategy_visible_without_cli_flag(tmp_path):
+    import sys
+
+    from monitor.runs import RunManager
+
+    factory = tmp_path / "factory"
+    (factory / "examples" / "target-a").mkdir(parents=True)
+    manager = RunManager(
+        factory_root=factory,
+        worktree_root=tmp_path / "wt",
+        nats_url="nats://example:4222",
+        command_prefix=(sys.executable, "-c", "pass"),
+    )
+    events: list = []
+
+    async def publish(task_id, subject, payload):
+        events.append((task_id, subject, payload))
+
+    manager.publisher = publish
+    handle = await manager.start(ticket="# T\n", repo="target-a")
+    await handle.process.wait()
+    assert events[0][2]["strategy"] == "auto"
+    assert "--strategy" not in handle.extra["cmd"]
+
+
+async def test_queue_start_forwards_strategy_without_cli_flag(tmp_path):
+    from monitor.runs import RunManager
+
+    factory = tmp_path / "factory"
+    (factory / "examples" / "target-a").mkdir(parents=True)
+    manager = RunManager(
+        factory_root=factory,
+        worktree_root=tmp_path / "wt",
+        nats_url="nats://example:4222",
+        launcher="queue",
+    )
+    events: list = []
+
+    async def publish(task_id, subject, payload):
+        events.append((task_id, subject, payload))
+
+    manager.publisher = publish
+    handle = await manager.start(ticket="# T\n", repo="target-a", strategy="docs")
+    assert handle.state == "queued"
+    assert events[0][2]["strategy"] == "docs"
+    assert "--strategy" not in handle.extra["cmd"]
