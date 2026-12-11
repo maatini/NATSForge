@@ -117,9 +117,14 @@ Apply copies a sealed worktree into `--repo`. It is not a git merge.
   match the receipt. A forged or stale approval is refused
 - Re-hashes immediately before copy; aborts on mutation, missing
   checks, target conflicts versus baseline, or symlink escape
-- Staging under `{target}/.factory-apply-staging/{taskId}/` then rename
-- Staging is **not** crash-atomic across many files. A crash during the
-  rename loop can leave a partial tree
+- Staging under `{target}/.factory-apply-staging/{taskId}/` with a
+  per-file journal (`journal.json`): originals are moved to backups,
+  never unlinked, before commit replaces them via `os.replace`
+- Apply is **not** crash-atomic across many files (that is impossible
+  without filesystem transactions), but it is crash-recoverable: a
+  crash leaves a journal that `orchestrator.apply --recover <taskId>`
+  rolls back to the pre-apply tree from the backups. Recovery is
+  idempotent; a second apply of the same task recovers leftovers first
 - `--dry-run` validates and prints actions without writing
 
 ## Review
@@ -164,8 +169,9 @@ substitute for review in production.
 - Files under Tester `write_roots` are frozen; the builder cannot
   `Write`/`Edit` them (except `write_roots="."`, which locks only the
   tester changeset so product source stays editable)
-- Apply deletes are unlinked immediately, not staged; a crash there is
-  not recoverable from `.factory-apply-staging`
+- Apply deletes are journaled like writes: the original is moved to
+  the backup area first and only dropped when the journal reaches
+  `done`; until then `--recover` restores it
 - Python default: Gate green only on pytest exit `0`. Empty collection
   (exit `5`) is not a Gate pass. Tester-RED still treats `0` and `5` as
   "already green" so the builder does not start

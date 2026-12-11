@@ -1,9 +1,9 @@
 """Copy a sealed worktree result back into the source repo directory.
 
 Apply is bound to a receipt: the hashed changeset that Gate and Review
-already accepted. This is not a git merge and is not crash-atomic across
-many files — staging shrinks the window; a crash during the rename loop
-can still leave a partial tree.
+already accepted. This is not a git merge and not a transaction: a
+multi-file apply cannot be atomic, so it is journaled with backups and
+can be rolled back with ``--recover`` (see ``apply_changes``).
 """
 
 from __future__ import annotations
@@ -210,6 +210,136 @@ def _stage_file(source: Path, staged: Path, action: str) -> None:
     raise ApplyError(f"changed path is not a file: {source}")
 
 
+def _fsync_dir(path: Path) -> None:
+    """Best-effort directory fsync (a no-op where unsupported, e.g. Windows)."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def _journal_path(staging_root: Path) -> Path:
+    return staging_root / "journal.json"
+
+
+def _write_journal(staging_root: Path, journal: dict) -> None:
+    tmp = staging_root / "journal.json.tmp"
+    with tmp.open("w", encoding="utf-8") as fh:
+        json.dump(journal, fh, indent=2)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, _journal_path(staging_root))
+    _fsync_dir(staging_root)
+
+
+def _read_journal(staging_root: Path) -> dict | None:
+    path = _journal_path(staging_root)
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _staging_root_for(target: Path, task_id: str) -> Path:
+    staging_root = (target / ".factory-apply-staging" / _safe_task_id(task_id)).resolve()
+    try:
+        staging_root.relative_to(target.resolve())
+    except ValueError as exc:
+        raise ApplyError("apply staging path escapes the target") from exc
+    return staging_root
+
+
+def _rollback_staging(target: Path, staging_root: Path, journal: dict) -> None:
+    """Restore the pre-apply tree from journal backups (idempotent)."""
+    backup_root = staging_root / "backup"
+    for entry in reversed(journal.get("entries") or []):
+        if not isinstance(entry, dict):
+            continue
+        rel = str(entry.get("path") or "")
+        if not rel:
+            continue
+        dest = target / rel
+        backup = backup_root / rel
+        if backup.exists() or backup.is_symlink():
+            if dest.is_symlink() or dest.is_file():
+                dest.unlink()
+            elif dest.is_dir():
+                shutil.rmtree(dest)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(backup, dest)
+        elif entry.get("state") == "applied":
+            # A new file with no original: remove what commit placed.
+            if dest.is_symlink() or dest.is_file():
+                dest.unlink()
+    for rel in reversed(journal.get("createdDirs") or []):
+        try:
+            (target / str(rel)).rmdir()
+        except OSError:
+            pass
+
+
+def recover_apply(target: Path, task_id: str | None = None) -> list[str]:
+    """Roll back (or finish cleaning up) journaled incomplete applies.
+
+    Returns the task ids whose staging area was recovered. Journals in
+    phase ``done`` only need cleanup; earlier phases are rolled back to
+    the pre-apply tree from the recorded backups.
+    """
+    target = Path(target).resolve()
+    base = target / ".factory-apply-staging"
+    if not base.is_dir():
+        return []
+    recovered: list[str] = []
+    for staging_root in sorted(p for p in base.iterdir() if p.is_dir()):
+        if task_id is not None and staging_root.name != _safe_task_id(task_id):
+            continue
+        journal = _read_journal(staging_root)
+        if journal is None:
+            shutil.rmtree(staging_root, ignore_errors=True)
+            continue
+        if journal.get("phase") != "done":
+            _rollback_staging(target, staging_root, journal)
+        shutil.rmtree(staging_root, ignore_errors=True)
+        recovered.append(str(journal.get("taskId") or staging_root.name))
+    return recovered
+
+
+def incomplete_apply_tasks(target: Path) -> list[str]:
+    """Task ids with an unfinished apply journal under ``target``."""
+    target = Path(target).resolve()
+    base = target / ".factory-apply-staging"
+    if not base.is_dir():
+        return []
+    tasks: list[str] = []
+    for staging_root in sorted(p for p in base.iterdir() if p.is_dir()):
+        journal = _read_journal(staging_root)
+        if journal is not None and journal.get("phase") != "done":
+            tasks.append(str(journal.get("taskId") or staging_root.name))
+    return tasks
+
+def done_apply_journals(target: Path) -> list[tuple[str, Path]]:
+    """(taskId, staging dir) for journals already in phase ``done``."""
+    target = Path(target).resolve()
+    base = target / ".factory-apply-staging"
+    if not base.is_dir():
+        return []
+    done: list[tuple[str, Path]] = []
+    for staging_root in sorted(p for p in base.iterdir() if p.is_dir()):
+        journal = _read_journal(staging_root)
+        if journal is not None and journal.get("phase") == "done":
+            done.append((str(journal.get("taskId") or staging_root.name), staging_root))
+    return done
+
+
 def apply_changes(
     worktree: Path,
     target: Path,
@@ -222,6 +352,11 @@ def apply_changes(
 
     Existing target files are overwritten only when they still match the
     sealed baseline. Returns the applied paths in receipt order.
+
+    Crash safety: multi-file apply cannot be atomic, so it is journaled.
+    Originals are moved to backups (never unlinked) before the commit
+    loop replaces them from staging; a crash leaves a journal that
+    :func:`recover_apply` rolls back to the pre-apply tree.
     """
     worktree = Path(worktree).resolve()
     target = Path(target).resolve()
@@ -243,36 +378,78 @@ def apply_changes(
             print(f"{item.action} {item.path}")
         return applied
 
-    staging_root = (target / ".factory-apply-staging" / _safe_task_id(receipt.task_id)).resolve()
-    try:
-        staging_root.relative_to(target.resolve())
-    except ValueError as exc:
-        raise ApplyError("apply staging path escapes the target") from exc
+    staging_root = _staging_root_for(target, receipt.task_id)
     if staging_root.exists():
-        shutil.rmtree(staging_root)
+        # A leftover from a crashed apply of this task: roll it back
+        # (or drop stale staging) before starting the new attempt.
+        recover_apply(target, receipt.task_id)
     staging_root.mkdir(parents=True, exist_ok=True)
+    staged_root = staging_root / "staged"
+    backup_root = staging_root / "backup"
+    staged_root.mkdir(exist_ok=True)
+    backup_root.mkdir(exist_ok=True)
+    journal: dict = {
+        "taskId": receipt.task_id,
+        "phase": "prepare",
+        "createdDirs": [],
+        "entries": [
+            {"path": item.path, "action": item.action, "state": "pending"}
+            for item in entries
+        ],
+    }
     try:
+        if os.stat(target).st_dev != os.stat(staging_root).st_dev:
+            raise ApplyError("apply staging is on a different filesystem than the target")
+        _write_journal(staging_root, journal)
         for item in entries:
             if item.action == "delete":
                 continue
-            source = worktree / item.path
-            staged = staging_root / item.path
-            _stage_file(source, staged, item.action)
-        for item in entries:
+            _stage_file(worktree / item.path, staged_root / item.path, item.action)
+        # Back up every affected original by moving it aside. Nothing
+        # the operator had is unlinked in the apply path any more.
+        for entry, item in zip(journal["entries"], entries, strict=True):
             dest = target / item.path
-            if item.action == "delete":
-                if dest.is_symlink() or dest.is_file():
-                    dest.unlink()
-                elif dest.exists():
-                    raise ApplyError(f"cannot delete directory: {item.path}")
-                continue
-            dest.parent.mkdir(parents=True, exist_ok=True)
             if dest.is_symlink() or dest.is_file():
-                dest.unlink()
-            os.replace(staging_root / item.path, dest)
-        shutil.rmtree(staging_root, ignore_errors=True)
+                backup = backup_root / item.path
+                backup.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(dest, backup)
+                entry["state"] = "backed_up"
+                _write_journal(staging_root, journal)
+            elif dest.exists():
+                raise ApplyError(f"cannot replace directory: {item.path}")
+        journal["phase"] = "commit"
+        _write_journal(staging_root, journal)
+        for entry, item in zip(journal["entries"], entries, strict=True):
+            if item.action == "delete":
+                entry["state"] = "applied"
+                _write_journal(staging_root, journal)
+                continue
+            dest = target / item.path
+            missing: list[str] = []
+            cursor = dest.parent
+            while cursor != target and not cursor.exists():
+                missing.append(str(cursor.relative_to(target)))
+                cursor = cursor.parent
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if missing:
+                journal["createdDirs"] = sorted(
+                    {*journal["createdDirs"], *missing}, key=lambda p: p.count("/")
+                )
+                _write_journal(staging_root, journal)
+            os.replace(staged_root / item.path, dest)
+            entry["state"] = "applied"
+            _write_journal(staging_root, journal)
+        journal["phase"] = "done"
+        _write_journal(staging_root, journal)
+    except ApplyError:
+        raise
     except OSError as exc:
-        raise ApplyError(f"cannot write changes: {exc}") from exc
+        raise ApplyError(
+            f"cannot write changes: {exc}; incomplete apply is journaled "
+            f"at {staging_root} — recover with: python -m orchestrator.apply "
+            f"--recover {receipt.task_id} --repo {target}"
+        ) from exc
+    shutil.rmtree(staging_root, ignore_errors=True)
     return applied
 
 
@@ -280,11 +457,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Apply a sealed worktree result into the source repo directory"
     )
-    parser.add_argument("--worktree", required=True, help="Worktree of a passed run")
+    parser.add_argument("--worktree", required=False, default=None, help="Worktree of a passed run")
     parser.add_argument("--repo", required=True, help="Source repo directory to update")
     parser.add_argument("--task-id", default=None, help="Load _meta/{taskId}/receipt.json")
     parser.add_argument("--receipt", default=None, help="Path to receipt.json")
     parser.add_argument("--dry-run", action="store_true", help="Validate and print actions")
+    parser.add_argument("--recover", default=None, metavar="TASK_ID", help="Roll back an incomplete journaled apply for this task")
     return parser.parse_args(argv)
 
 
@@ -298,6 +476,19 @@ def _receipt_path(args: argparse.Namespace) -> Path:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    if args.recover:
+        try:
+            recovered = recover_apply(Path(args.repo), args.recover)
+        except (ApplyError, OSError) as exc:
+            print(exc, file=sys.stderr)
+            return 1
+        for task_id in recovered:
+            print(f"recovered {task_id}")
+        print(f"recovered {len(recovered)} incomplete apply(ies) in {Path(args.repo).resolve()}")
+        return 0
+    if not args.worktree:
+        print("error: --worktree is required unless --recover is given", file=sys.stderr)
+        return 2
     try:
         receipt = load_receipt(_receipt_path(args))
         applied = apply_changes(

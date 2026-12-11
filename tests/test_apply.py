@@ -8,7 +8,15 @@ from pathlib import Path
 
 import pytest
 
-from orchestrator.apply import ApplyError, Receipt, apply_changes, changed_files, main
+from orchestrator.apply import (
+    ApplyError,
+    Receipt,
+    apply_changes,
+    changed_files,
+    incomplete_apply_tasks,
+    main,
+    recover_apply,
+)
 from orchestrator.changeset import changeset_hash, snapshot_baseline, snapshot_changes
 from orchestrator.worktree import ensure_git_repo
 
@@ -338,3 +346,105 @@ def test_human_rejection_and_wrong_binding_are_refused(tmp_path: Path):
     )
     with pytest.raises(ApplyError, match="sealed review event"):
         apply_changes(wt, target, receipt, human_approval=wrong_review)
+
+
+def _tree_snapshot(target: Path) -> dict[str, str]:
+    snapshot: dict[str, str] = {}
+    for path in sorted(target.rglob("*")):
+        if ".factory-apply-staging" in path.parts or ".git" in path.parts:
+            continue
+        if path.is_file() and not path.is_symlink():
+            snapshot[path.relative_to(target).as_posix()] = path.read_text()
+    return snapshot
+
+
+def _target_with_baseline(tmp_path: Path) -> Path:
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / "mod.txt").write_text("old\n")
+    (target / "del.txt").write_text("gone\n")
+    (target / "same.txt").write_text("same\n")
+    return target
+
+
+@pytest.mark.parametrize("fail_after", range(4))
+def test_apply_crash_at_any_mutation_recovers_to_original_tree(
+    tmp_path: Path, monkeypatch, fail_after: int
+):
+    wt, baseline = _worktree_with_changes(tmp_path)
+    target = _target_with_baseline(tmp_path)
+    original = _tree_snapshot(target)
+    calls = {"n": 0, "enabled": True}
+    real_replace = os.replace
+
+    def flaky_replace(src, dst):
+        relevant = ".factory-apply-staging" in str(src) or ".factory-apply-staging" in str(dst)
+        if calls["enabled"] and relevant and not str(src).endswith("journal.json.tmp"):
+            if calls["n"] == fail_after:
+                raise OSError("injected crash")
+            calls["n"] += 1
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", flaky_replace)
+    with pytest.raises(ApplyError, match="journaled"):
+        apply_changes(wt, target, _receipt(wt, target, baseline))
+    calls["enabled"] = False
+
+    # The crash left a journal, and recovery restores the exact tree.
+    assert incomplete_apply_tasks(target) == ["task-1"]
+    assert recover_apply(target) == ["task-1"]
+    assert _tree_snapshot(target) == original
+    assert not (target / "new").exists()
+    # Recovery is idempotent and a clean retry then succeeds.
+    assert recover_apply(target) == []
+    assert incomplete_apply_tasks(target) == []
+    applied = apply_changes(wt, target, _receipt(wt, target, baseline))
+    assert set(applied) == {"mod.txt", "del.txt", "new/nested.txt"}
+    assert (target / "mod.txt").read_text() == "new\n"
+    assert not (target / "del.txt").exists()
+    assert incomplete_apply_tasks(target) == []
+
+
+def test_apply_success_leaves_no_staging_or_journal(tmp_path: Path):
+    wt, baseline = _worktree_with_changes(tmp_path)
+    target = _target_with_baseline(tmp_path)
+    apply_changes(wt, target, _receipt(wt, target, baseline))
+    assert incomplete_apply_tasks(target) == []
+    staging = target / ".factory-apply-staging"
+    assert not staging.exists() or not any(staging.rglob("journal.json"))
+
+
+def test_dry_run_writes_no_journal(tmp_path: Path):
+    wt, baseline = _worktree_with_changes(tmp_path)
+    target = _target_with_baseline(tmp_path)
+    before = _tree_snapshot(target)
+    applied = apply_changes(
+        wt, target, _receipt(wt, target, baseline), dry_run=True
+    )
+    assert len(applied) == 3
+    assert _tree_snapshot(target) == before
+    assert incomplete_apply_tasks(target) == []
+    assert not (target / ".factory-apply-staging").exists()
+
+
+def test_cli_recover_rolls_back_incomplete_apply(tmp_path: Path, monkeypatch):
+    wt, baseline = _worktree_with_changes(tmp_path)
+    target = _target_with_baseline(tmp_path)
+    original = _tree_snapshot(target)
+    real_replace = os.replace
+    state = {"crashed": False}
+
+    def flaky_replace(src, dst):
+        relevant = ".factory-apply-staging" in str(src) or ".factory-apply-staging" in str(dst)
+        if relevant and not str(src).endswith("journal.json.tmp") and not state["crashed"]:
+            state["crashed"] = True
+            raise OSError("injected crash")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", flaky_replace)
+    with pytest.raises(ApplyError):
+        apply_changes(wt, target, _receipt(wt, target, baseline))
+    monkeypatch.undo()
+
+    assert main(["--recover", "task-1", "--repo", str(target)]) == 0
+    assert _tree_snapshot(target) == original
