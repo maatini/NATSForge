@@ -1,0 +1,111 @@
+"""Strategy catalog (layer 0): closed set, subsequence rule, reason codes."""
+
+from __future__ import annotations
+
+import pytest
+
+from orchestrator.pipeline import STAGES as PIPELINE_STAGES
+from orchestrator.strategies import (
+    CATALOG,
+    CATALOG_VERSION,
+    HINT_IDS,
+    PLANNER_REASON_CODES,
+    REASON_CODES,
+    STAGES,
+    UnknownStrategyError,
+    get_strategy,
+    is_valid_hint,
+    is_valid_strategy_id,
+    validate_catalog,
+)
+
+
+def test_catalog_version_is_one():
+    assert CATALOG_VERSION == 1
+
+
+def test_catalog_ids_are_the_four_v1_strategies():
+    assert set(CATALOG) == {"implement", "research-only", "docs", "reject"}
+    assert CATALOG["implement"].stages == (
+        "plan",
+        "test",
+        "build_gate",
+        "review",
+        "sealed",
+    )
+    assert CATALOG["research-only"].stages == ("research", "plan")
+    assert CATALOG["docs"].stages == ("plan", "build_gate", "review", "sealed")
+    assert CATALOG["reject"].stages == ()
+
+
+def test_catalog_gate_modes_and_terminals():
+    assert CATALOG["implement"].gate_mode == "tester-red"
+    assert CATALOG["implement"].terminal == "merge"
+    assert CATALOG["docs"].gate_mode == "contract"
+    assert CATALOG["docs"].terminal == "merge"
+    assert CATALOG["research-only"].gate_mode == "none"
+    assert CATALOG["research-only"].terminal == "output"
+    assert CATALOG["research-only"].allow_apply is False
+    assert CATALOG["research-only"].allow_repair is False
+    assert CATALOG["reject"].terminal == "reject"
+
+
+def test_pipeline_stages_match_catalog_vocabulary():
+    assert PIPELINE_STAGES == STAGES
+
+
+def test_catalog_validates_at_import():
+    validate_catalog()
+
+
+def test_every_strategy_stage_is_a_subsequence_of_stages():
+    order = {stage: index for index, stage in enumerate(STAGES)}
+    for strategy in CATALOG.values():
+        indexes = [order[stage] for stage in strategy.stages]
+        assert indexes == sorted(indexes)
+        assert len(indexes) == len(set(indexes))
+        assert "created" not in strategy.stages
+        assert "done" not in strategy.stages
+
+
+def test_review_and_sealed_pairing_holds():
+    for strategy in CATALOG.values():
+        if "review" in strategy.stages:
+            assert "build_gate" in strategy.stages
+            assert strategy.stages.index("build_gate") < strategy.stages.index("review")
+        if "sealed" in strategy.stages:
+            assert "review" in strategy.stages
+
+
+def test_unknown_strategy_is_a_contract_error():
+    with pytest.raises(UnknownStrategyError, match="unknown strategy: nope"):
+        get_strategy("nope")
+    assert is_valid_strategy_id("implement") is True
+    assert is_valid_strategy_id("refactor") is False
+    assert is_valid_strategy_id(None) is False
+
+
+def test_hint_ids_include_auto_and_catalog():
+    assert HINT_IDS == ("auto", "implement", "research-only", "docs", "reject")
+    assert is_valid_hint("auto") is True
+    assert is_valid_hint("docs") is True
+    assert is_valid_hint("banana") is False
+    assert is_valid_hint("") is False
+
+
+def test_reason_code_set_is_closed():
+    assert REASON_CODES == (
+        "repo_missing",
+        "invalid_contract",
+        "missing_contract",
+        "gate_binary_missing",
+        "empty_repo",
+        "stack_mismatch_hint",
+        "no_testable_acceptance",
+        "scope_too_large",
+        "requires_external_state",
+        "forbidden_action",
+        "ambiguous_ticket",
+    )
+    assert len(REASON_CODES) == len(set(REASON_CODES))
+    assert PLANNER_REASON_CODES == REASON_CODES[6:]

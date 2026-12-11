@@ -56,6 +56,8 @@ SUBJECTS = {
     "factory.command.requested": "factory.command.requested",
     "factory.command.rejected": "factory.command.rejected",
     "factory.output.published": "factory.output.published",
+    "factory.triage.decided": "factory.triage.decided",
+    "factory.triage.rejected": "factory.triage.rejected",
     "factory.task.cancelled": "factory.task.cancelled",
     "factory.task.paused": "factory.task.paused",
     "factory.task.resumed": "factory.task.resumed",

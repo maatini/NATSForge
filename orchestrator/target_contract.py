@@ -189,6 +189,89 @@ _TICKET_STACKS: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 
 
+# --- deterministic triage (strategy layer 1) ---------------------------
+
+
+@dataclass(frozen=True)
+class TriageDecision:
+    outcome: str  # "run" | "reject" | "needs_human"
+    reason_code: str | None  # None when outcome == "run"
+    reason: str  # human-readable, English
+    suggested_strategy: str | None  # "implement" for a runnable run
+    warnings: tuple[str, ...] = ()
+
+
+def triage(repo: Path, ticket_text: str = "") -> TriageDecision:
+    """Deterministic preflight decision for one ticket/repo pair.
+
+    This is the triage mapping of :func:`preflight`: the same checks in
+    the same order, with the first four outcomes as hard rejects and the
+    last two (empty repo, ticket stack hint) promoted to a human
+    decision. It never suggests ``docs`` or ``research-only``; those
+    arrive via the operator hint or the planner.
+    """
+    repo = Path(repo)
+    if not repo.is_dir():
+        return TriageDecision(
+            "reject", "repo_missing", f"repository does not exist: {repo}", None
+        )
+    if (repo / CONTRACT_FILE).is_file():
+        try:
+            contract = load_contract(repo)
+        except ContractError as exc:
+            return TriageDecision("reject", "invalid_contract", str(exc), None)
+        if _gate_binary_missing(repo, contract.command):
+            return TriageDecision(
+                "reject",
+                "gate_binary_missing",
+                f"gate command {contract.command[0]!r} from factory.toml "
+                "was not found; fix the command or install the tool",
+                None,
+            )
+        return TriageDecision("run", None, "", "implement")
+
+    found = [
+        (name, label, hint)
+        for name, label, hint in _STACK_MARKERS
+        if (repo / name).is_file()
+    ]
+    if found:
+        markers = ", ".join(name for name, _label, _hint in found)
+        _name, label, hint = found[0]
+        return TriageDecision(
+            "reject",
+            "missing_contract",
+            f"found stack marker(s) {markers} ({label}) but no factory.toml: "
+            "without one the Python pytest default applies, not "
+            f"{hint}. Create factory.toml declaring the {label} test "
+            "command under [gate] and the tester write roots under [tester].",
+            None,
+        )
+
+    warnings: list[str] = []
+    try:
+        entries = [entry for entry in repo.iterdir() if entry.name != ".git"]
+    except OSError:
+        entries = []
+    if not entries:
+        warnings.append(
+            "repository is empty and has no factory.toml; "
+            "the Python pytest default applies"
+        )
+    for pattern, label in _TICKET_STACKS:
+        if pattern.search(ticket_text or ""):
+            warnings.append(
+                f"ticket mentions {label} but the repository has no "
+                "factory.toml; the Python pytest default applies unless "
+                "the target declares its test command"
+            )
+    if warnings:
+        first = warnings[0]
+        code = "empty_repo" if not entries else "stack_mismatch_hint"
+        return TriageDecision("needs_human", code, first, "implement", tuple(warnings))
+    return TriageDecision("run", None, "", "implement")
+
+
 def _gate_binary_missing(repo: Path, command: Sequence[str]) -> bool:
     if not command:
         return False
