@@ -17,7 +17,11 @@ from dotenv import load_dotenv
 from agents.harness import (
     DEFAULT_MAX_TURNS,
     FENCE_CAPS,
+    agent_effort,
+    agent_fallback_model,
     agent_model,
+    agent_provider_name,
+    agent_sdk_env,
     clip_head_tail,
     fenced_block,
     make_hooks,
@@ -86,6 +90,8 @@ async def run_researcher(args: argparse.Namespace) -> int:
                     "worktree": str(worktree),
                     "pid": os.getpid(),
                     "model": model,
+                    "provider": agent_provider_name("researcher"),
+                    "effort": agent_effort("researcher"),
                     "promptHash": prompt_hash(RESEARCHER_SYSTEM, user_prompt),
                 },
             ),
@@ -108,6 +114,9 @@ async def run_researcher(args: argparse.Namespace) -> int:
             disallowed_tools=["Bash", "Write", "Edit", "NotebookEdit"],
             hooks=make_hooks(js, task_id, AGENT_RESEARCHER, policy=policy),
             model=model,
+            fallback_model=agent_fallback_model("researcher"),
+            effort=agent_effort("researcher"),
+            env=agent_sdk_env("researcher"),
             setting_sources=[],
         )
         chunks: list[str] = []

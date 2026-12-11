@@ -6,6 +6,7 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .env
+models.toml
 mise.local.toml
 .factory-worktrees/
 .nats-store/

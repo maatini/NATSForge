@@ -20,11 +20,16 @@ from dotenv import load_dotenv
 
 from agents.harness import (
     DEFAULT_MAX_TURNS,
+    agent_effort,
+    agent_fallback_model,
     agent_model,
+    agent_provider_name,
+    agent_sdk_env,
     escape_fence,
     make_hooks,
     prompt_hash,
     read_only_policy,
+    role_has_key,
 )
 from events.schema import AGENT_REVIEWER, SUBJECTS, make_event
 from orchestrator.changeset import changeset_hash, snapshot_changes
@@ -217,6 +222,9 @@ async def _ask_review(
         ],
         hooks=make_hooks(js, task_id, AGENT_REVIEWER, policy=policy),
         model=agent_model("reviewer"),
+        fallback_model=agent_fallback_model("reviewer"),
+        effort=agent_effort("reviewer"),
+        env=agent_sdk_env("reviewer"),
         setting_sources=[],
     )
     chunks: list[str] = []
@@ -252,6 +260,8 @@ async def run_reviewer(args: argparse.Namespace) -> int:
                     "worktree": str(worktree),
                     "pid": os.getpid(),
                     "model": model,
+                    "provider": agent_provider_name("reviewer"),
+                    "effort": agent_effort("reviewer"),
                     "promptHash": prompt_hash(REVIEWER_SYSTEM, expected),
                 },
             ),
@@ -288,7 +298,7 @@ async def run_reviewer(args: argparse.Namespace) -> int:
         mode = (os.environ.get("FACTORY_REVIEW_MODE") or "strict").strip().lower()
         extra: dict = {}
         transcript = ""
-        if not os.environ.get("ANTHROPIC_API_KEY"):
+        if not role_has_key("reviewer"):
             if mode == "demo":
                 review, reason = "passed", "demo mode (no live review)"
                 extra["mode"] = "demo"

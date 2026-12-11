@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import shutil
+from pathlib import Path
+
 import pytest
 
 from agents.harness import (
@@ -13,6 +17,26 @@ from agents.harness import (
     prompt_hash,
     read_only_policy,
 )
+
+
+def _copy_target(tmp_path: Path) -> Path:
+    dest = tmp_path / "target"
+    shutil.copytree(
+        SAMPLE_TARGET,
+        dest,
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+    )
+    (dest / "utils.py").write_text(
+        '"""Sample target module. The sample ticket asks the builder to add add(a, b)."""\n'
+    )
+    leftover = dest / "tests" / "test_utils.py"
+    if leftover.is_file():
+        leftover.unlink()
+    return dest
+
+ROOT = Path(__file__).resolve().parents[1]
+SAMPLE_TICKET = ROOT / "examples" / "sample_ticket.md"
+SAMPLE_TARGET = ROOT / "examples" / "target"
 
 
 def test_escape_fence_neutralises_closing_tags():
@@ -49,6 +73,13 @@ def test_fenced_block_clips_to_cap():
     block = fenced_block("untrusted_ticket", "x" * 500, max_chars=100)
     assert len(block) < 500
     assert "truncated" in block
+
+
+@pytest.fixture(autouse=True)
+def _no_local_models_toml(monkeypatch: pytest.MonkeyPatch):
+    # A developer's models.toml at the repo root must not leak into the
+    # env-resolution tests below; point FACTORY_MODELS at a missing file.
+    monkeypatch.setenv("FACTORY_MODELS", str(ROOT / "does-not-exist.toml"))
 
 
 def test_agent_model_role_overrides_default(monkeypatch: pytest.MonkeyPatch):
@@ -142,6 +173,107 @@ def test_default_max_turns_per_role():
         "researcher": 30,
         "planner": 20,
         "tester": 20,
+        "reviewer": 12,
+    }
+
+
+def test_role_max_turns_operator_value_floors_each_role():
+    from agents.harness import role_max_turns
+
+    # Small operator values never starve a role below its floor.
+    assert role_max_turns("researcher", 20) == 30
+    assert role_max_turns("planner", 20) == 20
+    assert role_max_turns("tester", 20) == 20
+    assert role_max_turns("reviewer", 20) == 20
+    assert role_max_turns("reviewer", 5) == 12
+    # A larger operator value budgets every stage, builder included.
+    assert role_max_turns("tester", 200) == 200
+    assert role_max_turns("builder", 200) == 200
+    assert role_max_turns("builder", 7) == 7
+
+
+async def test_pipeline_passes_operator_max_turns_to_every_stage(
+    nats_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Regression: the UI/CLI --max-turns budgets every stage, floored.
+
+    A run with --max-turns 200 must hand 200 to the tester (the stage
+    that died at its fixed 20), while the default 20 keeps the role
+    floors (researcher 30, reviewer 20 via the operator value).
+    """
+    from orchestrator.main import run_pipeline
+
+    probes_dir = ROOT / "tests" / "fakes"
+
+    def argv_for(role: str) -> str:
+        return str(probes_dir / f"probe_{role}.py")
+
+    repo = _copy_target(tmp_path)
+    turns_out = tmp_path / "turns.json"
+    monkeypatch.setenv("FAKE_TURNS_OUT", str(turns_out))
+    result = await run_pipeline(
+        ticket=SAMPLE_TICKET,
+        repo=repo,
+        nats_url=nats_url,
+        worktree_root=tmp_path / "wt",
+        max_turns=200,
+        timeout=60,
+        cleanup=True,
+        planner=argv_for("planner"),
+        tester=argv_for("tester"),
+        builder=argv_for("builder"),
+        reviewer=argv_for("reviewer"),
+        researcher=argv_for("researcher"),
+        verifier="agents.verifier",
+        max_repairs=0,
+    )
+    assert result.gate == "passed"
+    seen = json.loads(turns_out.read_text())
+    assert seen == {
+        "researcher": 200,
+        "planner": 200,
+        "tester": 200,
+        "builder": 200,
+        "reviewer": 200,
+    }
+
+
+async def test_pipeline_max_turns_default_keeps_role_floors(
+    nats_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from orchestrator.main import run_pipeline
+
+    probes_dir = ROOT / "tests" / "fakes"
+
+    def argv_for(role: str) -> str:
+        return str(probes_dir / f"probe_{role}.py")
+
+    repo = _copy_target(tmp_path)
+    turns_out = tmp_path / "turns.json"
+    monkeypatch.setenv("FAKE_TURNS_OUT", str(turns_out))
+    result = await run_pipeline(
+        ticket=SAMPLE_TICKET,
+        repo=repo,
+        nats_url=nats_url,
+        worktree_root=tmp_path / "wt",
+        max_turns=5,
+        timeout=60,
+        cleanup=True,
+        planner=argv_for("planner"),
+        tester=argv_for("tester"),
+        builder=argv_for("builder"),
+        reviewer=argv_for("reviewer"),
+        researcher=argv_for("researcher"),
+        verifier="agents.verifier",
+        max_repairs=0,
+    )
+    assert result.gate == "passed"
+    seen = json.loads(turns_out.read_text())
+    assert seen == {
+        "researcher": 30,
+        "planner": 20,
+        "tester": 20,
+        "builder": 5,
         "reviewer": 12,
     }
 

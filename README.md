@@ -145,7 +145,7 @@ JetStream muss an sein. Fehlt der Stream `FACTORY`, legt der Orchestrator ihn an
 
 Das Zielprojekt ist `examples/target`. Dort fehlt `add()`. Das Sample-Ticket verlangt `add(a, b)` plus einen Test.
 
-Wie die Fabrik ein Ziel testet, steht in `factory.toml` **im Zielprojekt** (gelesen aus `--repo`): `[gate].command` ist eine argv-Liste (ohne Shell), `[tester].write_roots` sind die erlaubten Schreibpfade. Fehlt die Datei, gilt der Python-Default: `python -m pytest -q`, Gate grün nur bei Exit `0`, Tester-RED behandelt `0` und `5` (keine Tests gesammelt) als schon grün, Writes nur unter `tests/`. **Ausnahme (Preflight):** Trägt ein Repo einen Nicht-Python-Stack-Marker (`go.mod`, `pom.xml`, `build.gradle*`, `package.json`, `Cargo.toml`), braucht es eine `factory.toml` — sonst bricht der Lauf vor dem Start mit Exit `2` ab; dasselbe gilt für eine ungültige `factory.toml` oder eine fehlende Gate-Binary. Warnungen (leeres Repo, Ticket nennt einen fremden Stack) erscheinen auf stderr bzw. in der Run-Console. Weiteres Beispielprojekt — gleiche Pipeline, anderes Ziel:
+Wie die Fabrik ein Ziel testet, steht in `factory.toml` **im Zielprojekt** (gelesen aus `--repo`): `[gate].command` ist eine argv-Liste (ohne Shell), `[tester].write_roots` sind die erlaubten Schreibpfade. Optional: `[tester].mutable_existing` listet einzelne, bereits vorhandene Testdateien, die der Tester ausnahmsweise umschreiben darf (Ticket ersetzt das Protokoll, das sie assertieren) — ihre neue Fassung sperrt danach der Tester-Lock wie jede andere Testdatei; alle übrigen bestehenden Tests bleiben eingefroren und ein Rewrite wird mit `tester modified existing tests` abgelehnt. Fehlt die Datei, gilt der Python-Default: `python -m pytest -q`, Gate grün nur bei Exit `0`, Tester-RED behandelt `0` und `5` (keine Tests gesammelt) als schon grün, Writes nur unter `tests/`. **Ausnahme (Preflight):** Trägt ein Repo einen Nicht-Python-Stack-Marker (`go.mod`, `pom.xml`, `build.gradle*`, `package.json`, `Cargo.toml`), braucht es eine `factory.toml` — sonst bricht der Lauf vor dem Start mit Exit `2` ab; dasselbe gilt für eine ungültige `factory.toml` oder eine fehlende Gate-Binary. Warnungen (leeres Repo, Ticket nennt einen fremden Stack) erscheinen auf stderr bzw. in der Run-Console. Weiteres Beispielprojekt — gleiche Pipeline, anderes Ziel:
 
 - **Go:** [examples/invaders-go](examples/invaders-go) mit [examples/go-invaders.md](examples/go-invaders.md). Die Fabrik-Suite selbst braucht kein Go.
 
@@ -193,6 +193,10 @@ python -m orchestrator.main --ticket examples/sample_ticket.md --repo examples/t
 ```
 
 Kurzform: `mise run run`.
+
+#### Modelle pro Rolle mit `models.toml` routen (optional)
+
+Ohne Datei bleibt alles wie oben: ein globaler Upstream aus `.env`. Für gemischte Upstreams pro Rolle (z. B. OpenRouter für alle Agenten, DeepSeek als Fallback) `models.example.toml` nach `models.toml` kopieren. Jeder Provider nennt `base_url` und die Env-Variante mit seinem Key (`OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY` in `.env`); jede Rolle bindet `provider` + `model` und optional `fallback_provider` + `fallback_model` + `effort` (`low`|`medium`|`high`|`xhigh`|`max`, das SDK-Denkenbudget pro Stufe). Der Key wandert nie in die TOML-Datei, sondern wird dem SDK-Prozess der Rolle als `ANTHROPIC_API_KEY` injiziert. Das Muster in `models.example.toml` routet alle fünf LLM-Rollen auf OpenRouter (`meta/muse-ember-1.1:free`, Anthropic-kompatible API unter `https://openrouter.ai/api`) mit DeepSeek (`deepseek-flash`) als SDK-Fallback. Reihenfolge: `FACTORY_MODEL_<ROLE>` schlägt die TOML-Datei, diese schlägt `FACTORY_MODEL`; für `effort` gilt analog `FACTORY_EFFORT_<ROLE>` > TOML > `FACTORY_EFFORT` (ein ungültiger Wert bricht den Start ab). Pfad per `FACTORY_MODELS` setzbar (Default `./models.toml`); eine ungültige Datei bricht den Start mit Fehler ab statt still den falschen Upstream zu nutzen. `factory.agent.started` publiziert `model`, `provider` und `effort`.
 
 Das Gate braucht keinen Key. Es entscheidet nur über den Testbefehl und den gehashten Änderungsstand. Planner, Tester, Builder und der Live-Reviewer brauchen den Key (oder die Fake-Module aus Schritt 3). Ohne Key endet der Live-Reviewer im Default `FACTORY_REVIEW_MODE=strict` mit `unavailable` und Exit `1`. Für einen Demo-Lauf ohne Modell bleibt Schritt 3 (Fakes); `--review-mode demo` ist ein explizites Opt-in und kennzeichnet das Ergebnis als `passed (demo)`.
 
@@ -314,7 +318,7 @@ Jedes Event ist JSON. Das Feld `type` ist identisch mit dem NATS-Subject.
 | `--ticket` | Pfad zum Ticket (Markdown) |
 | `--repo` | Git-Repo oder Verzeichnis, aus dem der Worktree entsteht (Default `examples/target`) |
 | `--nats-url` | Default `nats://127.0.0.1:4222` bzw. `NATS_URL` |
-| `--max-turns` | Schritt-Limit für den Agenten (SDK `max_turns`) |
+| `--max-turns` | Schritt-Limit pro Stufe (SDK `max_turns`); der Wert ist eine Untergrenze: researcher/planner/tester/reviewer bekommen mindestens 30/20/20/12, der Builder exakt den Wert |
 | `--timeout` | Timeout **pro Stufe** in Sekunden, auch Repair-Builder |
 | `--cleanup` | Worktree und `_meta/{taskId}` nach dem Lauf entfernen |
 | `--apply` | Nach `gate: passed` und `review: passed` den **versiegelten** Stand (Receipt) nach `--repo` kopieren |
@@ -417,7 +421,9 @@ Die CLI-Flags des Orchestrators stehen unter [Flags](#flags); diese Tabelle list
 | `ANTHROPIC_BASE_URL` | — | Optionaler Upstream-Endpunkt der Anthropic-kompatiblen API (siehe `.env.example`) |
 | `FACTORY_MODEL` | `deepseek-flash` | Default-Modell DeepSeek V4.1 Flash über die Anthropic-kompatible API |
 | `FACTORY_MODEL_<ROLE>` | `FACTORY_MODEL` | Optional pro Rolle (`RESEARCHER`, `PLANNER`, `TESTER`, `BUILDER`, `REVIEWER`); Fallback ist `FACTORY_MODEL` |
-| `FACTORY_MAX_TURNS` | `20` | Schritt-Limit pro Agenten-Stufe (`--max-turns`) |
+| `FACTORY_MODELS` | `./models.toml` | Pfad zur Modell-Routing-Datei (siehe `models.example.toml`); ohne Datei bleibt die `.env`-Konfiguration maßgeblich |
+| `FACTORY_EFFORT` / `FACTORY_EFFORT_<ROLE>` | — (SDK-Default) | Denkbudget pro Stufe oder pro Rolle (`low`\|`medium`\|`high`\|`xhigh`\|`max`); TOML-`effort` schlägt `FACTORY_EFFORT`, Rolle schlägt beides |
+| `FACTORY_MAX_TURNS` | `20` | Schritt-Limit pro Stufe (`--max-turns`); Untergrenze der Rollen-Fußböden researcher 30 / planner 20 / tester 20 / reviewer 12 — ein höherer Wert budgetiert jede Stufe, der Builder bekommt exakt den Wert |
 | `FACTORY_TIMEOUT_SECONDS` | `600` | Prozess-Timeout pro Stufe (`--timeout`); Kill der Prozessgruppe |
 | `FACTORY_RUN_LAUNCHER` | `subprocess` | `queue`: UI publiziert nur, ein separater Worker (`mise run worker`) führt aus. Von `mise run ui:queue` gesetzt |
 | `FACTORY_MAX_REPAIRS` | `2` | Extra Builder+Gate-Versuche nach Gate-Reject (`--max-repairs`) |

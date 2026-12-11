@@ -1,0 +1,83 @@
+# NATSForge LLM model routing — copy to models.toml (gitignored) and fill in.
+#
+# Keys never live in this file. Each provider names the environment
+# variable that carries its key; that variable is injected into the
+# agent's SDK subprocess as ANTHROPIC_API_KEY. Put the keys in .env:
+#
+#   OPENROUTER_API_KEY=sk-or-...
+#   DEEPSEEK_API_KEY=sk-...
+#
+# Resolution per role:
+#   FACTORY_MODEL_<ROLE> / FACTORY_EFFORT_<ROLE> env overrides
+#   > [roles.<role>].model / .effort here
+#   > FACTORY_MODEL / FACTORY_EFFORT env
+#   > SDK default
+#
+# Without a models.toml the factory behaves exactly as before (global
+# ANTHROPIC_* env vars). An invalid models.toml fails loudly.
+
+# --- Providers ---------------------------------------------------------------
+# base_url is the Anthropic-compatible endpoint the Claude Agent SDK
+# talks to. api_key_env is the .env variable holding that provider's key.
+
+[providers.openrouter]
+base_url = "https://openrouter.ai/api"
+api_key_env = "OPENROUTER_API_KEY"
+
+[providers.deepseek]
+base_url = "https://api.deepseek.com/anthropic"
+api_key_env = "DEEPSEEK_API_KEY"
+
+# Native Anthropic: no base_url (the SDK default endpoint is used).
+# [providers.anthropic]
+# api_key_env = "ANTHROPIC_API_KEY"
+
+# --- Roles -------------------------------------------------------------------
+# provider + model pick the upstream for that stage. fallback_model is
+# used by the SDK (ClaudeAgentOptions.fallback_model) when the primary
+# model errors; it runs on fallback_provider (default: same provider).
+# fallback_provider therefore lets a cheap primary fall back to another
+# upstream, e.g. DeepSeek when the OpenRouter free tier is busy.
+# effort is the SDK thinking budget per stage:
+# low | medium | high | xhigh | max (omit for the SDK default).
+# Deeper roles (builder, reviewer) earn more than cheap ones (researcher).
+
+[roles.researcher]
+provider = "openrouter"
+model = "meta/muse-ember-1.1:free"
+effort = "medium"
+fallback_provider = "deepseek"
+fallback_model = "deepseek-flash"
+
+[roles.planner]
+provider = "openrouter"
+model = "meta/muse-ember-1.1:free"
+effort = "high"
+fallback_provider = "deepseek"
+fallback_model = "deepseek-flash"
+
+[roles.tester]
+provider = "openrouter"
+model = "meta/muse-ember-1.1:free"
+effort = "high"
+fallback_provider = "deepseek"
+fallback_model = "deepseek-flash"
+
+[roles.builder]
+provider = "openrouter"
+model = "meta/muse-ember-1.1:free"
+effort = "xhigh"
+fallback_provider = "deepseek"
+fallback_model = "deepseek-flash"
+
+[roles.reviewer]
+provider = "openrouter"
+model = "meta/muse-ember-1.1:free"
+effort = "high"
+fallback_provider = "deepseek"
+fallback_model = "deepseek-flash"
+
+# --- Paid Muse Ember 1.1 variant ---------------------------------------------
+# The free id above is meta/muse-ember-1.1:free. The paid sibling on
+# OpenRouter is meta/muse-ember (no plain ":1.1" id exists). To use it,
+# replace every model above with "meta/muse-ember".

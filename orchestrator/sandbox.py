@@ -52,6 +52,7 @@ _KEEP = frozenset(
     "FACTORY_MODEL_TESTER",
     "FACTORY_MODEL_BUILDER",
     "FACTORY_MODEL_REVIEWER",
+    "FACTORY_MODELS",
     "FACTORY_ROOT",
         "SYSTEMROOT",
         "WINDIR",
@@ -98,7 +99,14 @@ def env_for_role(role: Role, base: Mapping[str, str]) -> dict[str, str]:
         if key in _KEEP or key.startswith("FACTORY_") or key.startswith("FAKE_"):
             env[key] = value
             continue
-        if role in LLM_ROLES and key.startswith("ANTHROPIC_"):
+        if role in LLM_ROLES and (
+            key.startswith("ANTHROPIC_") or key.endswith("_API_KEY")
+        ):
+            # Provider keys named in models.toml (OPENROUTER_API_KEY,
+            # DEEPSEEK_API_KEY, ...) travel to the agent process; the
+            # agent injects the role's own key as ANTHROPIC_API_KEY for
+            # its SDK subprocess. LLM roles already receive the global
+            # ANTHROPIC_API_KEY, so this adds no new trust level.
             env[key] = value
     for key in list(env):
         if key.startswith("AWS_") or key in {"GITHUB_TOKEN", "SSH_AUTH_SOCK"}:
@@ -106,6 +114,9 @@ def env_for_role(role: Role, base: Mapping[str, str]) -> dict[str, str]:
     if role not in LLM_ROLES:
         env.pop("ANTHROPIC_API_KEY", None)
         env.pop("ANTHROPIC_BASE_URL", None)
+        for key in list(env):
+            if key.endswith("_API_KEY"):
+                env.pop(key, None)
     return env
 
 

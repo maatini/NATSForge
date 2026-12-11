@@ -17,7 +17,11 @@ from dotenv import load_dotenv
 from agents.harness import (
     DEFAULT_MAX_TURNS,
     FENCE_CAPS,
+    agent_effort,
+    agent_fallback_model,
     agent_model,
+    agent_provider_name,
+    agent_sdk_env,
     fenced_block,
     make_hooks,
     prompt_hash,
@@ -134,6 +138,8 @@ async def run_planner(args: argparse.Namespace) -> int:
                     "worktree": str(worktree),
                     "pid": os.getpid(),
                     "model": model,
+                    "provider": agent_provider_name("planner"),
+                    "effort": agent_effort("planner"),
                     "promptHash": prompt_hash(PLANNER_SYSTEM, prompt),
                 },
             ),
@@ -157,6 +163,9 @@ async def run_planner(args: argparse.Namespace) -> int:
                 js, task_id, AGENT_PLANNER, policy=read_only_policy(worktree)
             ),
             model=model,
+            fallback_model=agent_fallback_model("planner"),
+            effort=agent_effort("planner"),
+            env=agent_sdk_env("planner"),
             setting_sources=[],
         )
         async def _ask_once(current_prompt: str) -> str:

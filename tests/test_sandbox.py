@@ -51,6 +51,31 @@ def test_env_for_role_keeps_api_key_for_builder():
     assert env["ANTHROPIC_BASE_URL"].startswith("https://")
 
 
+def test_env_for_role_keeps_models_config_pointer_for_llm_roles_only():
+    base = {
+        "PATH": "/bin",
+        "FACTORY_MODELS": "models.toml",
+        "FACTORY_MODEL": "deepseek-flash",
+        "OPENROUTER_API_KEY": "sk-or-secret",
+        "DEEPSEEK_API_KEY": "sk-ds-secret",
+        "ANTHROPIC_API_KEY": "secret",
+    }
+    for role in ("builder", "planner", "tester", "reviewer", "researcher"):
+        env = env_for_role(role, base)
+        assert env["FACTORY_MODELS"] == "models.toml", role
+        # Provider keys from models.toml must reach the agent process so
+        # it can inject the right one into its SDK subprocess.
+        assert env["OPENROUTER_API_KEY"] == "sk-or-secret", role
+        assert env["DEEPSEEK_API_KEY"] == "sk-ds-secret", role
+    for role in ("verifier", "testcmd"):
+        env = env_for_role(role, base)
+        # The config pointer is factory config, but provider keys are
+        # secrets: they must never reach the gate or the test command.
+        assert env["FACTORY_MODELS"] == "models.toml", role
+        assert "OPENROUTER_API_KEY" not in env, role
+        assert "DEEPSEEK_API_KEY" not in env, role
+
+
 async def test_run_process_timeout_kills_child_process_group(tmp_path: Path):
     script = tmp_path / "hang.py"
     script.write_text(

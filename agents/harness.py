@@ -25,6 +25,14 @@ from pathlib import Path
 from typing import Any
 
 from events.schema import SUBJECTS, make_event, summarize_tool_input
+from orchestrator.models import (  # noqa: F401  (re-exported for agents)
+    agent_effort,
+    agent_fallback_model,
+    agent_model,
+    agent_provider_name,
+    agent_sdk_env,
+    role_has_key,
+)
 from orchestrator.nats_client import publish_event
 from orchestrator.target_contract import write_allowed
 from orchestrator.worktree import git_diff, resolve_inside_worktree
@@ -355,23 +363,30 @@ def prompt_hash(*parts: str) -> str:
     return digest[:16]
 
 
-def agent_model(role: str) -> str | None:
-    """FACTORY_MODEL_<ROLE> falls back to FACTORY_MODEL, then SDK default."""
-    role_key = f"FACTORY_MODEL_{role.upper()}"
-    return os.environ.get(role_key) or os.environ.get("FACTORY_MODEL") or None
+# agent_model / agent_effort / agent_fallback_model / agent_provider_name /
+# agent_sdk_env / role_has_key live in orchestrator.models (models.toml
+# routing) and are re-exported here so every agent imports one harness surface.
 
 
-# Per-role max_turns defaults: the web researcher needs more turns to fetch
+# Per-role max_turns floors: the web researcher needs more turns to fetch
 # and synthesise, the reviewer decides from a bounded diff/events prompt.
-# The builder is operator-controlled (--max-turns, default 20) and is not
-# pinned here. The pipeline passes these values explicitly per stage, so
-# the argparse defaults in the agents mirror them for direct invocations.
+# The operator value (--max-turns / FACTORY_MAX_TURNS, UI default 20)
+# overrides a floor only by exceeding it -- so one budget knob covers
+# every stage, and small values never starve a role below its floor.
+# The builder has no floor: its budget is exactly the operator value.
+# The pipeline passes the resolved values explicitly per stage, so the
+# argparse defaults in the agents mirror the floors for direct calls.
 DEFAULT_MAX_TURNS: dict[str, int] = {
     "researcher": 30,
     "planner": 20,
     "tester": 20,
     "reviewer": 12,
 }
+
+
+def role_max_turns(role: str, operator_max_turns: int) -> int:
+    """Turn budget for one stage: max(operator value, role floor)."""
+    return max(operator_max_turns, DEFAULT_MAX_TURNS.get(role, 0))
 
 
 def make_hooks(

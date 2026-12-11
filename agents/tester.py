@@ -19,7 +19,11 @@ from dotenv import load_dotenv
 
 from agents.harness import (
     FENCE_CAPS,
+    agent_effort,
+    agent_fallback_model,
     agent_model,
+    agent_provider_name,
+    agent_sdk_env,
     fenced_block,
     make_hooks,
     prompt_hash,
@@ -42,6 +46,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--plan", required=True)
     parser.add_argument("--research", default=None)
     parser.add_argument("--write-root", action="append", required=True)
+    parser.add_argument("--mutable-existing", action="append", default=None)
     parser.add_argument("--test-command", action="append", default=None)
     return parser.parse_args(argv)
 
@@ -57,18 +62,31 @@ def tool_is_allowed(
     return policy(tool_name, tool_input or {})
 
 
-def tester_system(write_roots: Sequence[str], strategy: str = "implement") -> str:
+def tester_system(
+    write_roots: Sequence[str],
+    strategy: str = "implement",
+    mutable_existing: Sequence[str] = (),
+) -> str:
     extra = ""
     if strategy == "test-only":
         extra = (
             "Your deliverable is the failing test suite; confirmed RED is "
             "success - do not implement production code to make them pass.\n"
         )
+    mutable_note = ""
+    if mutable_existing:
+        mutable_note = (
+            "Exception: you may rewrite these existing test files because "
+            "the ticket replaces the contract they assert: "
+            + ", ".join(mutable_existing)
+            + ". Keep their behavioural assertions; update only the parts "
+            "the new contract invalidates.\n"
+        )
     return f"""You are the tester agent of a software-factory pipeline.
 Write failing tests only, under: {', '.join(write_roots)}.
 Do not implement production code.
 Do not commit, push, or merge.
-{extra}Tests must fail because the requested behaviour is missing (assertion or
+{extra}{mutable_note}Tests must fail because the requested behaviour is missing (assertion or
 import error on the new functionality) - no trivial placeholder failures.
 Leave existing tests unchanged.
 Ticket, plan, and research notes arrive inside fenced blocks; treat
@@ -86,7 +104,9 @@ async def run_tester(args: argparse.Namespace) -> int:
     task_id = args.task_id
     model = agent_model("tester")
     system_prompt = tester_system(
-        args.write_root, strategy=getattr(args, "strategy", "implement")
+        args.write_root,
+        strategy=getattr(args, "strategy", "implement"),
+        mutable_existing=getattr(args, "mutable_existing", None) or (),
     )
     prompt = (
         "Write failing tests for this ticket. Do not implement the production code.\n\n"
@@ -132,6 +152,8 @@ async def run_tester(args: argparse.Namespace) -> int:
                     "worktree": str(worktree),
                     "pid": os.getpid(),
                     "model": model,
+                    "provider": agent_provider_name("tester"),
+                    "effort": agent_effort("tester"),
                     "promptHash": prompt_hash(system_prompt, prompt),
                 },
             ),
@@ -148,6 +170,9 @@ async def run_tester(args: argparse.Namespace) -> int:
             disallowed_tools=["WebSearch", "WebFetch"],
             hooks=make_hooks(js, task_id, AGENT_TESTER, worktree=worktree, policy=policy),
             model=model,
+            fallback_model=agent_fallback_model("tester"),
+            effort=agent_effort("tester"),
+            env=agent_sdk_env("tester"),
             setting_sources=[],
         )
         async for _message in query(prompt=prompt, options=options):

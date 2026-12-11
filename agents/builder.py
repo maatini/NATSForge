@@ -19,7 +19,11 @@ from dotenv import load_dotenv
 
 from agents.harness import (
     FENCE_CAPS,
+    agent_effort,
+    agent_fallback_model,
     agent_model,
+    agent_provider_name,
+    agent_sdk_env,
     builder_write_policy,
     clip_head_tail,
     escape_fence,
@@ -45,6 +49,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--research", default=None)
     parser.add_argument("--repair-reason", default=None)
     parser.add_argument("--write-root", action="append", default=None)
+    parser.add_argument("--mutable-existing", action="append", default=None)
     parser.add_argument("--test-command", action="append", default=None)
     return parser.parse_args(argv)
 
@@ -145,6 +150,8 @@ async def run_builder(args: argparse.Namespace) -> int:
                     "worktree": str(worktree),
                     "pid": os.getpid(),
                     "model": model,
+                    "provider": agent_provider_name("builder"),
+                    "effort": agent_effort("builder"),
                     "promptHash": prompt_hash(BUILDER_SYSTEM, prompt),
                 },
             ),
@@ -161,6 +168,9 @@ async def run_builder(args: argparse.Namespace) -> int:
             disallowed_tools=["WebSearch", "WebFetch"],
             hooks=make_hooks(js, task_id, AGENT_BUILDER, worktree=worktree, policy=policy),
             model=model,
+            fallback_model=agent_fallback_model("builder"),
+            effort=agent_effort("builder"),
+            env=agent_sdk_env("builder"),
             setting_sources=[],
         )
         async for _message in query(prompt=prompt, options=options):
