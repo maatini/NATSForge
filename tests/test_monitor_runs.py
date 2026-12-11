@@ -20,11 +20,13 @@ from monitor.runs import (
     RunHandle,
     RunManager,
     RunRequestError,
+    detect_target_stack,
     discover_repos,
     scaffold_target_repo,
     slugify,
     validate_repo_name,
 )
+from orchestrator.target_contract import load_contract
 
 
 def _factory(tmp_path: Path) -> Path:
@@ -83,10 +85,66 @@ def test_scaffold_target_repo_writes_python_pytest_scaffold(tmp_path: Path):
         "__pycache__/\n*.py[cod]\n.pytest_cache/\n.venv/\n"
     )
     assert (target / "tests" / "__init__.py").read_text() == ""
-    assert not (target / "factory.toml").exists()
+    # The scaffold now carries an explicit contract, not just the pytest
+    # default: load_contract must read it back with the default semantics.
+    contract = load_contract(target)
+    assert contract.command[-2:] == ("pytest", "-q")
+    assert contract.green_exit_codes == (0,)
+    assert contract.tester_red_exit_codes == (0, 5)
+    assert contract.write_roots == ("tests",)
     assert not (target / ".git").exists()
     # The new folder joins the discoverable repos for the next form render.
     assert "target-pomodoro" in [o.name for o in discover_repos(factory)]
+
+
+@pytest.mark.parametrize(
+    "stack, marker, command_tail, write_roots",
+    [
+        ("go", "go.mod", ("go", "test", "./..."), (".",)),
+        ("java", "pom.xml", ("mvn", "test"), ("src/test",)),
+        ("node", "package.json", ("npm", "test"), ("tests",)),
+        ("rust", "Cargo.toml", ("cargo", "test"), ("tests",)),
+    ],
+)
+def test_scaffold_target_repo_writes_stack_preset(
+    tmp_path: Path, stack: str, marker: str, command_tail: tuple, write_roots: tuple
+):
+    factory = _factory(tmp_path)
+    target = scaffold_target_repo(factory, f"target-{stack}", stack)
+    assert (target / marker).is_file()
+    assert (target / ".gitignore").is_file()
+    contract = load_contract(target)
+    assert contract.command == command_tail
+    assert contract.green_exit_codes == (0,)
+    assert contract.write_roots == write_roots
+
+
+@pytest.mark.parametrize(
+    "ticket, expected",
+    [
+        ("Baue ein Go-Spiel, Gate ist go test", "go"),
+        ("impl in Go with a go.mod", "go"),
+        ("Java Spring Boot service with Maven", "java"),
+        ("Node.js + TypeScript frontend, npm test", "node"),
+        ("Rust CLI, run cargo test", "rust"),
+        ("Pomodoro mit FastAPI und pytest", "python"),
+        ("uses pom.xml for the build", "java"),
+        ("# Ticket\nBaue eine kleine App.", "python"),
+        ("", "python"),
+    ],
+)
+def test_detect_target_stack_from_ticket(ticket: str, expected: str):
+    assert detect_target_stack(ticket) == expected
+
+
+def test_scaffold_refuses_marker_contradicting_ticket_stack(tmp_path: Path):
+    factory = _factory(tmp_path)
+    existing = factory / "examples" / "target-confused"
+    existing.mkdir()
+    (existing / "go.mod").write_text("module confused\n")
+    with pytest.raises(RunRequestError, match="already declares a go stack"):
+        scaffold_target_repo(factory, "target-confused", "python")
+    assert not (existing / "factory.toml").exists()
 
 
 def test_scaffold_target_repo_is_idempotent_and_never_overwrites(tmp_path: Path):
@@ -142,12 +200,15 @@ async def test_start_creates_new_target_repo_and_runs_there(tmp_path: Path):
     assert (target / "pytest.ini").is_file()
     assert handle.repo == target.resolve()
     assert handle.extra.get("repoCreated") is True
-    assert "created target repo: examples/target-pomodoro" in manager.tail(
-        handle.task_id
+    assert handle.extra.get("repoStack") == "python"
+    assert (target / "factory.toml").is_file()
+    assert "created target repo: examples/target-pomodoro (stack: python)" in (
+        manager.tail(handle.task_id)
     )
     payload = events[0][2]
     assert payload["repoName"] == "target-pomodoro"
     assert payload["repoCreated"] is True
+    assert payload["repoStack"] == "python"
 
 
 async def test_start_create_repo_reuses_existing_folder_without_flag(tmp_path: Path):
@@ -565,13 +626,21 @@ async def test_pause_and_resume_record_events(tmp_path: Path):
     assert handle.active is True
     assert events[-1][1] == "factory.task.paused"
     if os.name != "nt":
-        stat = subprocess.run(
-            ["ps", "-o", "stat=", "-p", str(handle.pid)],
-            text=True,
-            capture_output=True,
-            check=False,
-        ).stdout.strip()
-        assert stat.startswith("T")
+        # Prefer /proc (no external `ps` binary needed); fall back to ps
+        # where available, and skip the OS-level check where neither is.
+        stat = ""
+        proc_stat = Path(f"/proc/{handle.pid}/stat")
+        if proc_stat.is_file():
+            stat = proc_stat.read_text().rsplit(") ", 1)[1].split()[0]
+        elif Path("/bin/ps").exists() or Path("/usr/bin/ps").exists():
+            stat = subprocess.run(
+                ["ps", "-o", "stat=", "-p", str(handle.pid)],
+                text=True,
+                capture_output=True,
+                check=False,
+            ).stdout.strip()
+        if stat:
+            assert stat.startswith("T")
     with pytest.raises(RunRequestError, match="already paused"):
         await manager.pause(handle.task_id)
     assert _register(manager, handle.task_id)["state"] == "paused"

@@ -153,12 +153,14 @@
       <ul class="tight small">
         <li><b>Beliebiges Git-Repo oder Verzeichnis.</b> Kein Git nötig: Ordner ohne <code class="k">.git</code> wird pro Lauf kopiert (<code class="k">_sources/&lt;taskId&gt;</code>, Initial-Commit lokal) — das Original bleibt unberührt.</li>
         <li><b>Testbefehl muss laufen:</b> Das Gate führt genau ihn aus. Python-Default ohne Datei: <code class="k">python -m pytest -q</code>, grün nur bei Exit <code class="k">0</code>. <b>Aber:</b> Wer einen Stack-Marker trägt (<code class="k">go.mod</code>, <code class="k">pom.xml</code>, <code class="k">package.json</code>, <code class="k">Cargo.toml</code> …), braucht eine <code class="k">factory.toml</code> — sonst bricht der <b>Preflight</b> vor dem Start ab (Exit 2).</li>
+        <li><b>Neues Ziel ohne Handarbeit:</b> Im New-Run-Formular <b>Create new target</b> ankreuzen und Namen geben — der Monitor erkennt den Stack aus dem Tickettext (Go/Java/Node/Rust, sonst Python) und legt unter <code class="k">examples/&lt;Name&gt;</code> das komplette Projekt an: <code class="k">factory.toml</code> (Gate-Testbefehl + Tester-Write-Roots), Marker-Datei, <code class="k">.gitignore</code>, Testgerüst. Vorhandene Dateien bleiben unverändert; nur fehlende Scaffold-Dateien werden ergänzt.</li>
         <li>Für Go/Java/… lege <code class="k">factory.toml</code> in den <b>Repo-Root des Zielprojekts</b> (Beispiel: <code class="k">examples/invaders-go/factory.toml</code>):</li>
       </ul>
       <div class="term" style="margin-top:3px">
         <div>[gate] <span class="u">command = ["go","test","./..."]</span></div>
         <div>[gate] <span class="u">green_exit_codes = [0]</span></div>
         <div>[tester] <span class="u">write_roots = ["."]  # Go: Tests neben dem Code</span></div>
+        <div>[tester] <span class="u">mutable_existing = ["internal/server/server_test.go"]  # Ausnahme: genau diese Datei darf der Tester umschreiben</span></div>
       </div>
       <p class="small muted" style="margin:5px 0 0"><code class="k">command</code> ist eine argv-Liste (keine Shell); Vertrag wird einmal pro Lauf aus <code class="k">--repo</code> eingefroren. Optional: <code class="k">ignored_allow = ["target/"]</code> für Build-Ausgaben (z.&nbsp;B. Spring).</p>
     </div>
@@ -345,7 +347,7 @@
         <li>Agenten laufen als <b>Host-Prozesse</b> — Prozess-Policy, <b>keine OS-Sandbox</b>. Bash-Guard ist Heuristik; nur UI ist localhost (<code class="k">127.0.0.1</code>, kein Login, CSRF ≠ Auth).</li>
         <li><b>Keine NATS-Auth/Signaturen:</b> lokaler Client kann Events fälschen; Prompt-Injection bleibt möglich (Fencing mildert nur). Nur lokal &amp; vertrauenswürdig betreiben.</li>
         <li>Stream begrenzt: <b>10.000 Messages / 7 Tage</b> (Discard old), Duplikat-Fenster <b>120 s</b>. <code class="k">nats:reset</code> und der <b>Delete</b>-Button löschen die Evidence endgültig.</li>
-        <li><b>Resume ist fail-closed:</b> <code class="k">state.json</code> vergleicht Stage + Hash — Worktree von Hand ändern kann den Lauf blockieren. Limits: <code class="k">max-turns 20</code>, <code class="k">timeout 600 s/Stufe</code>, <code class="k">repairs 2</code>.</li>
+        <li><b>Resume ist fail-closed:</b> <code class="k">state.json</code> vergleicht Stage + Hash — Worktree von Hand ändern kann den Lauf blockieren. Limits: <code class="k">max-turns 20</code> (Untergrenze je Stufe: researcher 30 · planner/tester 20 · reviewer 12, Builder exakt der Wert), <code class="k">timeout 600 s/Stufe</code>, <code class="k">repairs 2</code>.</li>
       </ul>
     </div>
   </div>

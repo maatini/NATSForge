@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import shlex
@@ -24,16 +25,20 @@ import sys
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from events.schema import SUBJECTS, utc_now_iso
 from orchestrator.policy import allowed_repo_roots, bounded_int, is_valid_task_id
 from orchestrator.run_register import read_register, write_register
+from orchestrator.run_spec import RunSpec
 from orchestrator.strategies import HINT_IDS, RESEARCH_MODES
 from orchestrator.target_contract import preflight
 from orchestrator.worktree import remove_worktree, worktree_path
+
+logger = logging.getLogger(__name__)
+
 
 TICKET_CAP = 200_000
 LOG_TAIL_CAP = 64 * 1024
@@ -179,6 +184,184 @@ _REPO_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 PYTEST_INI_TEXT = "[pytest]\npythonpath = .\ntestpaths = tests\n"
 GITIGNORE_TEXT = "__pycache__/\n*.py[cod]\n.pytest_cache/\n.venv/\n"
 
+# Stacks a "Create new target" scaffold can lay down. The stack is
+# detected from the ticket text (see detect_target_stack); Python is the
+# fallback so a ticket naming no stack keeps today's behaviour.
+TARGET_STACKS = ("python", "go", "java", "node", "rust")
+
+_STACK_PATTERNS: dict[str, re.Pattern[str]] = {
+    "go": re.compile(
+        r"\bgolang\b|\bgo\.mod\b|\bgo\s+test\b|(?<![A-Za-z0-9_])Go(?![A-Za-z0-9_])"
+    ),
+    "java": re.compile(
+        r"\bjava\b|\bmaven\b|\bgradle\b|\bspring\s+boot\b|\bpom\.xml\b|junit",
+        re.IGNORECASE,
+    ),
+    "node": re.compile(
+        r"\bnode\.?js\b|\bnpm\b|\btypescript\b|\bpackage\.json\b", re.IGNORECASE
+    ),
+    "rust": re.compile(r"\brand\b|\bcargo\b|\bCargo\.toml\b", re.IGNORECASE),
+    "python": re.compile(
+        r"\bpython\b|\bpytest\b|\bfastapi\b|__main__\.py|\bpyproject\.toml\b"
+        r"|\brequirements\.txt\b",
+        re.IGNORECASE,
+    ),
+}
+# Strong file-name signals outrank prose mentions: a ticket naming
+# pom.xml means Java even when the prose also says "Go" elsewhere.
+_STACK_FILE_SIGNALS: tuple[tuple[str, str], ...] = (
+    ("go.mod", "go"),
+    ("pom.xml", "java"),
+    ("build.gradle", "java"),
+    ("build.gradle.kts", "java"),
+    ("package.json", "node"),
+    ("Cargo.toml", "rust"),
+    ("pyproject.toml", "python"),
+    ("requirements.txt", "python"),
+    ("pytest.ini", "python"),
+)
+# Marker file present in an existing folder -> the stack that folder
+# already declares. None means the folder declares no stack yet.
+_MARKER_STACKS: tuple[tuple[str, str], ...] = (
+    ("go.mod", "go"),
+    ("pom.xml", "java"),
+    ("build.gradle", "java"),
+    ("build.gradle.kts", "java"),
+    ("package.json", "node"),
+    ("Cargo.toml", "rust"),
+    ("pyproject.toml", "python"),
+    ("pytest.ini", "python"),
+)
+
+
+def detect_target_stack(ticket_text: str) -> str:
+    """Stack a new target should declare, named by the ticket text.
+
+    Deterministic regex scan, first strong file-name signal wins, then
+    prose mentions in go/java/node/rust/python order; no signal falls
+    back to ``python`` (the factory default). This steers only
+    *scaffolded* targets — for existing repos the ``factory.toml``
+    contract, not the ticket, stays authoritative.
+    """
+    text = str(ticket_text or "")
+    lowered = text.lower()
+    for marker, stack in _STACK_FILE_SIGNALS:
+        if marker.lower() in lowered:
+            return stack
+    for stack in ("go", "java", "node", "rust", "python"):
+        if _STACK_PATTERNS[stack].search(text):
+            return stack
+    return "python"
+
+
+def _existing_marker_stack(target: Path) -> str | None:
+    for marker, stack in _MARKER_STACKS:
+        if (target / marker).is_file():
+            return stack
+    return None
+
+
+def factory_toml_text(stack: str, name: str = "") -> str:
+    """Explicit gate/tester contract for a scaffolded target.
+
+    Mirrors the semantics ``load_contract`` would otherwise derive:
+    Python keeps green ``0`` plus tester-red ``0``/``5`` (the pytest
+    default); every other stack gates on its native test command with
+    green ``0`` only. ``name`` is currently informational only.
+    """
+    if stack not in TARGET_STACKS:
+        raise RunRequestError(f"Unknown target stack: {stack}.")
+    if stack == "python":
+        command = 'command = ["python3", "-m", "pytest", "-q"]'
+        reds = "tester_red_exit_codes = [0, 5]\n"
+        roots = 'write_roots = ["tests"]'
+    elif stack == "go":
+        command = 'command = ["go", "test", "./..."]'
+        reds = ""
+        roots = 'write_roots = ["."]'
+    elif stack == "java":
+        command = 'command = ["mvn", "test"]'
+        reds = ""
+        roots = 'write_roots = ["src/test"]'
+    elif stack == "node":
+        command = 'command = ["npm", "test"]'
+        reds = ""
+        roots = 'write_roots = ["tests"]'
+    else:  # rust
+        command = 'command = ["cargo", "test"]'
+        reds = ""
+        roots = 'write_roots = ["tests"]'
+    return (
+        "# Written by \"Create new target\" in the monitor; edit freely.\n"
+        f"# Stack: {stack}\n"
+        "[gate]\n"
+        f"{command}\n"
+        "green_exit_codes = [0]\n"
+        "\n"
+        "[tester]\n"
+        f"{roots}\n"
+        f"{reds}"
+    )
+
+
+def _scaffold_files(stack: str, name: str) -> list[tuple[str, str]]:
+    """(relative path, text) the scaffold adds when the file is missing."""
+    files: list[tuple[str, str]] = [("factory.toml", factory_toml_text(stack, name))]
+    if stack == "python":
+        files += [
+            ("pytest.ini", PYTEST_INI_TEXT),
+            (".gitignore", GITIGNORE_TEXT),
+            ("tests/__init__.py", ""),
+        ]
+    elif stack == "go":
+        files += [
+            ("go.mod", f"module {name}\n\ngo 1.22\n"),
+            (".gitignore", ".DS_Store\n*.test\n"),
+        ]
+    elif stack == "java":
+        files += [
+            (
+                "pom.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                "<project><modelVersion>4.0.0</modelVersion>"
+                f"<groupId>factory</groupId><artifactId>{name}</artifactId>"
+                "<version>0.1.0</version>"
+                "<properties><maven.compiler.release>17</maven.compiler.release>"
+                "<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>"
+                "</properties></project>\n",
+            ),
+            (".gitignore", "target/\n.classpath\n.project\n.settings/\n"),
+            ("src/test/.gitkeep", ""),
+        ]
+    elif stack == "node":
+        files += [
+            (
+                "package.json",
+                "{\n"
+                f'  "name": "{name}",\n'
+                '  "private": true,\n'
+                '  "version": "0.1.0",\n'
+                '  "scripts": { "test": "node --test tests/" }\n'
+                "}\n",
+            ),
+            (".gitignore", "node_modules/\n.DS_Store\n"),
+            ("tests/.gitkeep", ""),
+        ]
+    else:  # rust
+        files += [
+            (
+                "Cargo.toml",
+                "[package]\n"
+                f'name = "{name}"\n'
+                'version = "0.1.0"\n'
+                'edition = "2021"\n',
+            ),
+            (".gitignore", "/target\nCargo.lock\n"),
+            ("tests/.gitkeep", ""),
+        ]
+    return files
+
+
 def validate_repo_name(value: str) -> str:
     """One directory segment under ``examples/``; nothing path-shaped.
 
@@ -200,15 +383,22 @@ def validate_repo_name(value: str) -> str:
     return name
 
 
-def scaffold_target_repo(factory_root: Path, name: str) -> Path:
-    """Create ``examples/<name>`` with the Python pytest scaffold.
+def scaffold_target_repo(
+    factory_root: Path, name: str, stack: str = "python"
+) -> Path:
+    """Create ``examples/<name>`` as a complete target project.
 
-    Idempotent: an existing directory keeps its files; only missing
-    scaffold files are written and existing content is never overwritten.
-    No ``factory.toml`` is written — the Python pytest default applies,
-    exactly like ``examples/target``.
+    Writes the stack scaffold (``factory.toml`` gate/tester contract,
+    the stack's marker file, ``.gitignore``, test-folder skeleton).
+    Idempotent and additive: an existing directory keeps its files;
+    only missing scaffold files are written and existing content is
+    never overwritten. When the folder already declares a different
+    stack via a marker file and has no ``factory.toml`` yet, the call
+    refuses instead of silently contracting the wrong stack.
     """
     validated = validate_repo_name(name)
+    if stack not in TARGET_STACKS:
+        raise RunRequestError(f"Unknown target stack: {stack}.")
     examples_dir = Path(factory_root).resolve() / "examples"
     target = examples_dir / validated
     try:
@@ -220,19 +410,21 @@ def scaffold_target_repo(factory_root: Path, name: str) -> Path:
         ) from exc
     if target.exists() and not target.is_dir():
         raise RunRequestError(f"Cannot create target {validated}: path is a file.")
-    try:
-        (target / "tests").mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        raise RunRequestError(f"Could not create target {validated}: {exc}") from exc
-    for rel, text in (
-        ("pytest.ini", PYTEST_INI_TEXT),
-        (".gitignore", GITIGNORE_TEXT),
-        ("tests/__init__.py", ""),
-    ):
+    if target.is_dir() and not (target / "factory.toml").exists():
+        declared = _existing_marker_stack(target)
+        if declared is not None and declared != stack:
+            raise RunRequestError(
+                f"Target {validated} already declares a {declared} stack "
+                f"(marker file present) but the ticket names {stack}; "
+                "write a factory.toml for the declared stack or pick "
+                "another target name."
+            )
+    for rel, text in _scaffold_files(stack, validated):
         path = target / rel
         if path.exists():
             continue
         try:
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
         except OSError as exc:
             raise RunRequestError(
@@ -490,20 +682,24 @@ class RunManager:
         raise RunRequestError(f"Repository not allowed: {value}")
 
     def _find_or_create_repo(
-        self, repo: str, *, create: bool, new_name: str
-    ) -> tuple[RepoOption, bool]:
+        self, repo: str, *, create: bool, new_name: str, ticket_text: str = ""
+    ) -> tuple[RepoOption, bool, str]:
         """Resolve the run target, scaffolding ``examples/<new_name>`` on request.
 
-        Returns ``(option, created)``. Creating is a request for a fresh
-        directory under ``examples/``; an existing directory under that
-        name is reused as-is (idempotent), never overwritten.
+        Returns ``(option, created, stack)``. Creating is a request for a
+        fresh directory under ``examples/``; an existing directory under
+        that name is completed with any missing scaffold files
+        (idempotent), never overwritten. The stack comes from
+        ``detect_target_stack(ticket_text)`` and is empty when an
+        existing repo was picked instead.
         """
         if create:
             name = validate_repo_name(new_name)
+            stack = detect_target_stack(ticket_text)
             created = not (self.factory_root / "examples" / name).is_dir()
-            path = scaffold_target_repo(self.factory_root, name)
-            return RepoOption(name, path, repo_test_hint(path)), created
-        return self._find_repo(str(repo or "")), False
+            path = scaffold_target_repo(self.factory_root, name, stack)
+            return RepoOption(name, path, repo_test_hint(path)), created, stack
+        return self._find_repo(str(repo or "")), False, ""
 
     # -- control --------------------------------------------------------
 
@@ -563,7 +759,7 @@ class RunManager:
         try:
             await self.publisher(handle.task_id, subject, body)
         except Exception as exc:  # the process action already happened
-            print(f"could not publish {subject}: {exc}", file=sys.stderr)
+            logger.warning("could not publish %s: %s", subject, exc)
             return str(exc)
         return ""
 
@@ -728,7 +924,7 @@ class RunManager:
 
     # -- start ----------------------------------------------------------
 
-    async def start(
+    async def start(  # noqa: C901 -- baseline; shrinks with RunSpec (plan Phase 2)
         self,
         *,
         ticket: str,
@@ -752,8 +948,11 @@ class RunManager:
             raise RunRequestError(
                 f"The ticket is too large ({len(text):,} chars, limit {TICKET_CAP:,})."
             )
-        target, repo_created = self._find_or_create_repo(
-            str(repo or ""), create=bool(create_repo), new_name=str(new_repo_name or "")
+        target, repo_created, repo_stack = self._find_or_create_repo(
+            str(repo or ""),
+            create=bool(create_repo),
+            new_name=str(new_repo_name or ""),
+            ticket_text=text,
         )
         pf_errors, pf_warnings = preflight(target.path, text)
         if pf_errors:
@@ -807,36 +1006,32 @@ class RunManager:
             raise RunRequestError(f"Could not store the ticket: {exc}") from exc
         log_path = log_dir / f"{task_id}.log"
 
-        cmd = [
-            *self.command_prefix,
-            "--ticket",
-            str(ticket_path),
-            "--repo",
-            str(target.path),
-            "--task-id",
-            task_id,
-            "--worktree-root",
-            str(self.worktree_root),
-            "--review-mode",
-            review,
-        ]
-        if turns is not None:
-            cmd += ["--max-turns", str(turns)]
-        if seconds is not None:
-            cmd += ["--timeout", str(seconds)]
-        if researcher:
-            cmd.append("--researcher")
-        # In queue mode the worker forwards the strategy and research
-        # mode from the command payload; only the subprocess path needs
-        # the CLI flags here.
-        if self.launcher != "queue":
-            cmd += ["--research-mode", research]
-        if strategy_hint != "auto" and self.launcher != "queue":
-            cmd += ["--strategy", strategy_hint]
-        if seed_reason:
-            cmd += ["--repair-reason", seed_reason]
-        if repair_of:
-            cmd += ["--repair-of", str(repair_of)]
+        # One argv builder for every launcher (orchestrator.run_spec).
+        # In queue mode the same spec is forwarded inside the command
+        # payload below; ``cmd`` is then only the recorded preview.
+        spec = RunSpec(
+            ticket=ticket_path,
+            repo=target.path,
+            task_id=task_id,
+            worktree_root=self.worktree_root,
+            nats_url=self.nats_url,
+            max_turns=turns,
+            timeout=seconds,
+            researcher_module=(
+                "agents.researcher" if researcher else None
+            ),
+            review_mode=review,
+            repair_reason=seed_reason or None,
+            repair_of=repair_of,
+            strategy=strategy_hint,
+            research_mode=research,
+        )
+        preview_spec = spec
+        if self.launcher == "queue":
+            # The worker forwards strategy/research from the payload;
+            # the recorded preview argv stays flag-free for them.
+            preview_spec = replace(spec, strategy="auto", research_mode=None)
+        cmd = [*self.command_prefix, *preview_spec.to_argv()]
 
         requested: dict[str, Any] = {
             "command": "run.repair" if repair_of else "run.started",
@@ -861,6 +1056,8 @@ class RunManager:
             requested["repairReason"] = seed_reason
         if repo_created:
             requested["repoCreated"] = True
+        if repo_stack:
+            requested["repoStack"] = repo_stack
         if pf_warnings:
             requested["preflightWarnings"] = list(pf_warnings)
 
@@ -880,6 +1077,7 @@ class RunManager:
                 "maxTurns": turns,
                 "timeout": seconds,
                 "repoCreated": bool(repo_created),
+                "repoStack": repo_stack,
                 "preflightWarnings": list(pf_warnings),
             },
             repair_of=str(repair_of) if repair_of else None,
@@ -937,7 +1135,10 @@ class RunManager:
             log.write((f"$ {shlex.join(cmd)}\n\n").encode("utf-8"))
             if repo_created:
                 log.write(
-f"created target repo: examples/{target.name}\n\n".encode("utf-8")
+                    (
+                        f"created target repo: examples/{target.name}"
+                        f" (stack: {repo_stack or 'existing'})\n\n"
+                    ).encode("utf-8")
                 )
             for warning in pf_warnings:
                 log.write(f"preflight warning: {warning}\n".encode("utf-8"))

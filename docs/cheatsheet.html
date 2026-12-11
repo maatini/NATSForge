@@ -268,6 +268,7 @@
         <tr><td><b class="ui">Ticket markdown</b></td><td>Ticket-Text einfügen <i>oder</i> unter <b>Load from file</b> eine <code class="k">.md/.txt</code> laden</td></tr>
         <tr><td><b class="ui">Ticket name</b></td><td>Dateiname, z.&nbsp;B. <code class="k">ticket.md</code></td></tr>
         <tr><td><b class="ui">Repository</b></td><td>Allowlist: <code class="k">examples/*</code> + <code class="k">FACTORY_UI_REPOS</code></td></tr>
+        <tr><td><b class="ui">Create new target</b></td><td>legt unter <code class="k">examples/&lt;Name&gt;</code> ein komplettes Projekt an: Stack aus dem Tickettext erkannt (Go/Java/Node/Rust, sonst Python) + passende <code class="k">factory.toml</code>, Marker-Datei, <code class="k">.gitignore</code>, Testgerüst. Bestehende Dateien bleiben; nur Fehlendes wird ergänzt</td></tr>
         <tr><td><b class="ui">Review mode</b></td><td><b>strict</b> = echter Live-Review · <b>demo</b> = ohne Key, als <i>passed (demo)</i> markiert</td></tr>
         <tr><td><b class="ui">Max turns / Timeout</b></td><td>20 (1–200) · 600&nbsp;s (10–86400)</td></tr>
         <tr><td><b class="ui">Researcher first</b></td><td>Checkbox: Recherche-Stufe vorschalten</td></tr>
@@ -448,7 +449,7 @@
         <tr><td><code class="k">FACTORY_UI_REPOS</code></td><td>weitere erlaubte Repo-Pfade (pfadgetrennt, <code class="k">:</code> auf macOS/Linux)</td></tr>
         <tr><td><code class="k">FACTORY_REVIEW_MODE</code></td><td><code class="k">strict</code> (Default) oder <code class="k">demo</code></td></tr>
         <tr><td><code class="k">FACTORY_SANDBOX</code></td><td><code class="k">process</code> ⌄ oder <code class="k">docker</code> (nur Testbefehl) · Image: <code class="k">FACTORY_SANDBOX_IMAGE</code></td></tr>
-        <tr><td><code class="k">FACTORY_MAX_TURNS</code> / <code class="k">FACTORY_TIMEOUT_SECONDS</code></td><td>20 ⌄ / 600&nbsp;s ⌄ pro Stufe (CLI-Flags schlagen sie)</td></tr>
+        <tr><td><code class="k">FACTORY_MAX_TURNS</code> / <code class="k">FACTORY_TIMEOUT_SECONDS</code></td><td>20 ⌄ / 600&nbsp;s ⌄ pro Stufe: Turns sind Untergrenze (researcher 30 · planner/tester 20 · reviewer 12, Builder exakt); CLI-Flags schlagen sie</td></tr>
         <tr><td><code class="k">FACTORY_MAX_REPAIRS</code></td><td>Default <code class="k">2</code></td></tr>
         <tr><td><code class="k">FACTORY_WORKTREE_ROOT</code></td><td>Default <code class="k">.factory-worktrees</code></td></tr>
         <tr><td><code class="k">FACTORY_NOTIFY_WEBHOOK</code> / <code class="k">FACTORY_NOTIFY_BASE_URL</code></td><td>optional: Webhook + Basis-URL für Task-Links</td></tr>
