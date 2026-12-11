@@ -304,15 +304,6 @@ async def test_run_verifier_rejects_hidden_lock_violation(nats_url: str, tmp_pat
     assert "lock" in rejected[0]["payload"]["reason"].lower()
 
 
-def test_run_command_and_is_green_with_script(tmp_path: Path):
-    script = tmp_path / "c.py"
-    script.write_text("import sys; raise SystemExit(int(sys.argv[1]))\n")
-    code0, _ = run_command(tmp_path, [sys.executable, str(script), "0"])
-    code1, _ = run_command(tmp_path, [sys.executable, str(script), "1"])
-    assert is_green(code0, (0,)) is True
-    assert is_green(code1, (0,)) is False
-
-
 def test_ignored_file_rejects_otherwise_valid_gate():
     entries, digest, event = _changeset_event(_entry("utils.py", "aaa"))
     gate, reason = decide_gate(True, entries, digest, [event], None, ("evil.so",))

@@ -1,4 +1,10 @@
-"""Tester may only write under the contract's write_roots inside the worktree."""
+"""Tester policy cases not already covered by the harness policy matrix.
+
+``tool_is_allowed`` in ``agents.tester`` delegates to
+``tester_write_policy``; the inside/outside/write_roots/git-commit
+matrix lives in ``tests/test_harness.py``. Only the root-shape cases
+unique to the tester entry point stay here.
+"""
 
 from pathlib import Path
 
@@ -17,24 +23,6 @@ def _worktree(tmp_path: Path) -> Path:
     return create_worktree(repo, "task-1", tmp_path / "wt")
 
 
-def test_write_under_tests_is_allowed(tmp_path: Path):
-    wt = _worktree(tmp_path)
-    allowed, reason = tool_is_allowed(
-        wt, "Write", {"file_path": str(wt / "tests" / "test_utils.py")}, write_roots=("tests",)
-    )
-    assert allowed is True
-    assert reason == ""
-
-
-def test_write_utils_is_denied(tmp_path: Path):
-    wt = _worktree(tmp_path)
-    allowed, reason = tool_is_allowed(
-        wt, "Write", {"file_path": str(wt / "utils.py")}, write_roots=("tests",)
-    )
-    assert allowed is False
-    assert "write_roots" in reason.lower()
-
-
 def test_dot_root_allows_add_test_go(tmp_path: Path):
     wt = _worktree(tmp_path)
     allowed, reason = tool_is_allowed(
@@ -51,20 +39,3 @@ def test_internal_root_denies_repo_root_test(tmp_path: Path):
     )
     assert allowed is False
     assert "write_roots" in reason.lower()
-
-
-def test_write_still_denied_outside_worktree(tmp_path: Path):
-    wt = _worktree(tmp_path)
-    allowed, _ = tool_is_allowed(
-        wt, "Write", {"file_path": str(tmp_path / "escape.py")}, write_roots=(".",)
-    )
-    assert allowed is False
-
-
-def test_bash_git_commit_is_denied(tmp_path: Path):
-    wt = _worktree(tmp_path)
-    allowed, reason = tool_is_allowed(
-        wt, "Bash", {"command": "git commit -am 'x'"}, write_roots=("tests",)
-    )
-    assert allowed is False
-    assert "commit" in reason.lower()

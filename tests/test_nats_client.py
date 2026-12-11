@@ -20,6 +20,7 @@ from events.schema import (
 from orchestrator.nats_client import (
     connect_js,
     ensure_stream,
+    follow_task_events,
     publish_event,
     replay_all_events,
     replay_task_events,
@@ -297,5 +298,36 @@ async def test_replay_all_events_returns_every_task(nats_url: str):
         await publish_event(js, make_event("t2", AGENT_ORCHESTRATOR, SUBJECTS["factory.task.created"], {}))
         events = await replay_all_events(js)
         assert [e["taskId"] for e in events] == ["t1", "t2"]
+    finally:
+        await nc.close()
+
+
+async def test_follow_replays_then_receives_live_event(nats_url: str):
+    nc, js = await connect_js(nats_url)
+    try:
+        await publish_event(
+            js,
+            make_event("live", AGENT_ORCHESTRATOR, SUBJECTS["factory.task.created"], {}),
+        )
+
+        async def produce() -> None:
+            await asyncio.sleep(0.3)
+            await publish_event(
+                js,
+                make_event("live", AGENT_BUILDER, SUBJECTS["factory.agent.started"], {"role": "builder"}),
+            )
+
+        async def consume() -> list:
+            collected = []
+            async for event in follow_task_events(js, "live", include_history=True):
+                collected.append(event["type"])
+                if len(collected) >= 2:
+                    break
+            return collected
+
+        producer = asyncio.create_task(produce())
+        types = await asyncio.wait_for(consume(), timeout=8)
+        await producer
+        assert types == ["factory.task.created", "factory.agent.started"]
     finally:
         await nc.close()
