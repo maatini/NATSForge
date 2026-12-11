@@ -1,0 +1,35 @@
+<main id="timer" data-phase="{{ phase }}" data-running="{{ running_str }}" data-remaining="{{ remaining }}" data-round="{{ round_no }}" data-completed="{{ completed }}" data-progress="{{ progress }}" hx-get="/timer" hx-trigger="every 1s" hx-swap="outerHTML">
+  <p class="phase-label">{{ phase_label }}</p>
+  <p class="meta">Runde {{ round_no }} von 4 · {{ completed }} abgeschlossen</p>
+  <div class="ring-wrap">
+    <svg class="ring" viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+      <circle class="ring-bg" cx="60" cy="60" r="{{ ring_radius }}"></circle>
+      <circle class="ring-fg" cx="60" cy="60" r="{{ ring_radius }}" stroke-dasharray="{{ ring_circumference }}" stroke-dashoffset="{{ ring_offset }}"></circle>
+    </svg>
+    <div class="time" aria-live="off">{{ time_display }}</div>
+  </div>
+  <p class="status">{% if running %}Läuft{% else %}Bereit{% endif %}</p>
+  <div class="controls">
+    <button type="button" class="btn primary" hx-post="/timer/start" hx-target="#timer" hx-swap="outerHTML">Start</button>
+    <button type="button" class="btn secondary" hx-post="/timer/pause" hx-target="#timer" hx-swap="outerHTML">Pause</button>
+    <button type="button" class="btn secondary" hx-post="/timer/reset" hx-target="#timer" hx-swap="outerHTML">Zurücksetzen</button>
+    <button type="button" class="btn secondary" hx-post="/timer/skip" hx-target="#timer" hx-swap="outerHTML">Überspringen</button>
+  </div>
+  <div class="presets" role="group" aria-label="Preset wählen">
+    <button type="button" class="chip" aria-pressed="{{ 'true' if preset == 'classic' else 'false' }}" hx-post="/timer/preset" hx-vals='{"preset": "classic"}' hx-target="#timer" hx-swap="outerHTML">Klassik</button>
+    <button type="button" class="chip" aria-pressed="{{ 'true' if preset == 'deep' else 'false' }}" hx-post="/timer/preset" hx-vals='{"preset": "deep"}' hx-target="#timer" hx-swap="outerHTML">Tief</button>
+    <button type="button" class="chip" aria-pressed="{{ 'true' if preset == 'mini' else 'false' }}" hx-post="/timer/preset" hx-vals='{"preset": "mini"}' hx-target="#timer" hx-swap="outerHTML">Kurz</button>
+  </div>
+  <section class="history" aria-label="Abgeschlossene Sitzungen">
+    <h2>Abgeschlossene Sitzungen</h2>
+    {% if history %}
+    <ul>
+      {% for entry in history %}
+      <li>{{ entry.minutes }} Min Fokus</li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="empty">Noch keine abgeschlossenen Sitzungen</p>
+    {% endif %}
+  </section>
+</main>

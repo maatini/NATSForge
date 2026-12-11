@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ time_display }} · Pomodoro</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js"></script>
+</head>
+<body>
+  {% include "partials/timer.html" %}
+  <script>
+    function updateTitle() {
+      var el = document.getElementById("timer");
+      if (!el) return;
+      var remaining = parseInt(el.dataset.remaining || "0", 10);
+      var minutes = Math.floor(remaining / 60);
+      var seconds = remaining % 60;
+      var mm = String(minutes).padStart(2, "0");
+      var ss = String(seconds).padStart(2, "0");
+      document.title = mm + ":" + ss + " · Pomodoro";
+    }
+    document.addEventListener("DOMContentLoaded", updateTitle);
+    document.body.addEventListener("htmx:afterSwap", updateTitle);
+  </script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+# Written by "Create new target" in the monitor; edit freely.
+# Stack: python
+[gate]
+command = ["python3", "-m", "pytest", "-q"]
+green_exit_codes = [0]
+
+[tester]
+write_roots = ["tests"]
+tester_red_exit_codes = [0, 5]

@@ -9,6 +9,8 @@ Erstelle ein klassisches Space Invaders Spiel als Beispiel-Projekt.
 - Spielbares Space Invaders im Browser
 - Implementierung mit Go + HTMX
 - Klare, wartbare Struktur
+- möglichst nah am Original
+- Audio-Effekte
 
 ## Anforderungen
 

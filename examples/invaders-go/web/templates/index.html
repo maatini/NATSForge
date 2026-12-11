@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Space Invaders</title>
+<link rel="stylesheet" href="/static/game.css">
+<script src="/static/audio.js" defer></script>
+<script src="/static/render.js" defer></script>
+<script src="/static/input.js" defer></script>
+</head>
+<body>
+<main class="game">
+  <h1>SPACE INVADERS</h1>
+  <div id="hud" data-score="0" data-lives="3" data-wave="1">Score: 0 &middot; Lives: 3 &middot; Wave: 1</div>
+  <div id="stage">
+    <canvas id="board" width="1024" height="640" aria-label="Space Invaders Spielfeld"></canvas>
+    <div id="overlay" aria-live="polite"></div>
+  </div>
+  <div class="actions">
+    <button id="restart" type="button">Restart</button>
+  </div>
+  <p class="help">Pfeiltasten oder A/D bewegen &middot; Leertaste schiesst &middot; R startet neu</p>
+</main>
+</body>
+</html>

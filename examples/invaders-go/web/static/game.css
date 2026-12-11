@@ -1,0 +1,126 @@
+:root {
+  --green: #35ff6d;
+  --dim: #0d5c2a;
+  --player: #6ff7ff;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  overflow-x: hidden;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000;
+  color: var(--green);
+  font-family: "Courier New", Courier, monospace;
+  letter-spacing: 0.08em;
+}
+
+.game {
+  width: 100%;
+  max-width: 960px;
+  padding: 0.5rem 0.75rem 1rem;
+  text-align: center;
+}
+
+h1 {
+  margin: 0 0 0.75rem;
+  font-size: clamp(1.1rem, 3vw, 1.8rem);
+  text-transform: uppercase;
+  letter-spacing: 0.35em;
+  color: var(--green);
+  text-shadow: 0 0 8px rgba(53, 255, 109, 0.6);
+}
+
+#hud {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 1.5rem;
+  margin-bottom: 0.6rem;
+  font-size: 0.85rem;
+  color: var(--green);
+}
+
+#stage {
+  position: relative;
+  width: 100%;
+}
+
+#board {
+  display: block;
+  width: 100%;
+  max-width: 960px;
+  height: auto;
+  margin: 0 auto;
+  aspect-ratio: 64 / 40;
+  background: #020402;
+  border: 2px solid var(--dim);
+  box-shadow: 0 0 20px rgba(53, 255, 109, 0.25) inset, 0 0 18px rgba(53, 255, 109, 0.2);
+  image-rendering: pixelated;
+}
+
+#overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.overlay-card {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  background: rgba(0, 0, 0, 0.78);
+  pointer-events: auto;
+}
+
+.overlay-card h2 {
+  margin: 0;
+  font-size: clamp(1.4rem, 5vw, 2.4rem);
+  letter-spacing: 0.3em;
+  color: #ff4d4d;
+}
+
+.overlay-card p {
+  margin: 0;
+  color: var(--green);
+}
+
+.actions {
+  margin-top: 0.7rem;
+}
+
+.actions button {
+  padding: 0.45rem 1.4rem;
+  background: transparent;
+  color: var(--green);
+  border: 1px solid var(--green);
+  font: inherit;
+  letter-spacing: 0.2em;
+  cursor: pointer;
+}
+
+.actions button:hover {
+  background: var(--green);
+  color: #000;
+}
+
+.help {
+  margin: 0.7rem 0 0;
+  font-size: 0.7rem;
+  color: var(--dim);
+  text-transform: uppercase;
+}

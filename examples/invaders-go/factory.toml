@@ -4,3 +4,7 @@ green_exit_codes = [0]
 
 [tester]
 write_roots = ["."]
+# The V2 ticket replaces the per-tick HTML frame protocol with JSON
+# snapshots, so this one server contract test must be rewritten by the
+# tester. Every other existing test file stays frozen.
+mutable_existing = ["internal/server/server_test.go"]
