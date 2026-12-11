@@ -24,8 +24,8 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
 import os
-import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -37,9 +37,13 @@ from orchestrator.changeset import (
     lock_intact,
     snapshot_changes,
 )
+from orchestrator.logsetup import configure_logging
 from orchestrator.nats_client import connect_js, publish_event, replay_task_events
 from orchestrator.outputs import write_output
 from orchestrator.target_contract import is_green, run_command
+
+logger = logging.getLogger(__name__)
+
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -162,7 +166,7 @@ async def run_verifier(args: argparse.Namespace) -> int:
             try:
                 artifact = write_output(Path(args.output_dir), "gate", "tests", output)
             except OSError as exc:
-                print(f"could not store test output: {exc}", file=sys.stderr)
+                logger.warning("could not store test output: %s", exc)
             else:
                 await publish_event(
                     js,
@@ -207,13 +211,14 @@ async def run_verifier(args: argparse.Namespace) -> int:
                 {"reason": f"verifier crash: {exc}"},
             ),
         )
-        print(f"verifier failed: {exc}", file=sys.stderr)
+        logger.error(f"verifier failed: {exc}")
         return 1
     finally:
         await nc.close()
 
 
 def main() -> None:
+    configure_logging()
     raise SystemExit(asyncio.run(run_verifier(parse_args())))
 
 

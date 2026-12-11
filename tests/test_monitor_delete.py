@@ -133,8 +133,8 @@ def _client(
     async def fake_purge(js, task_id: str) -> None:
         purged.append(task_id)
 
-    monkeypatch.setattr("monitor.app.connect_js", fake_connect)
-    monkeypatch.setattr("monitor.app.purge_task", fake_purge)
+    monkeypatch.setattr("monitor.routes.control.connect_js", fake_connect)
+    monkeypatch.setattr("monitor.routes.control.purge_task", fake_purge)
     manager = manager or _manager(tmp_path)
     index = index or EventIndex()
     app = create_app(index=index, runs=manager, worktree_root=manager.worktree_root)

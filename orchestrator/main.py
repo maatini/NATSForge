@@ -20,6 +20,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from orchestrator.logsetup import configure_logging
 from orchestrator.pipeline import (
     FACTORY_ROOT,
     Pipeline,
@@ -28,6 +29,7 @@ from orchestrator.pipeline import (
 from orchestrator.pipeline import (
     gate_approved_hash as gate_approved_hash,
 )
+from orchestrator.run_spec import RunSpec
 from orchestrator.sandbox import kill_active_processes
 from orchestrator.strategies import HINT_IDS, RESEARCH_MODES
 from orchestrator.target_contract import ContractError
@@ -174,31 +176,37 @@ async def run_pipeline(
     research_mode: str | None = None,
 ) -> PipelineResult:
     """Run one task through the stage pipeline (see orchestrator.pipeline)."""
-    pipeline = Pipeline(
-        ticket=ticket,
-        repo=repo,
-        nats_url=nats_url,
-        worktree_root=worktree_root,
-        max_turns=max_turns,
-        timeout=timeout,
-        cleanup=cleanup,
-        builder=builder,
-        verifier=verifier,
-        planner=planner,
-        tester=tester,
-        reviewer=reviewer,
-        researcher=researcher,
-        max_repairs=max_repairs,
-        apply=apply,
-        review_mode=review_mode,
-        task_id=task_id,
-        repair_reason=repair_reason,
-        repair_of=repair_of,
-        strategy=strategy,
-        triage_agent=triage_agent,
-        research_mode=research_mode,
+    return await run_pipeline_spec(
+        RunSpec(
+            ticket=Path(ticket),
+            repo=Path(repo),
+            task_id=task_id or "",
+            worktree_root=Path(worktree_root),
+            nats_url=nats_url,
+            max_turns=max_turns,
+            timeout=timeout,
+            max_repairs=max_repairs,
+            cleanup=cleanup,
+            apply=apply,
+            builder=builder,
+            verifier=verifier,
+            planner=planner,
+            tester=tester,
+            reviewer=reviewer,
+            researcher_module=researcher,
+            review_mode=review_mode,
+            repair_reason=repair_reason,
+            repair_of=repair_of,
+            strategy=strategy,
+            triage_agent=triage_agent or "agents.triage",
+            research_mode=research_mode,
+        )
     )
-    return await pipeline.execute()
+
+
+async def run_pipeline_spec(spec: RunSpec) -> PipelineResult:
+    """Run one task from a validated :class:`RunSpec`."""
+    return await Pipeline(spec).execute()
 
 
 def _print_result(result: PipelineResult, repo: Path) -> None:
@@ -252,30 +260,7 @@ def _print_result(result: PipelineResult, repo: Path) -> None:
 
 
 async def _amain(args: argparse.Namespace) -> int:
-    result = await run_pipeline(
-        ticket=args.ticket,
-        repo=args.repo,
-        nats_url=args.nats_url,
-        worktree_root=args.worktree_root,
-        max_turns=args.max_turns,
-        timeout=args.timeout,
-        cleanup=args.cleanup,
-        planner=args.planner,
-        tester=args.tester,
-        builder=args.builder,
-        verifier=args.verifier,
-        reviewer=args.reviewer,
-        researcher=args.researcher,
-        max_repairs=args.max_repairs,
-        apply=args.apply,
-        review_mode=args.review_mode,
-        task_id=args.task_id,
-        repair_reason=args.repair_reason,
-        repair_of=args.repair_of,
-        strategy=args.strategy,
-        triage_agent=args.triage,
-        research_mode=args.research_mode,
-    )
+    result = await run_pipeline_spec(RunSpec.from_namespace(args))
     _print_result(result, Path(args.repo))
     return result.exit_code
 
@@ -299,6 +284,7 @@ def _install_termination_handler() -> None:
 
 def main() -> None:
     load_dotenv()
+    configure_logging()
     args = parse_args()
     _install_termination_handler()
     try:

@@ -141,7 +141,7 @@ def test_pipeline_rejects_go_marker_repo_without_factory_toml(tmp_path: Path):
 
 
 def test_pipeline_warns_on_go_ticket_without_factory_toml(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ):
     repo = _copy_target(tmp_path)
     ticket = tmp_path / "go-ticket.md"
@@ -157,9 +157,14 @@ def test_pipeline_warns_on_go_ticket_without_factory_toml(
         task_id="preflight-warn-1",
         **_fakes(),
     )
-    captured = capsys.readouterr()
-    assert "preflight warning" in captured.err
-    assert "Go" in captured.err
+    # Warnings go through logging since plan Phase 5A; the CLI entry
+    # point configures stderr output, tests assert on the records.
+    messages = [record.getMessage() for record in caplog.records]
+    assert any(
+        "preflight warning" in message and "Go" in message for message in messages
+    )
+    assert caplog.records[0].levelname == "WARNING"
+    assert caplog.records[0].name == "orchestrator.pipeline"
     # Promoted to a human decision (§4): the run does not start stages,
     # but the frozen contract stays the Python default for evidence.
     assert pipeline.triage.outcome == "needs_human"
@@ -464,7 +469,7 @@ async def test_existing_worktree_without_state_rejects_run(
     def _no_second_worktree(*_args, **_kwargs):
         raise AssertionError("create_worktree must not run for an existing worktree")
 
-    monkeypatch.setattr("orchestrator.pipeline.create_worktree", _no_second_worktree)
+    monkeypatch.setattr("orchestrator.pipeline_setup.create_worktree", _no_second_worktree)
     result = await _run(nats_url, tmp_path, task_id, repo=repo, worktree_root=worktree_root)
     assert result.exit_code == 1
     assert result.gate == "rejected"

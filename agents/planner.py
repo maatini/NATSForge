@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import logging
 import os
-import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -31,7 +31,11 @@ from agents.harness import (
 )
 from agents.plan_schema import format_plan_schema_reason, validate_plan
 from events.schema import AGENT_PLANNER, SUBJECTS, make_event
+from orchestrator.logsetup import configure_logging
 from orchestrator.nats_client import connect_js, publish_event
+
+logger = logging.getLogger(__name__)
+
 
 PLANNER_ALLOWED_TOOLS = ["Read", "Glob", "Grep"]
 
@@ -233,7 +237,7 @@ async def run_planner(args: argparse.Namespace) -> int:
                     {"role": "planner", "status": "error", "error": reason},
                 ),
             )
-            print(reason, file=sys.stderr)
+            logger.error(reason)
             return 1
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(text)
@@ -266,13 +270,14 @@ async def run_planner(args: argparse.Namespace) -> int:
                 {"role": "planner", "status": "error", "error": str(exc)},
             ),
         )
-        print(f"planner failed: {exc}", file=sys.stderr)
+        logger.error(f"planner failed: {exc}")
         return 1
     finally:
         await nc.close()
 
 
 def main() -> None:
+    configure_logging()
     raise SystemExit(asyncio.run(run_planner(parse_args())))
 
 

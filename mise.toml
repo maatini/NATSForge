@@ -87,6 +87,10 @@ run = "python -m monitor.serve --queue"
 description = "Consume factory.command.requested and run the pipeline"
 run = "python -m orchestrator.worker"
 
+[tasks.cleanup]
+description = "List (dry-run) or delete settled old worktrees/logs/tickets; --execute to delete"
+run = "python -m orchestrator.cleanup"
+
 [tasks.notify]
 description = "Send gate/review notifications from a durable JetStream consumer"
 run = "python -m monitor.notifications"

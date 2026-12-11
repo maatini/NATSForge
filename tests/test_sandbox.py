@@ -95,16 +95,27 @@ async def test_run_process_timeout_kills_child_process_group(tmp_path: Path):
     # the grandchild must not still be running.
     if pid_file.exists():
         pid = int(pid_file.read_text())
-        deadline = time.time() + 2
-        alive = True
-        while time.time() < deadline:
+
+        def _still_running(pid: int) -> bool:
+            # A zombie still answers os.kill(pid, 0) (e.g. in a container
+            # whose init does not reap) but is not running any more.
+            proc_stat = Path(f"/proc/{pid}/stat")
+            if proc_stat.is_file():
+                try:
+                    state = proc_stat.read_text().rsplit(") ", 1)[1].split()[0]
+                except (OSError, IndexError):
+                    return False
+                return state != "Z"
             try:
                 os.kill(pid, 0)
             except OSError:
-                alive = False
-                break
+                return False
+            return True
+
+        deadline = time.time() + 2
+        while time.time() < deadline and _still_running(pid):
             time.sleep(0.05)
-        assert alive is False
+        assert _still_running(pid) is False
 
 
 def test_run_command_timeout(tmp_path: Path):

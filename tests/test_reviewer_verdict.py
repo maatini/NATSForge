@@ -73,6 +73,12 @@ async def _seed_gate(
 
 def _block_dotenv(monkeypatch) -> None:
     monkeypatch.setattr("agents.reviewer.load_dotenv", lambda: None)
+    # A developer shell may export provider keys (and models.toml in
+    # the repo root routes roles to them); "no key" must mean no key
+    # from any provider, independent of the machine running the suite.
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.setenv("FACTORY_MODELS", "/nonexistent-natsforge-models.toml")
 
 
 async def test_missing_api_key_is_unavailable(nats_url: str, tmp_path: Path, monkeypatch):

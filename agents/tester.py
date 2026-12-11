@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import logging
 import os
-import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -30,7 +30,11 @@ from agents.harness import (
     tester_write_policy,
 )
 from events.schema import AGENT_TESTER, SUBJECTS, make_event
+from orchestrator.logsetup import configure_logging
 from orchestrator.nats_client import connect_js, publish_event
+
+logger = logging.getLogger(__name__)
+
 
 TESTER_ALLOWED_TOOLS = ["Read", "Glob", "Grep", "Write", "Edit", "Bash"]
 
@@ -211,13 +215,14 @@ async def run_tester(args: argparse.Namespace) -> int:
                 {"role": "tester", "status": "error", "error": str(exc)},
             ),
         )
-        print(f"tester failed: {exc}", file=sys.stderr)
+        logger.error(f"tester failed: {exc}")
         return 1
     finally:
         await nc.close()
 
 
 def main() -> None:
+    configure_logging()
     raise SystemExit(asyncio.run(run_tester(parse_args())))
 
 

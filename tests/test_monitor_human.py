@@ -278,8 +278,8 @@ def _capture_publish(monkeypatch):
     async def fake_publish(_js, event):
         captured.append(event)
 
-    monkeypatch.setattr("monitor.app.connect_js", fake_connect)
-    monkeypatch.setattr("monitor.app.publish_event", fake_publish)
+    monkeypatch.setattr("monitor.deps.connect_js", fake_connect)
+    monkeypatch.setattr("monitor.deps.publish_event", fake_publish)
     return captured
 
 

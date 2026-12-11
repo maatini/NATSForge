@@ -15,9 +15,9 @@ import argparse
 import asyncio
 import hashlib
 import json
+import logging
 import os
 import re
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -44,8 +44,12 @@ from orchestrator.classification import (
     parse_classification,
     validate_classification,
 )
+from orchestrator.logsetup import configure_logging
 from orchestrator.models import EFFORT_LEVELS
 from orchestrator.nats_client import connect_js, publish_event
+
+logger = logging.getLogger(__name__)
+
 
 TRIAGE_ALLOWED_TOOLS = ["Read", "Glob", "Grep"]
 
@@ -312,7 +316,7 @@ async def run_triage(args: argparse.Namespace) -> int:
                     {"role": "triage", "status": "error", "error": reason},
                 ),
             )
-            print(reason, file=sys.stderr)
+            logger.error(reason)
             return 1
         normalized = classification_to_dict(cls)
         body = json.dumps(normalized, indent=2, ensure_ascii=False) + "\n"
@@ -363,13 +367,14 @@ async def run_triage(args: argparse.Namespace) -> int:
                 {"role": "triage", "status": "error", "error": str(exc)},
             ),
         )
-        print(f"triage failed: {exc}", file=sys.stderr)
+        logger.error(f"triage failed: {exc}")
         return 1
     finally:
         await nc.close()
 
 
 def main() -> None:
+    configure_logging()
     raise SystemExit(asyncio.run(run_triage(parse_args())))
 
 

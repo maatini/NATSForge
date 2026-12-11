@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import logging
 import os
-import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -32,7 +32,11 @@ from agents.harness import (
     prompt_hash,
 )
 from events.schema import AGENT_BUILDER, SUBJECTS, make_event
+from orchestrator.logsetup import configure_logging
 from orchestrator.nats_client import connect_js, publish_event
+
+logger = logging.getLogger(__name__)
+
 
 BUILDER_ALLOWED_TOOLS = ["Read", "Glob", "Grep", "Write", "Edit", "Bash"]
 
@@ -211,13 +215,14 @@ async def run_builder(args: argparse.Namespace) -> int:
                 {"role": "builder", "status": "error", "error": str(exc)},
             ),
         )
-        print(f"builder failed: {exc}", file=sys.stderr)
+        logger.error(f"builder failed: {exc}")
         return 1
     finally:
         await nc.close()
 
 
 def main() -> None:
+    configure_logging()
     raise SystemExit(asyncio.run(run_builder(parse_args())))
 
 

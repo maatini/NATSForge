@@ -1,0 +1,215 @@
+"""ReviewStageMixin: pipeline stage methods extracted verbatim from Pipeline
+(plan Phase 3A). Behaviour is unchanged; Pipeline composes the mixins."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import subprocess
+from typing import Any
+
+from events.schema import AGENT_ORCHESTRATOR, SUBJECTS, make_event
+from orchestrator.apply import (
+    ApplyError,
+    Receipt,
+    apply_changes,
+    load_receipt,
+    write_receipt,
+)
+from orchestrator.changeset import (
+    changeset_hash,
+    snapshot_changes,
+)
+from orchestrator.nats_client import publish_event, replay_task_events
+from orchestrator.pipeline_context import PipelineContextBase
+from orchestrator.pipeline_events import (
+    _command,
+    _has_type,
+    _latest_event_id,
+    _latest_review,
+    _latest_review_hash,
+    _latest_review_mode,
+    _review_event_id,
+    _run_process,
+    gate_approved_hash,
+)
+from orchestrator.strategies import (
+    get_strategy,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class ReviewStageMixin(PipelineContextBase):
+
+    async def _review(self) -> bool:
+        if self.state.gate != "passed":
+            return True
+        cmd = _command(self.reviewer) + self.common + [
+            "--max-turns",
+            str(self._role_turns("reviewer")),
+            "--output-dir",
+            str(self._paths().outputs),
+        ] + self._effort_flag("reviewer")
+        summary = self._classification_dict()
+        if summary:
+            cmd += ["--architecture", str(summary.get("architectureShape") or "")]
+        code, out, timed_out = await _run_process(
+            cmd, self._stage_timeout(), self.env, "reviewer"
+        )
+        await self._echo(out)
+        await self._record_output("reviewer", out, code, timed_out)
+        if timed_out or code not in (0, 1):
+            await publish_event(
+                self.js,
+                make_event(
+                    self.task_id,
+                    AGENT_ORCHESTRATOR,
+                    SUBJECTS["factory.agent.finished"],
+                    {
+                        "role": "reviewer",
+                        "status": "timeout" if timed_out else "crash",
+                    },
+                ),
+            )
+        events = await replay_task_events(self.js, self.task_id)
+        review, review_reason = _latest_review(events)
+        self.state.review_hash = _latest_review_hash(events)
+        self.state.review_mode = _latest_review_mode(events)
+        if review in {"passed", "needs_human"} and (
+            not self.state.review_hash or self.state.review_hash != gate_approved_hash(events)
+        ):
+            self.state.reason = "review changeset does not match gate"
+            await publish_event(
+                self.js,
+                make_event(
+                    self.task_id,
+                    AGENT_ORCHESTRATOR,
+                    SUBJECTS["factory.review.unavailable"],
+                    {
+                        "reason": self.state.reason,
+                        "changesetHash": self.state.review_hash,
+                    },
+                ),
+            )
+            review = "unavailable"
+        elif review == "missing":
+            self.state.reason = review_reason or f"reviewer exit {code}"
+            await publish_event(
+                self.js,
+                make_event(
+                    self.task_id,
+                    AGENT_ORCHESTRATOR,
+                    SUBJECTS["factory.review.unavailable"],
+                    {"reason": self.state.reason},
+                ),
+            )
+            review = "unavailable"
+        elif review in {"rejected", "unavailable"}:
+            self.state.reason = review_reason or self.state.reason
+        self.state.review = review
+        return True
+
+    async def _seal_apply(self) -> bool:
+        if self.state.gate != "passed" or self.state.review not in {
+            "passed",
+            "needs_human",
+        }:
+            return True
+        events = await replay_task_events(self.js, self.task_id)
+        if not _has_type(events, SUBJECTS["factory.run.sealed"]):
+            entries = snapshot_changes(self.worktree_path)
+            digest = changeset_hash(entries)
+            approved = gate_approved_hash(events)
+            if not approved or approved != digest:
+                # Not sealed: no receipt, no sealed event. Stop here instead
+                # of checkpointing a "sealed" stage that never sealed.
+                self.state.apply_error = "worktree changed after gate"
+                self.state.reason = self.state.apply_error
+                return False
+            baseline = json.loads(self._paths().baseline.read_text(encoding="utf-8"))
+            receipt = Receipt(
+                task_id=self.task_id,
+                changeset_hash=digest,
+                files=entries,
+                baseline=baseline,
+                gate_event_id=_latest_event_id(events, SUBJECTS["factory.gate.passed"]),
+                review_event_id=_review_event_id(events, self.state.review),
+                review_verdict=self.state.review,
+                target=str(self.repo),
+                review_changeset_hash=self.state.review_hash,
+            )
+            write_receipt(self._paths().receipt, receipt)
+            await publish_event(
+                self.js,
+                make_event(
+                    self.task_id,
+                    AGENT_ORCHESTRATOR,
+                    SUBJECTS["factory.run.sealed"],
+                    {
+                        "changesetHash": digest,
+                        "gateEventId": receipt.gate_event_id,
+                        "reviewEventId": receipt.review_event_id,
+                        "reviewVerdict": self.state.review,
+                        "reviewChangesetHash": self.state.review_hash,
+                        "awaitingHuman": self.state.review == "needs_human",
+                        "baselineHash": hashlib.sha256(
+                            json.dumps(
+                                baseline, sort_keys=True, separators=(",", ":")
+                            ).encode()
+                        ).hexdigest(),
+                    },
+                ),
+            )
+        await self._apply_sealed()
+        return True
+
+    async def _apply_sealed(self) -> None:
+        """Apply a sealed receipt; safe to call again after a crash."""
+        if not self.apply or self.state.review != "passed" or self.state.applied:
+            return
+        try:
+            receipt = load_receipt(self._paths().receipt)
+            self.state.applied = tuple(
+                apply_changes(self.worktree_path, self.repo, receipt)
+            )
+        except (ApplyError, OSError, ValueError, subprocess.CalledProcessError) as exc:
+            # load_receipt already wraps OSError into ApplyError; snapshot and
+            # git failures in verify_worktree surface as PathError (a
+            # ValueError) or CalledProcessError. All of them are an apply
+            # failure, not an orchestrator crash after sealing.
+            self.state.apply_error = str(exc) or exc.__class__.__name__
+        self.state.save(self._paths().state)
+
+    async def _publish_completed(self) -> None:
+        strategy = get_strategy(self.state.strategy_id)
+        payload: dict[str, Any] = {
+            "gate": self.state.gate,
+            "review": self.state.review,
+            "reason": self.state.reason,
+            "awaitingHuman": self.state.review == "needs_human"
+            or self.state.triage_outcome == "needs_human",
+            "strategyId": self.state.strategy_id,
+        }
+        if strategy.terminal == "output":
+            payload["outputArtifacts"] = [
+                dict(item) for item in self.state.output_artifacts
+            ]
+        if self.state.triage_outcome:
+            payload["triageOutcome"] = self.state.triage_outcome
+            payload["reasonCode"] = self.state.triage_reason_code or None
+        summary = self._classification_dict()
+        if summary:
+            payload["classification"] = summary
+            payload["effortClass"] = summary.get("effortClass", "")
+            payload["architectureShape"] = summary.get("architectureShape", "")
+        await publish_event(
+            self.js,
+            make_event(
+                self.task_id,
+                AGENT_ORCHESTRATOR,
+                SUBJECTS["factory.task.completed"],
+                payload,
+            ),
+        )

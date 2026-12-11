@@ -23,8 +23,32 @@ from monitor.app import create_app
 from monitor.index import EventIndex
 
 
+def _flattened_routes(app) -> list:
+    """Routes incl. those inside included APIRouters (plan Phase 3B)."""
+    found: list = []
+
+    def walk(routes) -> None:
+        for route in routes:
+            original = getattr(route, "original_router", None)
+            if original is not None:
+                walk(original.routes)
+            elif getattr(route, "path", None) is not None:
+                found.append(route)
+
+    walk(app.routes)
+    return found
+
+
 def _client(index: EventIndex | None = None) -> TestClient:
     return TestClient(create_app(index=index or EventIndex()))
+
+
+def test_module_level_app_exported_for_uvicorn():
+    """`monitor.serve` runs uvicorn with `monitor.app:app`; keep the export."""
+    import monitor.app as monitor_app_module
+
+    assert monitor_app_module.app is not None
+    assert hasattr(monitor_app_module.app, "routes")
 
 
 def test_html_routes_are_async():
@@ -37,7 +61,7 @@ def test_html_routes_are_async():
         "/tasks/{task_id}/sources",
         "/tasks/{task_id}/events",
     }
-    found = {route.path: route.endpoint for route in app.routes if getattr(route, "path", None) in wanted}
+    found = {route.path: route.endpoint for route in _flattened_routes(app) if getattr(route, "path", None) in wanted}
     assert set(found) == wanted
     for path, endpoint in found.items():
         assert inspect.iscoroutinefunction(endpoint), path
@@ -546,7 +570,7 @@ def _flow_index(tmp_path: Path) -> tuple[EventIndex, str]:
 def test_flow_route_is_async():
     app = create_app(index=EventIndex())
     wanted = "/tasks/{task_id}/flow"
-    endpoints = [route.endpoint for route in app.routes if getattr(route, "path", None) == wanted]
+    endpoints = [route.endpoint for route in _flattened_routes(app) if getattr(route, "path", None) == wanted]
     assert len(endpoints) == 1
     assert inspect.iscoroutinefunction(endpoints[0])
 

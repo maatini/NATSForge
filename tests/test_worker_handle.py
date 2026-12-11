@@ -1,0 +1,279 @@
+"""Worker._handle decision paths with faked spawn/supervise (no NATS).
+
+Integration tests (test_worker.py, live NATS) cover the real spawn;
+here the branching logic — dedupe, cancellation, previous-attempt
+recovery, not-created — is pinned fast.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import orchestrator.worker as worker_mod
+from events.schema import SUBJECTS, event_json, make_event
+from orchestrator.run_register import read_register, update_register
+from orchestrator.worker import Worker
+
+FACTORY_ROOT = Path(__file__).resolve().parents[1]
+
+
+class FakeMessage:
+    def __init__(self, data: bytes) -> None:
+        self.data = data
+        self.acked = 0
+        self.naked = 0
+
+    async def ack(self) -> None:
+        self.acked += 1
+
+    async def nak(self) -> None:
+        self.naked += 1
+
+
+class FakeProcess:
+    def __init__(self, pid: int = 4242, returncode: int | None = None) -> None:
+        self.pid = pid
+        self.returncode = returncode
+
+    async def wait(self) -> int:
+        self.returncode = 0
+        return 0
+
+
+class FakeNC:
+    closed = False
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+def _worker(tmp_path: Path) -> Worker:
+    return Worker(
+        nats_url="nats://fake",
+        worktree_root=tmp_path / "wt",
+        factory_root=FACTORY_ROOT,
+    )
+
+
+def _message(tmp_path: Path, task_id: str = "task-1", **payload_overrides) -> FakeMessage:
+    root = tmp_path / "wt"
+    tickets = root / "_tickets"
+    tickets.mkdir(parents=True, exist_ok=True)
+    ticket = tickets / "ticket.md"
+    ticket.write_text("# Ticket\n")
+    payload = {
+        "repo": str(FACTORY_ROOT / "examples" / "target"),
+        "repoName": "target",
+        "ticketPath": str(ticket),
+        "reviewMode": "strict",
+        "strategy": "auto",
+    }
+    payload.update(payload_overrides)
+    event = make_event(task_id, "monitor", SUBJECTS["factory.command.requested"], payload)
+    return FakeMessage(event_json(event))
+
+
+def _record_publishes(monkeypatch) -> list[dict]:
+    published: list[dict] = []
+
+    async def fake_publish(js, event):
+        published.append(event)
+
+    monkeypatch.setattr(worker_mod, "publish_event", fake_publish)
+    return published
+
+
+async def test_handle_malformed_message_is_dropped(tmp_path):
+    worker = _worker(tmp_path)
+    assert await worker._handle(object(), FakeMessage(b"not json")) is False
+
+
+async def test_handle_rejected_command_marks_ledger_and_publishes(tmp_path, monkeypatch):
+    published = _record_publishes(monkeypatch)
+    worker = _worker(tmp_path)
+    message = _message(tmp_path, ticketPath=str(tmp_path / "outside.md"))
+    assert await worker._handle(object(), message) is False
+    assert published[-1]["type"] == "factory.command.rejected"
+    assert "outside" in published[-1]["payload"]["reason"]
+
+
+async def test_handle_ledger_duplicate_skips_spawn(tmp_path, monkeypatch):
+    worker = _worker(tmp_path)
+    message = _message(tmp_path)
+    event_id = _event_id_of(message)
+    worker.ledger.mark(event_id, "started", taskId="task-1")
+
+    async def fail_spawn(spec):
+        raise AssertionError("must not spawn")
+
+    worker._spawn = fail_spawn  # type: ignore[method-assign]
+    assert await worker._handle(object(), message) is False
+
+
+def _event_id_of(message: FakeMessage) -> str:
+    import json
+
+    return str(json.loads(message.data)["eventId"])
+
+
+async def test_handle_created_and_cancelled_and_active_skip(tmp_path, monkeypatch):
+    _record_publishes(monkeypatch)
+    worker = _worker(tmp_path)
+
+    worker.created_tasks.add("task-1")
+    assert await worker._handle(object(), _message(tmp_path)) is False
+
+    worker = _worker(tmp_path)
+    worker.cancelled_tasks.add("task-1")
+    assert await worker._handle(object(), _message(tmp_path)) is False
+
+    worker = _worker(tmp_path)
+    worker._active["task-1"] = FakeProcess()  # type: ignore[assignment]
+    assert await worker._handle(object(), _message(tmp_path)) is False
+
+
+async def test_previous_attempt_alive_or_lost(tmp_path):
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        worker = _worker(tmp_path)
+        update_register(worker.worktree_root, "task-1", state="running", pid=proc.pid)
+        spec = worker_mod.parse_command(
+            _event_dict(tmp_path), factory_root=FACTORY_ROOT,
+            worktree_root=worker.worktree_root,
+        )
+        assert worker._previous_attempt_in_flight(spec) is True
+        assert worker.ledger.seen(spec.event_id)["outcome"] == "already-running"
+
+        dead = subprocess.Popen([sys.executable, "-c", "pass"])
+        dead.wait()
+        update_register(worker.worktree_root, "task-1", state="starting", pid=dead.pid)
+        assert worker._previous_attempt_in_flight(spec) is True
+        assert read_register(worker.worktree_root, "task-1")["state"] == "lost"
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)
+
+
+def _event_dict(tmp_path: Path) -> dict:
+    import json
+
+    message = _message(tmp_path)
+    return json.loads(message.data)
+
+
+async def test_handle_spawn_failure_rejects(tmp_path, monkeypatch):
+    published = _record_publishes(monkeypatch)
+    worker = _worker(tmp_path)
+
+    async def fail_spawn(spec):
+        raise RuntimeError("boom")
+
+    worker._spawn = fail_spawn  # type: ignore[method-assign]
+    message = _message(tmp_path)
+    assert await worker._handle(object(), message) is False
+    assert worker.ledger.seen(_event_id_of(message))["outcome"] == "spawn-failed"
+    assert published[-1]["type"] == "factory.command.rejected"
+
+
+async def test_handle_not_created_marks_exited_and_rejects(tmp_path, monkeypatch):
+    published = _record_publishes(monkeypatch)
+    worker = _worker(tmp_path)
+    process = FakeProcess(returncode=3)
+
+    async def fake_spawn(spec):
+        return process
+
+    async def fake_wait(js, task_id, proc):
+        return False
+
+    worker._spawn = fake_spawn  # type: ignore[method-assign]
+    worker._wait_for_task_created = fake_wait  # type: ignore[method-assign]
+    message = _message(tmp_path)
+    assert await worker._handle(object(), message) is False
+    assert worker.ledger.seen(_event_id_of(message))["outcome"] == "not-created"
+    register = read_register(worker.worktree_root, "task-1")
+    assert register["state"] == "exited"
+    assert register["exitCode"] == 3
+    assert published[-1]["type"] == "factory.command.rejected"
+
+
+async def test_handle_success_acks_and_supervises(tmp_path, monkeypatch):
+    _record_publishes(monkeypatch)
+    worker = _worker(tmp_path)
+    process = FakeProcess()
+
+    async def fake_spawn(spec):
+        return process
+
+    async def fake_wait(js, task_id, proc):
+        return True
+
+    worker._spawn = fake_spawn  # type: ignore[method-assign]
+    worker._wait_for_task_created = fake_wait  # type: ignore[method-assign]
+    message = _message(tmp_path)
+    assert await worker._handle(object(), message) is True
+    assert message.acked == 1
+    assert worker.ledger.seen(_event_id_of(message))["outcome"] == "started"
+    assert "task-1" in worker.created_tasks
+    for task in list(worker._supervisors):
+        await asyncio.gather(task, return_exceptions=True)
+
+
+def test_pid_alive_variants():
+    assert Worker._pid_alive(os.getpid()) is True
+    assert Worker._pid_alive("nope") is False  # type: ignore[arg-type]
+    assert Worker._pid_alive(0) is False
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait()
+    assert Worker._pid_alive(proc.pid) is False
+
+
+async def test_prime_from_stream_collects_created_and_cancelled(tmp_path, monkeypatch):
+    worker = _worker(tmp_path)
+    events = [
+        make_event("t1", "orchestrator", SUBJECTS["factory.task.created"], {}),
+        make_event("t2", "orchestrator", SUBJECTS["factory.triage.rejected"], {}),
+        make_event("t3", "monitor", SUBJECTS["factory.task.cancelled"], {}),
+        make_event("t4", "orchestrator", "factory.agent.started", {}),
+    ]
+
+    async def fake_replay(js):
+        return events
+
+    monkeypatch.setattr(worker_mod, "replay_all_events", fake_replay)
+    await worker._prime_from_stream(object())
+    assert worker.created_tasks == {"t1", "t2"}
+    assert worker.cancelled_tasks == {"t3"}
+
+
+async def test_run_once_with_empty_fetch_returns_zero(tmp_path, monkeypatch):
+    worker = _worker(tmp_path)
+
+    class FakeSub:
+        async def fetch(self, batch, timeout=None):
+            raise TimeoutError("idle")
+
+    class FakeJS:
+        async def pull_subscribe(self, subject, **kwargs):
+            return FakeSub()
+
+    async def fake_connect(url):
+        return FakeNC(), FakeJS()
+
+    async def fake_replay(js):
+        return []
+
+    monkeypatch.setattr(worker_mod, "connect_js", fake_connect)
+    monkeypatch.setattr(worker_mod, "replay_all_events", fake_replay)
+    assert await worker.run(once=True) == 0
+
+
+async def test_reject_with_invalid_task_id_is_noop(tmp_path, monkeypatch):
+    published = _record_publishes(monkeypatch)
+    worker = _worker(tmp_path)
+    await worker._reject(object(), {"taskId": "bad id!", "payload": {}}, "x")
+    assert published == []

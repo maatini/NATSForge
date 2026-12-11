@@ -25,6 +25,7 @@ from typing import Any, Callable, Sequence
 from nats.js.api import AckPolicy, ConsumerConfig, DeliverPolicy
 
 from events.schema import STREAM_NAME, parse_event
+from orchestrator.logsetup import configure_logging
 
 logger = logging.getLogger("monitor.notifications")
 
@@ -308,7 +309,7 @@ def build_router(args: argparse.Namespace) -> NotificationRouter:
 
 
 def main(argv: list[str] | None = None) -> None:
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    configure_logging()
     args = parse_args(argv)
     router = build_router(args)
     raise SystemExit(

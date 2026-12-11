@@ -25,7 +25,6 @@ import shlex
 import signal
 import sys
 import time
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +51,7 @@ from orchestrator.policy import (
     resolve_inside,
 )
 from orchestrator.run_register import read_register, register_path, update_register
+from orchestrator.run_spec import RunSpec
 from orchestrator.strategies import HINT_IDS, RESEARCH_MODES, is_valid_hint
 
 logger = logging.getLogger("orchestrator.worker")
@@ -72,22 +72,9 @@ class CommandError(ValueError):
     """A command that must be rejected without starting a run."""
 
 
-@dataclass(frozen=True)
-class CommandSpec:
-    event_id: str
-    task_id: str
-    ticket: Path
-    repo: Path
-    repo_name: str
-    researcher: bool
-    review_mode: str
-    max_turns: int | None
-    timeout: int | None
-    repair_of: str | None
-    repair_reason: str
-    requested: dict[str, Any]
-    strategy: str = "auto"
-    research_mode: str = "auto"
+# The command is a RunSpec plus transport fields (event_id,
+# repo_name, requested); the alias keeps annotations readable.
+CommandSpec = RunSpec
 
 
 def _bounded_int(raw: object, *, field: str, default: int, low: int, high: int) -> int:
@@ -98,7 +85,7 @@ def _bounded_int(raw: object, *, field: str, default: int, low: int, high: int) 
         raise CommandError(str(exc)) from exc
 
 
-def parse_command(
+def parse_command(  # noqa: C901 -- baseline complexity >20, ratchet in plan Phase 0
     event: dict[str, Any],
     *,
     factory_root: Path | str = FACTORY_ROOT,
@@ -193,13 +180,14 @@ def parse_command(
     else:
         raise CommandError(f"strategy must be one of {', '.join(HINT_IDS)}")
 
-    return CommandSpec(
-        event_id=event_id,
-        task_id=task_id,
+    return RunSpec(
         ticket=ticket.resolve(),
         repo=repo,
+        task_id=task_id,
+        worktree_root=Path(worktree_root),
+        event_id=event_id,
         repo_name=str(payload.get("repoName") or repo.name),
-        researcher=bool(payload.get("researcher")),
+        researcher_module="agents.researcher" if payload.get("researcher") else None,
         review_mode=review,
         max_turns=turns,
         timeout=timeout,
@@ -219,41 +207,15 @@ def command_argv(
     main_module: str = "orchestrator.main",
     nats_url: str | None = None,
 ) -> list[str]:
-    argv = [
-        python or sys.executable,
-        "-m",
-        main_module,
-        "--ticket",
-        str(spec.ticket),
-        "--repo",
-        str(spec.repo),
-        "--task-id",
-        spec.task_id,
-        "--worktree-root",
-        str(worktree_root),
-        "--review-mode",
-        spec.review_mode,
-    ]
-    if spec.max_turns is not None:
-        argv += ["--max-turns", str(spec.max_turns)]
-    if spec.timeout is not None:
-        argv += ["--timeout", str(spec.timeout)]
-    if spec.research_mode != "auto":
-        argv += ["--research-mode", spec.research_mode]
-    if nats_url:
-        argv += ["--nats-url", nats_url]
-    if spec.researcher and spec.research_mode == "on":
-        # Legacy bool payload (researcher=true parsed to mode "on"): keep
-        # the explicit module flag for compatibility with older payloads.
-        argv.append("--researcher")
-    if spec.repair_reason:
-        argv += ["--repair-reason", spec.repair_reason]
-    if spec.repair_of:
-        argv += ["--repair-of", spec.repair_of]
-    if spec.strategy != "auto":
-        argv += ["--strategy", spec.strategy]
-    return argv
+    """Build the orchestrator argv for one command via its RunSpec."""
+    from dataclasses import replace
 
+    effective = spec
+    if Path(worktree_root) != spec.worktree_root:
+        effective = replace(spec, worktree_root=Path(worktree_root))
+    return effective.to_argv(
+        python=python or sys.executable, module=main_module, nats_url=nats_url
+    )
 
 class CommandLedger:
     """Remember handled command event ids across worker restarts.

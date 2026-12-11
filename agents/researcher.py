@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import logging
 import os
-import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -29,7 +29,11 @@ from agents.harness import (
     read_only_policy,
 )
 from events.schema import AGENT_RESEARCHER, SUBJECTS, make_event
+from orchestrator.logsetup import configure_logging
 from orchestrator.nats_client import connect_js, publish_event
+
+logger = logging.getLogger(__name__)
+
 
 RESEARCHER_ALLOWED_TOOLS = ["Read", "Glob", "Grep", "WebSearch", "WebFetch"]
 
@@ -176,13 +180,14 @@ async def run_researcher(args: argparse.Namespace) -> int:
                 {"role": "researcher", "status": "error", "error": str(exc)},
             ),
         )
-        print(f"researcher failed: {exc}", file=sys.stderr)
+        logger.error(f"researcher failed: {exc}")
         return 1
     finally:
         await nc.close()
 
 
 def main() -> None:
+    configure_logging()
     raise SystemExit(asyncio.run(run_researcher(parse_args())))
 
 

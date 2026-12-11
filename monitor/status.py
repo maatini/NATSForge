@@ -102,7 +102,7 @@ def _pop_role(open_roles: list[str], role: str) -> None:
             return
 
 
-def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:
+def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:  # noqa: C901 -- baseline; ratchet plan Phase 0
     created_at: str | None = None
     ticket_path: str | None = None
     repo: str | None = None

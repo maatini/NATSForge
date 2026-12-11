@@ -12,8 +12,8 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
 import os
-import sys
 from pathlib import Path
 from typing import Literal
 
@@ -34,9 +34,13 @@ from agents.harness import (
 )
 from events.schema import AGENT_REVIEWER, SUBJECTS, make_event
 from orchestrator.changeset import changeset_hash, snapshot_changes
+from orchestrator.logsetup import configure_logging
 from orchestrator.nats_client import connect_js, publish_event, replay_task_events
 from orchestrator.outputs import write_output
 from orchestrator.worktree import git_diff
+
+logger = logging.getLogger(__name__)
+
 
 REVIEWER_ALLOWED_TOOLS = ["Read", "Glob", "Grep"]
 REVIEW_VERDICTS = {"passed", "rejected", "needs_human"}
@@ -347,7 +351,7 @@ async def run_reviewer(args: argparse.Namespace) -> int:
                 try:
                     artifact = write_output(Path(args.output_dir), "reviewer", "review", text)
                 except OSError as exc:
-                    print(f"could not store review output: {exc}", file=sys.stderr)
+                    logger.warning("could not store review output: %s", exc)
                 else:
                     await publish_event(
                         js,
@@ -384,13 +388,14 @@ async def run_reviewer(args: argparse.Namespace) -> int:
                 payload,
             ),
         )
-        print(f"reviewer failed: {exc}", file=sys.stderr)
+        logger.error(f"reviewer failed: {exc}")
         return 1
     finally:
         await nc.close()
 
 
 def main() -> None:
+    configure_logging()
     raise SystemExit(asyncio.run(run_reviewer(parse_args())))
 
 

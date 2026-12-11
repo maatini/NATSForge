@@ -1,0 +1,133 @@
+"""RunSpec: the single argv builder for CLI, worker and monitor launches."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from orchestrator.run_spec import RunSpec
+
+
+def _spec(**overrides) -> RunSpec:
+    values = dict(ticket="ticket.md", repo="repo", task_id="task-1")
+    values.update(overrides)
+    return RunSpec(**values)
+
+
+def test_minimal_argv_omits_unset_options():
+    argv = _spec().to_argv()
+    assert argv == [
+        "--ticket",
+        "ticket.md",
+        "--repo",
+        "repo",
+        "--task-id",
+        "task-1",
+        "--worktree-root",
+        argv[argv.index("--worktree-root") + 1],
+        "--review-mode",
+        "strict",
+    ]
+    for flag in ("--max-turns", "--timeout", "--strategy", "--researcher",
+                 "--cleanup", "--apply", "--nats-url"):
+        assert flag not in argv
+
+
+def test_full_argv_with_python_prefix_and_nats_url():
+    spec = _spec(
+        max_turns=7,
+        timeout=45,
+        max_repairs=2,
+        cleanup=True,
+        apply=True,
+        review_mode="demo",
+        strategy="docs",
+        repair_reason="because",
+        repair_of="prev-task",
+        planner="tests.fakes.planner",
+    )
+    argv = spec.to_argv(python="py", nats_url="nats://example:4222")
+    assert argv[:3] == ["py", "-m", "orchestrator.main"]
+    assert argv[argv.index("--nats-url") + 1] == "nats://example:4222"
+    assert argv[argv.index("--max-turns") + 1] == "7"
+    assert argv[argv.index("--timeout") + 1] == "45"
+    assert argv[argv.index("--max-repairs") + 1] == "2"
+    assert "--cleanup" in argv and "--apply" in argv
+    assert argv[argv.index("--review-mode") + 1] == "demo"
+    assert argv[argv.index("--planner") + 1] == "tests.fakes.planner"
+    assert argv[argv.index("--strategy") + 1] == "docs"
+    assert argv[argv.index("--repair-reason") + 1] == "because"
+    assert argv[argv.index("--repair-of") + 1] == "prev-task"
+
+
+def test_default_agent_modules_are_not_emitted():
+    argv = _spec().to_argv()
+    for flag in ("--planner", "--tester", "--builder", "--verifier",
+                 "--reviewer", "--triage"):
+        assert flag not in argv
+
+
+@pytest.mark.parametrize(
+    ("researcher_module", "research_mode", "expect_flag", "expect_mode"),
+    [
+        (None, None, False, None),
+        (None, "auto", False, None),
+        (None, "on", False, "on"),
+        (None, "off", False, "off"),
+        ("agents.researcher", None, True, None),
+        ("agents.researcher", "on", True, "on"),
+        ("agents.researcher", "auto", True, "auto"),
+        ("agents.researcher", "off", False, "off"),
+        ("custom.researcher", "on", True, "on"),
+    ],
+)
+def test_researcher_flag_rules(researcher_module, research_mode, expect_flag, expect_mode):
+    argv = _spec(
+        researcher_module=researcher_module, research_mode=research_mode
+    ).to_argv()
+    assert ("--researcher" in argv) is expect_flag
+    if expect_mode is None:
+        assert "--research-mode" not in argv
+    else:
+        assert argv[argv.index("--research-mode") + 1] == expect_mode
+    if researcher_module == "custom.researcher":
+        assert argv[argv.index("--researcher") + 1] == "custom.researcher"
+
+
+def test_researcher_property_is_the_legacy_bool_view():
+    assert _spec().researcher is False
+    assert _spec(researcher_module="agents.researcher").researcher is True
+
+
+def test_from_kwargs_translates_legacy_pipeline_names():
+    spec = RunSpec.from_kwargs(
+        {
+            "ticket": "t.md",
+            "repo": "r",
+            "researcher": "agents.researcher",
+            "triage_agent": None,
+        }
+    )
+    assert spec.researcher_module == "agents.researcher"
+    assert spec.triage_agent == "agents.triage"
+    with pytest.raises(TypeError, match="unknown"):
+        RunSpec.from_kwargs({"ticket": "t", "repo": "r", "bogus": 1})
+
+
+def test_from_namespace_maps_cli_args():
+    args = SimpleNamespace(
+        ticket="t.md", repo="r", task_id="t1", worktree_root="wt",
+        nats_url="nats://x:4222", max_turns=3, timeout=9, max_repairs=1,
+        cleanup=True, apply=False, planner="p", tester="te", builder="b",
+        verifier="v", reviewer="rv", triage="tr", researcher=None,
+        review_mode="demo", repair_reason=None, repair_of=None,
+        strategy="refactor", research_mode="off",
+    )
+    spec = RunSpec.from_namespace(args)
+    assert spec.triage_agent == "tr"
+    assert spec.researcher_module is None
+    assert spec.research_mode == "off"
+    assert spec.strategy == "refactor"
+    assert spec.cleanup is True
+    assert spec.to_argv()[:2] == ["--ticket", "t.md"]
