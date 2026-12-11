@@ -193,7 +193,17 @@ class PlanStageMixin(PipelineContextBase):
         # Existing files under the write roots are the test asset: snapshot
         # their digests before the tester runs so a tester that rewrites or
         # deletes them is rejected here instead of locking the damage in.
-        existing_before = freeze_paths(self.worktree_path, contract.write_roots)
+        # Files listed in [tester].mutable_existing are the declared
+        # exception: the tester may rewrite exactly those, and their new
+        # version is then frozen by the lock like every other test file.
+        mutable_existing = set(contract.mutable_existing)
+        existing_before = {
+            path: digest
+            for path, digest in freeze_paths(
+                self.worktree_path, contract.write_roots
+            ).items()
+            if path not in mutable_existing
+        }
         cmd = (
             _command(self.tester)
             + self.common
@@ -245,6 +255,7 @@ class PlanStageMixin(PipelineContextBase):
             self.worktree_path,
             contract.write_roots,
             snapshot_changes(self.worktree_path),
+            mutable_existing=tuple(sorted(mutable_existing)),
         )
         self._paths().lock.write_text(
             json.dumps(lock, sort_keys=True, indent=2) + "\n",

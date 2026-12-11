@@ -615,6 +615,7 @@ async def test_refactor_builder_touching_tests_trips_baseline_lock(
         "    p.add_argument(flag, default='x')\n"
         "p.add_argument('--research', default=None)\n"
         "p.add_argument('--write-root', action='append', default=None)\n"
+        "p.add_argument('--mutable-existing', action='append', default=None)\n"
         "p.add_argument('--test-command', action='append', default=None)\n"
         "a = p.parse_args()\n"
         # Weaken the assertion but keep the suite green: only the baseline
@@ -878,3 +879,75 @@ def _protocol_tester_script() -> str:
         "    assert add(2, 3) == 6\\n')\n"
         "print('protocol tests written')\n"
     )
+
+
+async def test_tester_rewriting_mutable_existing_passes_guard(
+    nats_url: str, tmp_path: Path
+):
+    repo = _copy_target(tmp_path)
+    _green_suite(repo)
+    (repo / "factory.toml").write_text(
+        f'[gate]\ncommand = ["{sys.executable}", "-m", "pytest", "-q"]\n\n[tester]\n'
+        'write_roots = ["tests"]\n'
+        'mutable_existing = ["tests/test_utils.py"]\n'
+    )
+    protocol = tmp_path / "protocol_tester.py"
+    script = _protocol_tester_script().replace(
+        "'--write-root', action='append', default=None",
+        "'--write-root', action='append', default=None",
+    )
+    script = script.replace(
+        "print('protocol tests written')\n",
+        "(wt / 'tests' / 'test_utils.py').write_text(\n"
+        "    'from utils import add\\n\\n\\ndef test_add():\\n"
+        "    assert add(2, 3) == 5\\n')\n"
+        "print('protocol tests written')\n",
+    )
+    protocol.write_text(script)
+    result = await _run(
+        nats_url,
+        tmp_path,
+        "triage-mutable-1",
+        repo=repo,
+        cleanup=False,
+        strategy="test-only",
+        **_fakes(tester=str(protocol)),
+    )
+    assert result.exit_code == 0
+    assert "tester modified existing tests" not in (result.reason or "")
+    assert result.strategy_id == "test-only"
+    lock = tmp_path / "wt" / "_meta" / "triage-mutable-1" / "tester.lock.json"
+    assert lock.exists()
+    assert "tests/test_utils.py" in json.loads(lock.read_text(encoding="utf-8"))
+
+
+async def test_tester_rewriting_unlisted_existing_test_still_rejected(
+    nats_url: str, tmp_path: Path
+):
+    repo = _copy_target(tmp_path)
+    _green_suite(repo)
+    (repo / "factory.toml").write_text(
+        f'[gate]\ncommand = ["{sys.executable}", "-m", "pytest", "-q"]\n\n[tester]\n'
+        'write_roots = ["tests"]\n'
+        'mutable_existing = ["tests/test_allowed.py"]\n'
+    )
+    (repo / "tests" / "test_allowed.py").write_text(
+        "def test_allowed():\n    assert True\n"
+    )
+    vandal = tmp_path / "vandal2_tester.py"
+    script = _protocol_tester_script().replace(
+        "print('protocol tests written')\n",
+        "(wt / 'tests' / 'test_utils.py').write_text('vandalised')\n"
+        "print('protocol tests written')\n",
+    )
+    vandal.write_text(script)
+    result = await _run(
+        nats_url,
+        tmp_path,
+        "triage-mutable-2",
+        repo=repo,
+        strategy="implement",
+        **_fakes(tester=str(vandal)),
+    )
+    assert result.exit_code == 1
+    assert "tester modified existing tests" in result.reason

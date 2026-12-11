@@ -241,20 +241,34 @@ def lock_after_tester(
     worktree: Path,
     roots: Sequence[str],
     tester_entries: Sequence[FileEntry],
+    mutable_existing: Sequence[str] = (),
 ) -> dict[str, str]:
     """Freeze tester-written files.
 
     Narrow roots (``tests/``, ``src/test``) hash every file under those
     directories. ``write_roots="."`` (Go and similar) only locks the
     tester changeset, so product source stays editable.
+
+    Files listed in ``mutable_existing`` may exist before the tester runs
+    and be rewritten by it (declared protocol-changing test files). Their
+    post-tester digest joins the lock on both paths, so the builder
+    cannot weaken them afterwards either.
     """
+    mutable = frozenset(mutable_existing)
     if any(Path(root).as_posix() == "." for root in roots):
-        return {
+        lock = {
             item.path: item.digest
             for item in tester_entries
             if item.action != "delete"
         }
-    return freeze_paths(worktree, roots)
+    else:
+        lock = freeze_paths(worktree, roots)
+    if mutable:
+        current = freeze_paths(worktree, (".",))
+        for rel in mutable:
+            if rel in current:
+                lock[rel] = current[rel]
+    return lock
 
 
 def lock_intact(worktree: Path, lock: dict[str, str]) -> str | None:

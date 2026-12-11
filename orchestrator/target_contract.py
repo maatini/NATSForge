@@ -28,6 +28,7 @@ class TargetContract:
     write_roots: tuple[str, ...]
     tester_red_exit_codes: tuple[int, ...] = ()
     ignored_allow: tuple[str, ...] = ()
+    mutable_existing: tuple[str, ...] = ()
 
 
 class ContractError(ValueError):
@@ -114,6 +115,65 @@ def _write_roots(value: object) -> tuple[str, ...]:
     return tuple(roots)
 
 
+def _normalize_mutable_existing(raw: str) -> str:
+    value = raw.strip()
+    if not value:
+        raise _invalid("[tester].mutable_existing must not contain empty paths")
+    if "\x00" in value:
+        raise _invalid(f"[tester].mutable_existing must not contain NUL: {raw!r}")
+    # Backslash values (``..\\evil``, ``a\\b``) are Windows separators, and
+    # UNC paths (``\\\\server\\share``) are anchored shares, never relative
+    # POSIX files. Reject them before PurePosixPath can read them as names.
+    if "\\" in value:
+        raise _invalid(
+            f"[tester].mutable_existing must be a POSIX path without backslash: {raw!r}"
+        )
+    if _DRIVE_PREFIX.match(value):
+        raise _invalid(f"[tester].mutable_existing must be relative: {raw}")
+    if value.endswith("/"):
+        raise _invalid(
+            f"[tester].mutable_existing must name files, not directories: {raw}"
+        )
+    path = PurePosixPath(value)
+    if path.is_absolute():
+        raise _invalid(f"[tester].mutable_existing must be relative: {raw}")
+    if ".." in path.parts:
+        raise _invalid(f"[tester].mutable_existing must not contain '..': {raw}")
+    parts = [part for part in path.parts if part != "."]
+    if not parts:
+        raise _invalid(f"[tester].mutable_existing must name a file: {raw!r}")
+    return PurePosixPath(*parts).as_posix()
+
+
+def _mutable_existing(value: object) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        raise _invalid("[tester].mutable_existing must be a list of strings")
+    paths: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            raise _invalid("[tester].mutable_existing must be a list of strings")
+        paths.append(_normalize_mutable_existing(item))
+    return tuple(paths)
+
+
+def _validate_mutable_existing(
+    contract: TargetContract,
+) -> TargetContract:
+    """Cross-check mutable_existing against write_roots.
+
+    Every listed file must sit under a tester write root — otherwise the
+    tester could not write it anyway, and the entry would look like a
+    permission it never grants.
+    """
+    for rel in contract.mutable_existing:
+        if not write_allowed(rel, contract.write_roots):
+            raise _invalid(
+                f"[tester].mutable_existing entry {rel!r} is not under "
+                f"[tester].write_roots {contract.write_roots!r}"
+            )
+    return contract
+
+
 def _ignored_allow(value: object) -> tuple[str, ...]:
     if not isinstance(value, list):
         raise _invalid("[gate].ignored_allow must be a list of strings")
@@ -156,13 +216,15 @@ def load_contract(repo: Path) -> TargetContract:
         reds = _green_codes(gate.get("tester_red_exit_codes"))
     else:
         reds = greens
-    return TargetContract(
+    contract = TargetContract(
         command=_command_list(gate.get("command")),
         green_exit_codes=greens,
         write_roots=_write_roots(tester.get("write_roots")),
         tester_red_exit_codes=reds,
         ignored_allow=_ignored_allow(gate.get("ignored_allow", [])),
+        mutable_existing=_mutable_existing(tester.get("mutable_existing", [])),
     )
+    return _validate_mutable_existing(contract)
 
 
 # Marker file -> (label, suggested test command) for stacks whose test
@@ -395,4 +457,6 @@ def tester_cli_flags(contract: TargetContract) -> list[str]:
     flags: list[str] = []
     for root in contract.write_roots:
         flags.extend(["--write-root", root])
+    for rel in contract.mutable_existing:
+        flags.extend(["--mutable-existing", rel])
     return flags

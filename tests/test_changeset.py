@@ -133,6 +133,54 @@ def test_lock_after_tester_dot_roots_use_tester_delta_only(tmp_path: Path):
     assert "add.go" in full
 
 
+def test_lock_after_tester_narrow_roots_covers_mutable_existing(tmp_path: Path):
+    wt = _repo(
+        tmp_path,
+        {
+            "tests/test_keep.py": "assert True\n",
+            "tests/test_rewrite.py": "assert old_contract()\n",
+        },
+    )
+    (wt / "tests" / "test_rewrite.py").write_text("assert new_contract()\n")
+    lock = lock_after_tester(
+        wt,
+        ("tests",),
+        snapshot_changes(wt),
+        mutable_existing=("tests/test_rewrite.py",),
+    )
+    assert lock["tests/test_rewrite.py"] != "assert old_contract()\n"
+    assert lock_intact(wt, lock) is None
+    (wt / "tests" / "test_rewrite.py").write_text("assert weakened()\n")
+    assert lock_intact(wt, lock) == "tests/test_rewrite.py"
+
+
+def test_lock_after_tester_dot_roots_covers_mutable_existing(tmp_path: Path):
+    wt = _repo(
+        tmp_path,
+        {
+            "internal/server/server_test.go": "package server_test\n",
+            "internal/game/game.go": "package game\n",
+        },
+    )
+    (wt / "internal" / "server" / "server_test.go").write_text(
+        "package server_test\n// new protocol\n"
+    )
+    tester_only = tuple(
+        item
+        for item in snapshot_changes(wt)
+        if item.path == "internal/server/server_test.go"
+    )
+    lock = lock_after_tester(
+        wt,
+        (".",),
+        tester_only,
+        mutable_existing=("internal/server/server_test.go",),
+    )
+    assert "internal/server/server_test.go" in lock
+    assert "internal/game/game.go" not in lock
+    assert lock_intact(wt, lock) is None
+
+
 def test_snapshot_baseline_hashes_committed_files(tmp_path: Path):
     wt = _repo(tmp_path, {"utils.py": "base\n", "tests/t.py": "t\n"})
     baseline = snapshot_baseline(wt)

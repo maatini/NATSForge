@@ -164,6 +164,60 @@ def test_run_command_and_is_green_with_script(tmp_path: Path):
     assert is_green(5, (0,)) is False
 
 
+def test_mutable_existing_parses_and_flags(tmp_path: Path):
+    (tmp_path / "factory.toml").write_text(
+        '[gate]\ncommand = ["go", "test", "./..."]\n\n[tester]\n'
+        'write_roots = ["."]\n'
+        'mutable_existing = ["internal/server/server_test.go"]\n'
+    )
+    contract = load_contract(tmp_path)
+    assert contract.mutable_existing == ("internal/server/server_test.go",)
+    assert write_root_flags(contract) == [
+        "--write-root",
+        ".",
+        "--mutable-existing",
+        "internal/server/server_test.go",
+    ]
+
+
+def test_mutable_existing_defaults_to_empty(tmp_path: Path):
+    (tmp_path / "factory.toml").write_text(
+        '[gate]\ncommand = ["true"]\n\n[tester]\nwrite_roots = ["tests"]\n'
+    )
+    assert load_contract(tmp_path).mutable_existing == ()
+
+
+def test_mutable_existing_outside_write_roots_raises(tmp_path: Path):
+    (tmp_path / "factory.toml").write_text(
+        '[gate]\ncommand = ["true"]\n\n[tester]\nwrite_roots = ["tests"]\n'
+        'mutable_existing = ["src/test_utils.py"]\n'
+    )
+    with pytest.raises(ContractError, match=r"mutable_existing.*not under"):
+        load_contract(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "mutable",
+    ["../evil.py", "/abs.py", "tests/", r"a\b.py", "C:/evil.py", ""],
+)
+def test_invalid_mutable_existing_raises(tmp_path: Path, mutable: str):
+    (tmp_path / "factory.toml").write_text(
+        '[gate]\ncommand = ["true"]\n\n[tester]\nwrite_roots = ["."]\n'
+        f"mutable_existing = ['{mutable}']\n"
+    )
+    with pytest.raises(ContractError, match=r"mutable_existing"):
+        load_contract(tmp_path)
+
+
+def test_mutable_existing_as_string_raises(tmp_path: Path):
+    (tmp_path / "factory.toml").write_text(
+        '[gate]\ncommand = ["true"]\n\n[tester]\nwrite_roots = ["tests"]\n'
+        'mutable_existing = "tests/test_utils.py"\n'
+    )
+    with pytest.raises(ContractError, match=r"\[tester\]\.mutable_existing"):
+        load_contract(tmp_path)
+
+
 def test_cli_flag_helpers():
     contract = TargetContract(("go", "test"), (0,), (".",))
     assert gate_cli_flags(contract) == [
