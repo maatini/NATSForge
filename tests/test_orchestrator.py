@@ -582,6 +582,7 @@ async def test_green_tester_skips_builder(nats_url: str, tmp_path: Path):
         "p.add_argument('--plan', required=True)\n"
         "p.add_argument('--research', default=None)\n"
         "p.add_argument('--write-root', action='append')\n"
+        "p.add_argument('--test-command', action='append', default=None)\n"
         "args = p.parse_args()\n"
         "\n"
         "async def go():\n"

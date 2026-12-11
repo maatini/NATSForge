@@ -14,7 +14,14 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from agents.harness import agent_model, fenced_block, make_hooks
+from agents.harness import (
+    FENCE_CAPS,
+    agent_model,
+    fenced_block,
+    make_hooks,
+    prompt_hash,
+    read_only_policy,
+)
 from agents.plan_schema import format_plan_schema_reason, validate_plan
 from events.schema import AGENT_PLANNER, SUBJECTS, make_event
 from orchestrator.nats_client import connect_js, publish_event
@@ -76,6 +83,20 @@ async def run_planner(args: argparse.Namespace) -> int:
     output = Path(args.output)
     nc, js = await connect_js(args.nats_url)
     task_id = args.task_id
+    model = agent_model("planner")
+    ticket_block = fenced_block(
+        "untrusted_ticket",
+        ticket_text,
+        max_chars=FENCE_CAPS["untrusted_ticket"],
+    )
+    prompt = ticket_block
+    if research_text:
+        prompt += fenced_block(
+            "untrusted_research",
+            research_text,
+            max_chars=FENCE_CAPS["untrusted_research"],
+        )
+    prompt += "\nWrite the implementation plan with the required ## headings."
     try:
         await publish_event(
             js,
@@ -83,7 +104,13 @@ async def run_planner(args: argparse.Namespace) -> int:
                 task_id,
                 AGENT_PLANNER,
                 SUBJECTS["factory.agent.started"],
-                {"role": "planner", "worktree": str(worktree), "pid": os.getpid()},
+                {
+                    "role": "planner",
+                    "worktree": str(worktree),
+                    "pid": os.getpid(),
+                    "model": model,
+                    "promptHash": prompt_hash(PLANNER_SYSTEM, prompt),
+                },
             ),
         )
         from claude_agent_sdk import (
@@ -94,10 +121,6 @@ async def run_planner(args: argparse.Namespace) -> int:
             query,
         )
 
-        prompt = fenced_block("untrusted_ticket", ticket_text)
-        if research_text:
-            prompt += fenced_block("untrusted_research", research_text)
-        prompt += "\nWrite the implementation plan with the required ## headings."
         options = ClaudeAgentOptions(
             cwd=str(worktree),
             system_prompt=PLANNER_SYSTEM,
@@ -105,8 +128,10 @@ async def run_planner(args: argparse.Namespace) -> int:
             max_turns=args.max_turns,
             allowed_tools=PLANNER_ALLOWED_TOOLS,
             disallowed_tools=["Write", "Edit", "NotebookEdit", "WebSearch", "WebFetch", "Bash"],
-            hooks=make_hooks(js, task_id, AGENT_PLANNER),
-            model=agent_model("planner"),
+            hooks=make_hooks(
+                js, task_id, AGENT_PLANNER, policy=read_only_policy(worktree)
+            ),
+            model=model,
             setting_sources=[],
         )
         async def _ask_once(current_prompt: str) -> str:
@@ -130,8 +155,14 @@ async def run_planner(args: argparse.Namespace) -> int:
                 + format_plan_schema_reason(errors)
                 + "\nRewrite the full plan with every required ## heading "
                 "and a non-empty body for each. Output only the plan.\n\n"
-                + fenced_block("untrusted_ticket", ticket_text)
+                + ticket_block
             )
+            if research_text:
+                correction += fenced_block(
+                    "untrusted_research",
+                    research_text,
+                    max_chars=FENCE_CAPS["untrusted_research"],
+                )
             retry_text = await _ask_once(correction)
             retry_errors = validate_plan(retry_text)
             if not retry_errors:

@@ -203,8 +203,13 @@ def tester_write_policy(worktree: Path, write_roots: Sequence[str]) -> Policy:
     return policy
 
 
-def read_only_policy(worktree: Path) -> Policy:
-    """Allow only worktree-scoped reads; deny every side effecting tool."""
+def read_only_policy(worktree: Path, *, extra_tools: Sequence[str] = ()) -> Policy:
+    """Allow only worktree-scoped reads; deny every side effecting tool.
+
+    ``extra_tools`` may whitelist stateless tools that carry no paths
+    (the researcher's WebSearch/WebFetch); they pass with no path
+    check at all.
+    """
 
     def _read_path(data: dict[str, Any]) -> str | None:
         return data.get("file_path") or data.get("path") or data.get("notebook_path")
@@ -217,8 +222,12 @@ def read_only_policy(worktree: Path) -> Policy:
             or ".." in normalized.split("/")
         )
 
+    extra = frozenset(extra_tools)
+
     def policy(tool_name: str, tool_input: dict[str, Any]) -> tuple[bool, str]:
         data = tool_input or {}
+        if tool_name in extra:
+            return True, ""
         if tool_name not in {"Read", "Glob", "Grep"}:
             return False, f"{tool_name} is not allowed in read-only mode"
         if tool_name == "Glob" and _pattern_outside(data.get("pattern")):
@@ -326,6 +335,24 @@ def fenced_block(tag: str, text: str, *, max_chars: int | None = None) -> str:
     if max_chars is not None:
         body = clip_head_tail(body, max_chars)
     return f"{UNTRUSTED_NOTE}\n<{tag}>\n{body or '(empty)'}\n</{tag}>\n"
+
+
+# Per-kind input caps for fenced prompt blocks. Head+tail clipping keeps
+# both ends of oversized inputs visible; the values stay far above the
+# size of any legitimate ticket/plan/research so only pathological
+# inputs actually clip.
+FENCE_CAPS: dict[str, int] = {
+    "untrusted_ticket": 256 * 1024,
+    "untrusted_plan": 256 * 1024,
+    "untrusted_research": 64 * 1024,
+    "untrusted_repair_reason": 64 * 1024,
+}
+
+
+def prompt_hash(*parts: str) -> str:
+    """Short SHA-256 over prompt parts, for the agent.started payload."""
+    digest = hashlib.sha256("\x00".join(parts).encode()).hexdigest()
+    return digest[:16]
 
 
 def agent_model(role: str) -> str | None:

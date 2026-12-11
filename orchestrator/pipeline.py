@@ -785,12 +785,18 @@ class Pipeline:
 
     async def _test(self) -> bool:
         contract = self.contract
-        cmd = _command(self.tester) + self.common + tester_cli_flags(contract) + [
-            "--ticket",
-            str(self.ticket),
-            "--plan",
-            str(self._paths().plan),
-        ]
+        cmd = (
+            _command(self.tester)
+            + self.common
+            + tester_cli_flags(contract)
+            + test_command_flags(contract)
+            + [
+                "--ticket",
+                str(self.ticket),
+                "--plan",
+                str(self._paths().plan),
+            ]
+        )
         if self.researcher:
             cmd += ["--research", str(self._paths().research)]
         code, out, timed_out = await _run_process(cmd, self.timeout, self.env, "tester")

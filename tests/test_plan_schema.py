@@ -81,6 +81,21 @@ def test_planner_prompt_demands_each_section():
         assert f"## {name}" in PLANNER_SYSTEM
 
 
+def test_planner_prompt_sections_match_schema_exactly():
+    # The prompt must not drift from REQUIRED_SECTIONS: every required
+    # heading present, and no extra ## heading the schema would ignore.
+    import re
+
+    from agents.plan_schema import _norm_heading
+
+    headings = {
+        _norm_heading(match)
+        for match in re.findall(r"^##\s+(.+?)\s*$", PLANNER_SYSTEM, re.MULTILINE)
+    }
+    required = {_norm_heading(name) for name in REQUIRED_SECTIONS}
+    assert headings == required
+
+
 def test_planner_prompt_demands_task_type_and_defaults():
     assert "modular monolith" in PLANNER_SYSTEM.lower()
     assert "web-app" in PLANNER_SYSTEM.lower() or "web app" in PLANNER_SYSTEM.lower()
@@ -105,9 +120,9 @@ def test_tester_prompt_demands_red_and_run():
 
     text = tester_system(["tests"]).lower()
     assert "tests" in text
-    assert "red" in text
     assert "placeholder" in text
     assert "existing tests unchanged" in text
+    assert "failing tests" in text
 
 
 def test_researcher_prompt_demands_sources_and_uncertainties():

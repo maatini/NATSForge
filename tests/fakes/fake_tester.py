@@ -32,6 +32,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--plan", required=True)
     parser.add_argument("--research", default=None)
     parser.add_argument("--write-root", action="append", required=True)
+    parser.add_argument("--test-command", action="append", default=None)
     return parser.parse_args(argv)
 
 

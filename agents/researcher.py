@@ -14,7 +14,15 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from agents.harness import agent_model, clip_head_tail, fenced_block, make_hooks
+from agents.harness import (
+    FENCE_CAPS,
+    agent_model,
+    clip_head_tail,
+    fenced_block,
+    make_hooks,
+    prompt_hash,
+    read_only_policy,
+)
 from events.schema import AGENT_RESEARCHER, SUBJECTS, make_event
 from orchestrator.nats_client import connect_js, publish_event
 
@@ -56,6 +64,15 @@ async def run_researcher(args: argparse.Namespace) -> int:
     output = Path(args.output)
     nc, js = await connect_js(args.nats_url)
     task_id = args.task_id
+    model = agent_model("researcher")
+    user_prompt = (
+        "Research this ticket and write notes.\n\n"
+        + fenced_block(
+            "untrusted_ticket",
+            ticket_text,
+            max_chars=FENCE_CAPS["untrusted_ticket"],
+        )
+    )
     try:
         await publish_event(
             js,
@@ -63,7 +80,13 @@ async def run_researcher(args: argparse.Namespace) -> int:
                 task_id,
                 AGENT_RESEARCHER,
                 SUBJECTS["factory.agent.started"],
-                {"role": "researcher", "worktree": str(worktree), "pid": os.getpid()},
+                {
+                    "role": "researcher",
+                    "worktree": str(worktree),
+                    "pid": os.getpid(),
+                    "model": model,
+                    "promptHash": prompt_hash(RESEARCHER_SYSTEM, user_prompt),
+                },
             ),
         )
         from claude_agent_sdk import (
@@ -74,6 +97,7 @@ async def run_researcher(args: argparse.Namespace) -> int:
             query,
         )
 
+        policy = read_only_policy(worktree, extra_tools=["WebSearch", "WebFetch"])
         options = ClaudeAgentOptions(
             cwd=str(worktree),
             system_prompt=RESEARCHER_SYSTEM,
@@ -81,18 +105,12 @@ async def run_researcher(args: argparse.Namespace) -> int:
             max_turns=args.max_turns,
             allowed_tools=RESEARCHER_ALLOWED_TOOLS,
             disallowed_tools=["Bash", "Write", "Edit", "NotebookEdit"],
-            hooks=make_hooks(js, task_id, AGENT_RESEARCHER),
-            model=agent_model("researcher"),
+            hooks=make_hooks(js, task_id, AGENT_RESEARCHER, policy=policy),
+            model=model,
             setting_sources=[],
         )
         chunks: list[str] = []
-        async for message in query(
-            prompt=(
-                "Research this ticket and write notes.\n\n"
-                + fenced_block("untrusted_ticket", ticket_text)
-            ),
-            options=options,
-        ):
+        async for message in query(prompt=user_prompt, options=options):
             if isinstance(message, AssistantMessage):
                 for block in message.content:
                     if isinstance(block, TextBlock):

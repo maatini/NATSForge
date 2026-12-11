@@ -18,7 +18,13 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from agents.harness import agent_model, escape_fence, make_hooks, read_only_policy
+from agents.harness import (
+    agent_model,
+    escape_fence,
+    make_hooks,
+    prompt_hash,
+    read_only_policy,
+)
 from events.schema import AGENT_REVIEWER, SUBJECTS, make_event
 from orchestrator.changeset import changeset_hash, snapshot_changes
 from orchestrator.nats_client import connect_js, publish_event, replay_task_events
@@ -229,19 +235,26 @@ async def run_reviewer(args: argparse.Namespace) -> int:
     worktree = Path(args.worktree).resolve()
     nc, js = await connect_js(args.nats_url)
     task_id = args.task_id
+    model = agent_model("reviewer")
     expected = ""
     try:
+        events = await replay_task_events(js, task_id)
+        expected = changeset_hash(snapshot_changes(worktree))
         await publish_event(
             js,
             make_event(
                 task_id,
                 AGENT_REVIEWER,
                 SUBJECTS["factory.agent.started"],
-                {"role": "reviewer", "worktree": str(worktree), "pid": os.getpid()},
+                {
+                    "role": "reviewer",
+                    "worktree": str(worktree),
+                    "pid": os.getpid(),
+                    "model": model,
+                    "promptHash": prompt_hash(REVIEWER_SYSTEM, expected),
+                },
             ),
         )
-        events = await replay_task_events(js, task_id)
-        expected = changeset_hash(snapshot_changes(worktree))
         gate_hash = _latest_gate_hash(events)
         diff = git_diff(worktree)
         base_payload = {
