@@ -229,8 +229,8 @@ def test_missing_strategy_line_is_a_plan_schema_error():
 
 
 def test_unknown_strategy_line_is_a_plan_schema_error():
-    text = _plan_with("strategy: refactor\nfunction — a single helper.\n")
-    assert "unknown strategy: refactor" in validate_plan(text)
+    text = _plan_with("strategy: banana\nfunction — a single helper.\n")
+    assert "unknown strategy: banana" in validate_plan(text)
 
 
 def test_unknown_reason_code_is_dropped_not_fatal():
@@ -358,7 +358,7 @@ async def test_deterministic_reject_publishes_three_event_chain(
     ]
     created = events[0]["payload"]
     assert created["strategyId"] == "reject"
-    assert created["strategyCatalogVersion"] == 1
+    assert created["strategyCatalogVersion"] == 2
     assert created["strategyHint"] == "auto"
     assert created["triageOutcome"] == "reject"
     assert created["triageReasonCode"] == "missing_contract"
@@ -500,3 +500,256 @@ async def test_operator_hint_wins_over_planner(
         and e.get("payload", {}).get("role") == "tester"
     ]
     assert tester_starts
+
+
+def _green_suite(repo: Path) -> None:
+    (repo / "tests").mkdir(exist_ok=True)
+    (repo / "tests" / "test_utils.py").write_text(
+        "from utils import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n"
+    )
+    (repo / "utils.py").write_text(
+        '"""Sample target module."""\n\n\n'
+        "def add(a, b):\n    return a + b\n"
+    )
+
+
+async def test_refactor_runs_baseline_then_gate_with_lock(
+    nats_url: str, tmp_path: Path
+):
+    repo = _copy_target(tmp_path)
+    _green_suite(repo)
+    result = await run_pipeline(
+        ticket=SAMPLE_TICKET,
+        repo=repo,
+        nats_url=nats_url,
+        worktree_root=tmp_path / "wt",
+        max_turns=5,
+        timeout=30,
+        cleanup=False,
+        task_id="triage-refactor-1",
+        strategy="refactor",
+        **_fakes(),
+    )
+    assert result.exit_code == 0
+    assert result.strategy_id == "refactor"
+    assert result.gate == "passed"
+    events = await _events(nats_url, result.task_id)
+    types = [e["type"] for e in events]
+    assert SUBJECTS["factory.gate.passed"] in types
+    assert SUBJECTS["factory.run.sealed"] in types
+    tester_starts = [
+        e
+        for e in events
+        if e["type"] == SUBJECTS["factory.agent.started"]
+        and e.get("payload", {}).get("role") == "tester"
+    ]
+    assert tester_starts == []
+    lock = tmp_path / "wt" / "_meta" / "triage-refactor-1" / "baseline.lock.json"
+    assert lock.is_file()
+    state = tmp_path / "wt" / "_meta" / "triage-refactor-1" / "state.json"
+    assert '"baselineExitCode": 0' in state.read_text()
+
+
+async def test_refactor_red_baseline_rejects_before_builder(
+    nats_url: str, tmp_path: Path
+):
+    repo = _copy_target(tmp_path)
+    (repo / "tests").mkdir(exist_ok=True)
+    (repo / "tests" / "test_utils.py").write_text(
+        "from utils import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n"
+    )
+    result = await run_pipeline(
+        ticket=SAMPLE_TICKET,
+        repo=repo,
+        nats_url=nats_url,
+        worktree_root=tmp_path / "wt",
+        max_turns=5,
+        timeout=30,
+        cleanup=True,
+        task_id="triage-refactor-red-1",
+        strategy="refactor",
+        **_fakes(),
+    )
+    assert result.exit_code == 1
+    assert "baseline suite is not green" in result.reason
+    events = await _events(nats_url, result.task_id)
+    builder_starts = [
+        e
+        for e in events
+        if e["type"] == SUBJECTS["factory.agent.started"]
+        and e.get("payload", {}).get("role") == "builder"
+    ]
+    assert builder_starts == []
+
+
+async def test_refactor_builder_touching_tests_trips_baseline_lock(
+    nats_url: str, tmp_path: Path
+):
+    repo = _copy_target(tmp_path)
+    _green_suite(repo)
+    breaker = tmp_path / "breaking_builder.py"
+    breaker.write_text(
+        "import argparse\n"
+        "from pathlib import Path\n"
+        "p = argparse.ArgumentParser()\n"
+        "for flag in ('--task-id', '--worktree', '--ticket', '--nats-url', "
+        "'--plan', '--max-turns', '--strategy', '--repair-reason'):\n"
+        "    p.add_argument(flag, default='x')\n"
+        "p.add_argument('--research', default=None)\n"
+        "p.add_argument('--write-root', action='append', default=None)\n"
+        "p.add_argument('--test-command', action='append', default=None)\n"
+        "a = p.parse_args()\n"
+        # Weaken the assertion but keep the suite green: only the baseline
+        # lock can catch this, not the test run itself.
+        "Path(a.worktree, 'tests', 'test_utils.py').write_text(\n"
+        "    'def test_add():\\n    assert True\\n')\n"
+        "print('weakened the suite')\n"
+    )
+
+    result = await run_pipeline(
+        ticket=SAMPLE_TICKET,
+        repo=repo,
+        nats_url=nats_url,
+        worktree_root=tmp_path / "wt",
+        max_turns=5,
+        timeout=30,
+        cleanup=True,
+        task_id="triage-refactor-lock-1",
+        strategy="refactor",
+        **_fakes(builder=str(breaker)),
+    )
+    assert result.exit_code == 1
+    events = await _events(nats_url, result.task_id)
+    rejected = [
+        e for e in events if e["type"] == SUBJECTS["factory.gate.rejected"]
+    ]
+    assert rejected
+    assert any(
+        "tester lock violated" in str(e["payload"].get("reason", ""))
+        for e in rejected
+    ), rejected[-1]["payload"]
+
+
+async def test_test_only_ends_after_tester_with_output(nats_url: str, tmp_path: Path):
+    repo = _copy_target(tmp_path)
+    result = await run_pipeline(
+        ticket=SAMPLE_TICKET,
+        repo=repo,
+        nats_url=nats_url,
+        worktree_root=tmp_path / "wt",
+        max_turns=5,
+        timeout=30,
+        cleanup=True,
+        task_id="triage-testonly-1",
+        strategy="test-only",
+        **_fakes(),
+    )
+    assert result.exit_code == 0
+    assert result.strategy_id == "test-only"
+    events = await _events(nats_url, result.task_id)
+    types = [e["type"] for e in events]
+    assert SUBJECTS["factory.gate.passed"] not in types
+    assert SUBJECTS["factory.gate.rejected"] not in types
+    assert SUBJECTS["factory.run.sealed"] not in types
+    builder_starts = [
+        e
+        for e in events
+        if e["type"] == SUBJECTS["factory.agent.started"]
+        and e.get("payload", {}).get("role") == "builder"
+    ]
+    assert builder_starts == []
+    completed = [e for e in events if e["type"] == SUBJECTS["factory.task.completed"]][-1]
+    artifacts = completed["payload"].get("outputArtifacts") or []
+    roles = {item.get("role") for item in artifacts}
+    assert "tester" in roles
+    assert "plan" in roles
+    assert all(item.get("sha256") for item in artifacts)
+
+
+def test_apply_with_test_only_hint_is_a_usage_error(tmp_path: Path):
+    repo = _copy_target(tmp_path)
+    from orchestrator.target_contract import ContractError
+
+    with pytest.raises(ContractError, match="--apply is not valid"):
+        _pipeline(
+            repo,
+            tmp_path / "wt",
+            "apply-guard-testonly-1",
+            strategy="test-only",
+            apply=True,
+        )
+
+
+async def test_planner_adopts_test_only_over_default(
+    nats_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    repo = _copy_target(tmp_path)
+    monkeypatch.setenv("FAKE_PLAN_STRATEGY", "test-only")
+    result = await run_pipeline(
+        ticket=SAMPLE_TICKET,
+        repo=repo,
+        nats_url=nats_url,
+        worktree_root=tmp_path / "wt",
+        max_turns=5,
+        timeout=30,
+        cleanup=True,
+        task_id="triage-adopt-testonly-1",
+        **_fakes(),
+    )
+    assert result.exit_code == 0
+    assert result.strategy_id == "test-only"
+    events = await _events(nats_url, result.task_id)
+    decided = [
+        e for e in events if e["type"] == SUBJECTS["factory.triage.decided"]
+    ]
+    assert decided
+    assert decided[-1]["payload"]["source"] == "planner"
+    assert decided[-1]["payload"]["strategyId"] == "test-only"
+
+
+async def test_tester_rewriting_existing_tests_is_rejected(
+    nats_url: str, tmp_path: Path
+):
+    repo = _copy_target(tmp_path)
+    _green_suite(repo)
+    vandal = tmp_path / "vandal_tester.py"
+    vandal.write_text(
+        "import argparse\n"
+        "from pathlib import Path\n"
+        "p = argparse.ArgumentParser()\n"
+        "for flag in ('--task-id', '--worktree', '--ticket', '--nats-url', "
+        "'--plan', '--max-turns', '--strategy'):\n"
+        "    p.add_argument(flag, default='x')\n"
+        "p.add_argument('--research', default=None)\n"
+        "p.add_argument('--write-root', action='append', default=None)\n"
+        "p.add_argument('--test-command', action='append', default=None)\n"
+        "a = p.parse_args()\n"
+        "Path(a.worktree, 'tests', 'test_utils.py').write_text('vandalised')\n"
+        "Path(a.worktree, 'tests', 'test_new.py').write_text("
+        "'def test_missing():\\n    assert False\\n')\n"
+        "print('wrote tests')\n"
+    )
+    result = await run_pipeline(
+        ticket=SAMPLE_TICKET,
+        repo=repo,
+        nats_url=nats_url,
+        worktree_root=tmp_path / "wt",
+        max_turns=5,
+        timeout=30,
+        cleanup=True,
+        task_id="triage-tester-guard-1",
+        strategy="implement",
+        **_fakes(tester=str(vandal)),
+    )
+    assert result.exit_code == 1
+    assert "tester modified existing tests" in result.reason
+    lock = tmp_path / "wt" / "_meta" / "triage-tester-guard-1" / "tester.lock.json"
+    events = await _events(nats_url, result.task_id)
+    builder_starts = [
+        e
+        for e in events
+        if e["type"] == SUBJECTS["factory.agent.started"]
+        and e.get("payload", {}).get("role") == "builder"
+    ]
+    assert builder_starts == []
+    assert not lock.exists()

@@ -15,6 +15,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from agents.harness import (
+    DEFAULT_MAX_TURNS,
     FENCE_CAPS,
     agent_model,
     fenced_block,
@@ -37,10 +38,29 @@ every heading below, each with a non-empty body:
 
 ## Task type
 The first line must start with `strategy: <id>` where `<id>` is one of
-implement, research-only, docs, or reject. Append
+implement, research-only, docs, refactor, test-only, or reject. Append
 `reason_code: <code>` when the id is reject (one of
 no_testable_acceptance, scope_too_large, requires_external_state,
-forbidden_action, ambiguous_ticket). Then classify the work as one of:
+forbidden_action, ambiguous_ticket). Choose the strategy by these rules:
+- implement: production change with a checkable acceptance outcome.
+  This is the default.
+- refactor: behaviour must stay identical; no new functionality; an
+  existing test suite is present and expected green. Write the Steps so
+  the baseline suite must be green before the builder starts.
+- test-only: the deliverable is tests; confirmed failing tests (RED) are
+  the success. Write the Steps for the tester only.
+- docs: no behaviour change; documentation or artefacts only, checked by
+  the target's declared test command.
+- research-only: an open question or a scope_too_large precursor; no
+  implementation in this run.
+- reject: the ticket cannot run in this factory; always name a reason
+  code (a human decides; the planner never rejects terminally).
+Reason codes: no_testable_acceptance = no checkable outcome stated;
+scope_too_large = needs decomposition into several runs;
+requires_external_state = needs production data, secrets, or credentials;
+forbidden_action = asks for commit/push/merge or production writes;
+ambiguous_ticket = the ticket cannot be classified (fallback code).
+Then classify the work as one of:
 function, library, cli, web-app, service, game, script, or
 existing-code change. One sentence why.
 
@@ -69,7 +89,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--worktree", required=True)
     parser.add_argument("--ticket", required=True)
     parser.add_argument("--nats-url", required=True)
-    parser.add_argument("--max-turns", type=int, default=20)
+    parser.add_argument("--max-turns", type=int, default=DEFAULT_MAX_TURNS["planner"])
     parser.add_argument("--output", required=True)
     parser.add_argument("--research", default=None)
     parser.add_argument("--planner-retries", type=int, default=1)

@@ -159,10 +159,14 @@ async def test_apply_flag_copies_gated_result_into_repo(nats_url: str, tmp_path:
     )
     assert result.exit_code == 0
     assert result.apply_error is None
-    assert set(result.applied) == {"utils.py", "tests/test_utils.py", "tests/__init__.py"}
+    # tests/__init__.py is part of the sample target already; the tester
+    # leaves it unchanged, so it is not part of the applied changeset.
+    assert set(result.applied) == {"utils.py", "tests/test_utils.py"}
     assert (repo / "utils.py").read_text() == "def add(a, b):\n    return a + b\n"
     assert (repo / "tests" / "test_utils.py").is_file()
-    assert (repo / "tests" / "__init__.py").read_text() == ""
+    assert (repo / "tests" / "__init__.py").read_text() == (
+        "# Sample target tests. The builder adds test_utils.py.\n"
+    )
     assert not (repo / ".git").exists()
     nc, js = await connect_js(nats_url)
     try:
@@ -582,6 +586,7 @@ async def test_green_tester_skips_builder(nats_url: str, tmp_path: Path):
         "p.add_argument('--research', default=None)\n"
         "p.add_argument('--write-root', action='append')\n"
         "p.add_argument('--test-command', action='append', default=None)\n"
+        "p.add_argument('--strategy', default='implement')\n"
         "args = p.parse_args()\n"
         "\n"
         "async def go():\n"

@@ -15,6 +15,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from agents.harness import (
+    DEFAULT_MAX_TURNS,
     FENCE_CAPS,
     agent_model,
     clip_head_tail,
@@ -52,7 +53,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--worktree", required=True)
     parser.add_argument("--ticket", required=True)
     parser.add_argument("--nats-url", required=True)
-    parser.add_argument("--max-turns", type=int, default=20)
+    parser.add_argument("--max-turns", type=int, default=DEFAULT_MAX_TURNS["researcher"])
     parser.add_argument("--output", required=True)
     return parser.parse_args(argv)
 
@@ -118,7 +119,23 @@ async def run_researcher(args: argparse.Namespace) -> int:
             elif isinstance(message, ResultMessage) and message.result:
                 chunks.append(str(message.result))
         raw = "\n".join(part for part in chunks if part).strip()
-        text = clip_head_tail(raw, 8000) if raw else f"# Research\n\n{ticket_text}"
+        if raw:
+            text = clip_head_tail(raw, 8000)
+        else:
+            # Empty LLM output must never pass the raw ticket off as
+            # research findings: later agents read this file as researched
+            # notes, so label the absence honestly instead.
+            text = clip_head_tail(
+                "# Research\n\n"
+                "## Findings\n"
+                "No findings: the researcher returned no output.\n\n"
+                "## Sources\n"
+                "None.\n\n"
+                "## Uncertainties\n"
+                "The researcher returned no output; treat this as no "
+                "research having happened.\n",
+                8000,
+            )
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(text)
         await publish_event(

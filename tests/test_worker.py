@@ -146,6 +146,21 @@ def test_parse_command_accepts_strategy_and_forwards_it(tmp_path: Path):
     assert argv[argv.index("--strategy") + 1] == "docs"
 
 
+def test_parse_command_accepts_v2_strategies_and_forwards_them(tmp_path: Path):
+    worktree = _worktree(tmp_path)
+    ticket = _ticket(worktree)
+    for strategy_id in ("refactor", "test-only"):
+        event = _command_event(
+            f"task-{strategy_id}", ticket, strategy=strategy_id
+        )
+        spec = parse_command(
+            event, factory_root=FACTORY_ROOT, worktree_root=worktree
+        )
+        assert spec.strategy == strategy_id
+        argv = command_argv(spec, worktree_root=worktree)
+        assert argv[argv.index("--strategy") + 1] == strategy_id
+
+
 def test_parse_command_rejects_unknown_strategy(tmp_path: Path):
     worktree = _worktree(tmp_path)
     ticket = _ticket(worktree)

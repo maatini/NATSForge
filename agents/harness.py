@@ -361,6 +361,19 @@ def agent_model(role: str) -> str | None:
     return os.environ.get(role_key) or os.environ.get("FACTORY_MODEL") or None
 
 
+# Per-role max_turns defaults: the web researcher needs more turns to fetch
+# and synthesise, the reviewer decides from a bounded diff/events prompt.
+# The builder is operator-controlled (--max-turns, default 20) and is not
+# pinned here. The pipeline passes these values explicitly per stage, so
+# the argparse defaults in the agents mirror them for direct invocations.
+DEFAULT_MAX_TURNS: dict[str, int] = {
+    "researcher": 30,
+    "planner": 20,
+    "tester": 20,
+    "reviewer": 12,
+}
+
+
 def make_hooks(
     js,
     task_id: str,

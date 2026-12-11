@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
+from agents.harness import DEFAULT_MAX_TURNS
 from agents.plan_schema import (
     format_plan_schema_reason,
     strategy_line,
@@ -47,6 +48,7 @@ from orchestrator.apply import (
 )
 from orchestrator.changeset import (
     changeset_hash,
+    freeze_paths,
     lock_after_tester,
     snapshot_baseline,
     snapshot_changes,
@@ -123,6 +125,7 @@ class PipelineState:
     triage_outcome: str = ""
     triage_reason_code: str = ""
     triage_reason: str = ""
+    baseline_exit_code: int | None = None
     output_artifacts: tuple[dict[str, Any], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
@@ -147,6 +150,7 @@ class PipelineState:
             "triageOutcome": self.triage_outcome,
             "triageReasonCode": self.triage_reason_code,
             "triageReason": self.triage_reason,
+            "baselineExitCode": self.baseline_exit_code,
             "outputArtifacts": [dict(item) for item in self.output_artifacts],
         }
 
@@ -176,6 +180,11 @@ class PipelineState:
             isinstance(item, dict) for item in raw_artifacts
         ):
             raise StateError("pipeline state 'outputArtifacts' must be a list of objects")
+        baseline_code = data.get("baselineExitCode")
+        if baseline_code is not None and (
+            isinstance(baseline_code, bool) or not isinstance(baseline_code, int)
+        ):
+            raise StateError("pipeline state 'baselineExitCode' must be an integer or null")
         return cls(
             task_id=task_id,
             stage=stage,
@@ -197,6 +206,7 @@ class PipelineState:
             triage_outcome=_text(data, "triageOutcome"),
             triage_reason_code=_text(data, "triageReasonCode"),
             triage_reason=_text(data, "triageReason"),
+            baseline_exit_code=baseline_code,
             output_artifacts=tuple(dict(item) for item in raw_artifacts),
         )
 
@@ -292,6 +302,7 @@ class PipelinePaths:
     plan: Path
     research: Path
     lock: Path
+    baseline_lock: Path
     outputs: Path
     baseline: Path
     state: Path
@@ -305,6 +316,7 @@ class PipelinePaths:
             plan=sidecar / "plan.md",
             research=sidecar / "research.md",
             lock=sidecar / "tester.lock.json",
+            baseline_lock=sidecar / "baseline.lock.json",
             outputs=sidecar / "outputs",
             baseline=sidecar / "baseline.json",
             state=sidecar / STATE_FILE,
@@ -943,8 +955,6 @@ class Pipeline:
             str(self.worktree),
             "--nats-url",
             self.nats_url,
-            "--max-turns",
-            str(self.max_turns),
         ]
 
     # -- stage helpers -----------------------------------------------------
@@ -1047,6 +1057,8 @@ class Pipeline:
                 return True
             return True
         cmd = _command(self.researcher) + self.common + [
+            "--max-turns",
+            str(DEFAULT_MAX_TURNS["researcher"]),
             "--ticket",
             str(self.ticket),
             "--output",
@@ -1071,6 +1083,8 @@ class Pipeline:
 
     async def _plan(self) -> bool:
         cmd = _command(self.planner) + self.common + [
+            "--max-turns",
+            str(DEFAULT_MAX_TURNS["planner"]),
             "--ticket",
             str(self.ticket),
             "--output",
@@ -1127,6 +1141,31 @@ class Pipeline:
                     "chars": len(text),
                 }
             )
+        if self.state.strategy_id == "test-only":
+            # The tester changeset and its lock are the deliverable of this
+            # strategy: record file + digest per entry and the lock file.
+            entries = snapshot_changes(self.worktree_path)
+            for entry in entries:
+                artifacts.append(
+                    {
+                        "role": "tester",
+                        "path": entry.path,
+                        "sha256": entry.digest,
+                        "chars": 0,
+                        "action": entry.action,
+                    }
+                )
+            lock_path = self._paths().lock
+            if lock_path.is_file():
+                text = lock_path.read_text(encoding="utf-8")
+                artifacts.append(
+                    {
+                        "role": "tester-lock",
+                        "path": str(lock_path),
+                        "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                        "chars": len(text),
+                    }
+                )
         self.state.output_artifacts = tuple(artifacts)
 
     async def _confirm_strategy(self, plan_text: str) -> None:
@@ -1163,8 +1202,14 @@ class Pipeline:
             )
             return
 
-        if planner_id in ("docs", "research-only") and not explicit_hint and current == "implement":
-            self.apply = False
+        if (
+            planner_id in ("docs", "refactor", "research-only", "test-only")
+            and not explicit_hint
+            and current == "implement"
+        ):
+            if planner_id in ("research-only", "test-only"):
+                # Output terminals never apply.
+                self.apply = False
             self.state.strategy_id = planner_id
             self.state.strategy_source = "planner"
             self.strategy = get_strategy(planner_id)
@@ -1190,12 +1235,20 @@ class Pipeline:
 
     async def _test(self) -> bool:
         contract = self.contract
+        # Existing files under the write roots are the test asset: snapshot
+        # their digests before the tester runs so a tester that rewrites or
+        # deletes them is rejected here instead of locking the damage in.
+        existing_before = freeze_paths(self.worktree_path, contract.write_roots)
         cmd = (
             _command(self.tester)
             + self.common
             + tester_cli_flags(contract)
             + test_command_flags(contract)
             + [
+                "--max-turns",
+                str(DEFAULT_MAX_TURNS["tester"]),
+                "--strategy",
+                self.state.strategy_id,
                 "--ticket",
                 str(self.ticket),
                 "--plan",
@@ -1220,6 +1273,11 @@ class Pipeline:
         ):
             await self._reject("tester did not leave failing tests")
             return False
+        existing_after = freeze_paths(self.worktree_path, contract.write_roots)
+        for path in sorted(existing_before):
+            if existing_after.get(path) != existing_before[path]:
+                await self._reject(f"tester modified existing tests: {path}")
+                return False
         await self._publish_changeset("tester")
         lock = lock_after_tester(
             self.worktree_path,
@@ -1230,12 +1288,57 @@ class Pipeline:
             json.dumps(lock, sort_keys=True, indent=2) + "\n",
             encoding="utf-8",
         )
+        if self.state.strategy_id == "test-only":
+            # Confirmed RED is the deliverable: collect the tester changeset
+            # and lock digests as output artifacts, then end as output.
+            self._collect_output_artifacts()
         return True
 
     async def _build_gate(self) -> bool:
         contract = self.contract
         strategy = get_strategy(self.state.strategy_id)
         contract_mode = strategy.gate_mode == "contract"
+        baseline_mode = strategy.gate_mode == "baseline"
+        lock_path: Path | None = None
+        if baseline_mode:
+            # Refactor protects the existing suite instead of a tester RED:
+            # the frozen command must be green on the pristine tree before
+            # the builder starts, and the suite files under the write roots
+            # are frozen so the builder cannot weaken them afterwards.
+            if self.state.baseline_exit_code is None:
+                exit_code, output = run_command(
+                    self.worktree_path,
+                    contract.command,
+                    timeout=self.timeout,
+                )
+                tests_ok = is_green(exit_code, contract.green_exit_codes)
+                if exit_code == 5 and any(
+                    "pytest" in part for part in contract.command
+                ):
+                    tests_ok = False
+                self.state.baseline_exit_code = exit_code
+                self.state.save(self._paths().state)
+                if not tests_ok:
+                    await self._reject(
+                        f"baseline suite is not green: {output[-2000:]}"
+                    )
+                    return False
+            if "." in contract.write_roots:
+                # A whole-tree lock would freeze the product code too; the
+                # reviewer checklist is the only guard in this case.
+                print(
+                    "refactor baseline lock skipped: write_roots=['.']",
+                    file=sys.stderr,
+                )
+            else:
+                baseline_lock = freeze_paths(
+                    self.worktree_path, contract.write_roots
+                )
+                self._paths().baseline_lock.write_text(
+                    json.dumps(baseline_lock, sort_keys=True, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+                lock_path = self._paths().baseline_lock
         while True:
             cmd = (
                 _command(self.builder)
@@ -1243,6 +1346,10 @@ class Pipeline:
                 + tester_cli_flags(contract)
                 + test_command_flags(contract)
                 + [
+                    "--max-turns",
+                    str(self.max_turns),
+                    "--strategy",
+                    self.state.strategy_id,
                     "--ticket",
                     str(self.ticket),
                     "--plan",
@@ -1292,9 +1399,14 @@ class Pipeline:
                 str(self._paths().outputs),
             ]
             if not contract_mode:
-                # tester-red mode: the verifier enforces the tester lock.
-                # contract mode (docs): no lock file, no lock check.
-                v_cmd += ["--tester-lock", str(self._paths().lock)]
+                if baseline_mode:
+                    # The verifier enforces the baseline lock with the same
+                    # --tester-lock contract; no lock when write_roots=['.'].
+                    if lock_path is not None:
+                        v_cmd += ["--tester-lock", str(lock_path)]
+                else:
+                    # tester-red mode: the verifier enforces the tester lock.
+                    v_cmd += ["--tester-lock", str(self._paths().lock)]
             v_code, v_out, v_timeout = await _run_process(
                 v_cmd, self.timeout, self.env, "verifier"
             )
@@ -1363,6 +1475,8 @@ class Pipeline:
         if self.state.gate != "passed":
             return True
         cmd = _command(self.reviewer) + self.common + [
+            "--max-turns",
+            str(DEFAULT_MAX_TURNS["reviewer"]),
             "--output-dir",
             str(self._paths().outputs),
         ]

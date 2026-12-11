@@ -30,6 +30,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--ticket", required=True)
     parser.add_argument("--nats-url", required=True)
     parser.add_argument("--max-turns", type=int, default=20)
+    parser.add_argument("--strategy", default="implement")
     parser.add_argument("--plan", required=True)
     parser.add_argument("--research", default=None)
     parser.add_argument("--repair-reason", default=None)

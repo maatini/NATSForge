@@ -330,8 +330,24 @@ Jedes Event ist JSON. Das Feld `type` ist identisch mit dem NATS-Subject.
 | `--task-id` | Vorab vergebene Task-ID (die Monitor-UI kennt sie schon vor dem Start) |
 | `--worktree-root` | Ablage der Worktrees. Default `$FACTORY_WORKTREE_ROOT` bzw. `.factory-worktrees/` |
 | `--max-repairs` | Extra Builder+Gate nach Gate-Reject. Default `2` bzw. `FACTORY_MAX_REPAIRS` |
+| `--strategy` | Operator-Hinweis: `auto` (Default) oder eine Katalog-ID (`implement`, `docs`, `research-only`, `refactor`, `test-only`). Der Planner darf ohne Hinweis `docs`, `research-only`, `refactor` oder `test-only` über einem `implement`-Default adoptieren; ein expliziter Hint gewinnt immer. `reject` ist kein Operator-Wert. |
 
-Exit-Code `0` nur wenn das letzte Gate `passed` ist, `factory.review.passed` existiert **und** ein etwaiges `--apply` ohne Fehler durchlief. `unavailable`, Reject, `needs_human`, Timeout, Crash und ein schon grüner Tester enden mit `1` und `Merge allowed: no`. Exit-Code `2` bedeutet: Vertragsfehler vor dem Start (ungültige `factory.toml`, Stack-Marker ohne Vertrag, fehlende Gate-Binary) — der Lauf startet gar nicht erst.
+### Strategiekatalog (v2)
+
+Der geschlossene Katalog in `orchestrator/strategies.py` (`CATALOG_VERSION = 2`) legt Stages, Gate-Modus und Terminal fest. Die deterministische Triage (Schicht 1) schlägt nie `docs`, `research-only`, `refactor` oder `test-only` vor — diese kommen nur per `--strategy`-Hint oder Planner-Adoption (Schicht 2). Ein Planner-`reject` wird zu `needs_human`; das LLM rejects nie selbst terminal.
+
+| Strategie | Stages | Gate | Terminal | `--apply` |
+| --- | --- | --- | --- | --- |
+| `implement` | Research (?), Plan, Test, Build+Gate, Review, Sealed | Tester-RED + Tester-Lock | `merge` | erlaubt |
+| `docs` | Research (?), Plan, Build+Gate, Review, Sealed | Contract-Befehl grün, kein Lock | `merge` | erlaubt |
+| `refactor` | Research (?), Plan, Build+Gate, Review, Sealed | Baseline: Bestandssuite grün vor dem Builder + Baseline-Lock (`baseline.lock.json`) | `merge` | erlaubt |
+| `research-only` | Research (?), Plan | keins | `output` | verboten |
+| `test-only` | Research (?), Plan, Test | keins — bestätigtes RED ist der Erfolg | `output` | verboten |
+| `reject` | — | — | `reject` | verboten |
+
+Bei `refactor` ohne Lock-Schutz (`write_roots` auf `"."` gesetzt, was den ganzen Baum einfrieren würde) fehlt der Baseline-Lock; dann schützt nur die Reviewer-Checkliste. Mit `--apply` für `research-only`/`test-only` endet der Start mit Exit `2`. Wegen des Katalog-Bumps auf v2 fallen v1-Checkpoints fail-closed (`StateError` beim Resume) — betroffene Läufe müssen neu gestartet werden.
+
+Exit-Code `0` nur wenn das letzte Gate `passed` ist, `factory.review.passed` existiert **und** ein etwaiges `--apply` ohne Fehler durchlief. `output`-Strategien (`research-only`, `test-only`) enden erfolgreich mit `0`, ohne Merge-Versprechen (`Merge allowed: no`). `unavailable`, Reject, `needs_human`, Timeout, Crash und ein schon grüner Tester enden mit `1` und `Merge allowed: no`. Exit-Code `2` bedeutet: Vertragsfehler vor dem Start (ungültige `factory.toml`, Stack-Marker ohne Vertrag, fehlende Gate-Binary) — der Lauf startet gar nicht erst.
 
 </details>
 

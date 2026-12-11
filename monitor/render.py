@@ -31,6 +31,11 @@ from monitor.flow import (
     shrink_in_text,
 )
 from monitor.status import STALE_AFTER_S
+from monitor.strategies import (
+    strategy_allows_apply,
+    strategy_output_terminal,
+    strategy_roles,
+)
 
 _ROLE_LABEL = {
     "researcher": "Researcher",
@@ -712,6 +717,10 @@ def _completion_detail(flow: Flow) -> str:
         verdict = "waiting for a human decision"
     else:
         verdict = "merge allowed" if outcome.merge_allowed else "merge blocked"
+    if _output_terminal(flow):
+        # An output terminal promises no merge; naming it "blocked" would
+        # read as a failure even when the run succeeded.
+        verdict = "output published"
     reason_lines = outcome.reason.splitlines() or [outcome.reason]
     lines = [
         f"gate {outcome.gate} · review {outcome.review} · {verdict}",
@@ -747,7 +756,11 @@ def _completion_detail(flow: Flow) -> str:
         lines.extend(f"  {line}" for line in _stage_detail_lines(detail))
 
     skipped: list[str] = []
-    for role in ROLE_ORDER:
+    catalog_roles = strategy_roles(flow.context.strategy_id or "")
+    # Strategy runs only name stages the strategy actually has; legacy
+    # runs (and unknown ids) keep the full ROLE_ORDER scan.
+    expected_roles = catalog_roles if catalog_roles is not None else ROLE_ORDER
+    for role in expected_roles:
         if role == "researcher":
             continue  # optional stage; absence says nothing about the run
         role_runs = [run for number, run in numbered if run.role == role]
@@ -767,6 +780,20 @@ _STEP_DONE = {"ok", "passed", "approved"}
 _STEP_FAIL = {"failed", "timeout", "rejected", "invalid", "cancelled"}
 
 
+def _output_terminal(flow: Flow) -> bool:
+    """True when the run reached its strategy's output terminal.
+
+    A completed run of an ``output``-terminal strategy without a triage
+    outcome (research-only, test-only): the output is the result and no
+    merge is promised.
+    """
+    return (
+        strategy_output_terminal(flow.context.strategy_id or "")
+        and flow.outcome.completed
+        and not (flow.outcome.triage_outcome or flow.context.triage_outcome)
+    )
+
+
 def _step_state(status: str) -> tuple[str, str]:
     """(symbol, tone) for one pipeline step."""
     value = str(status or "").lower()
@@ -783,17 +810,8 @@ def _step_state(status: str) -> tuple[str, str]:
     return "○", "muted"
 
 
-# Strategy stepper roles (spec §3/§9): ``build_gate`` covers
-# builder+gate in the monitor vocabulary. ``research-only`` shows
-# Researcher + Planner (no Apply); ``docs`` drops the Tester; ``reject``
-# shows a single Triage step. ``implement`` keeps the full list, with the
-# Researcher shown only when a card exists (today's behaviour).
-_STRATEGY_STEP_ROLES: dict[str, tuple[str, ...]] = {
-    "implement": ("researcher", "planner", "tester", "builder", "gate", "reviewer"),
-    "research-only": ("researcher", "planner"),
-    "docs": ("researcher", "planner", "builder", "gate", "reviewer"),
-    "reject": (),
-}
+# Stepper roles derive from the strategy catalog stages.
+_FULL_STEP_ROLES = ("researcher", "planner", "tester", "builder", "gate", "reviewer")
 
 
 def _stepper(flow: Flow, cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -839,11 +857,12 @@ def _stepper(flow: Flow, cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
         add("Triage", by_role.get("triage"), triage_status)
         return steps
 
-    if strategy_id in _STRATEGY_STEP_ROLES:
-        role_order = _STRATEGY_STEP_ROLES[strategy_id]
-        allow_apply = strategy_id in {"implement", "docs"}
+    roles = strategy_roles(strategy_id or "")
+    if roles is not None and strategy_id != "implement":
+        role_order = roles
+        allow_apply = strategy_allows_apply(strategy_id or "")
     else:
-        role_order = ("researcher", "planner", "tester", "builder", "gate", "reviewer")
+        role_order = _FULL_STEP_ROLES
         allow_apply = True
     for role in role_order:
         card = by_role.get(role)
@@ -897,12 +916,10 @@ def _flow_progress(
     elif awaiting:
         current_label = "Human decision"
     elif settled:
-        # research-only output terminal reads Done (spec §6), like the
-        # status.py progress twin; a rejected triage stays fail.
-        if (
-            flow.context.strategy_id == "research-only"
-            and not (flow.outcome.triage_outcome or flow.context.triage_outcome)
-        ):
+        # Output-terminal strategies (research-only, test-only) read Done
+        # (spec §6), like the status.py progress twin; a rejected triage
+        # stays fail.
+        if _output_terminal(flow):
             current_label = "Done"
         else:
             current_label = "Done" if flow.outcome.merge_allowed else "Finished"
@@ -938,12 +955,7 @@ def _flow_progress(
         "current_label": current_label,
         "stage": current_label.lower(),
         "tone": "ok"
-        if flow.outcome.merge_allowed
-        or (
-            settled
-            and flow.context.strategy_id == "research-only"
-            and not (flow.outcome.triage_outcome or flow.context.triage_outcome)
-        )
+        if flow.outcome.merge_allowed or _output_terminal(flow)
         else ("fail" if settled else "run"),
         "elapsed_s": None,
         "elapsed": elapsed,
@@ -1082,14 +1094,7 @@ def flow_view(flow: Flow, *, now: datetime | None = None) -> dict[str, Any]:
         "merge_allowed": flow.outcome.merge_allowed,
         "merge_label": "YES" if flow.outcome.merge_allowed else "NO",
         "tone": "ok"
-        if (
-            flow.outcome.merge_allowed
-            or (
-                flow.context.strategy_id == "research-only"
-                and flow.outcome.completed
-                and not (flow.outcome.triage_outcome or context.triage_outcome)
-            )
-        )
+        if flow.outcome.merge_allowed or _output_terminal(flow)
         else ("fail" if flow.outcome.completed else "run"),
         "completed": flow.outcome.completed,
         "cancelled": flow.outcome.cancelled,

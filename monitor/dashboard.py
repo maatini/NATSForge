@@ -98,8 +98,9 @@ def task_status(task: TaskSummary) -> str:
     # Triage reject is a failure even though no gate ever ran (spec §6).
     if task.triage_outcome == "reject":
         return "failed"
-    # research-only reaches its output terminal successfully (spec §6):
-    # completed with no triage outcome reads done, not failed.
+    # Output-terminal strategies (research-only, test-only) succeed without
+    # a merge (spec §6): completed with no triage outcome reads done,
+    # not failed.
     if task.output_terminal:
         return "done"
     if task.merge_allowed:

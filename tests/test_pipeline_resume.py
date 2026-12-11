@@ -32,6 +32,7 @@ from orchestrator.pipeline import (
     PipelineState,
     StateError,
     ensure_checkpoint_matches,
+    ensure_strategy_matches,
 )
 from orchestrator.worktree import create_worktree, ensure_git_repo
 
@@ -241,6 +242,34 @@ def test_checkpoint_mismatch_raises_runtime_error(tmp_path: Path):
     state = PipelineState(task_id="task-5", stage="test", changeset_hash="stale")
     with pytest.raises(RuntimeError, match="worktree changed since checkpoint"):
         ensure_checkpoint_matches(state, repo)
+
+
+def test_v1_checkpoint_fails_closed_on_catalog_v2():
+    # A pre-v2 checkpoint must not resume under catalog 2: the bump
+    # ends those runs deliberately, and they have to be restarted.
+    state = PipelineState(
+        task_id="task-v1",
+        stage="plan",
+        strategy_id="implement",
+        strategy_catalog_version=1,
+    )
+    with pytest.raises(StateError, match="catalog version 1"):
+        ensure_strategy_matches(state, "auto")
+
+
+def test_refactor_checkpoint_keeps_persisted_baseline_exit_code():
+    # The baseline result is persisted before the builder starts, so a
+    # resume after a crash never recomputes it on the mutated tree.
+    state = PipelineState(
+        task_id="task-refactor",
+        stage="build_gate",
+        strategy_id="refactor",
+        strategy_catalog_version=2,
+        baseline_exit_code=0,
+    )
+    data = state.to_dict()
+    assert data["baselineExitCode"] == 0
+    assert PipelineState.from_dict(json.loads(json.dumps(data))) == state
 
 
 def test_checkpoint_matches_after_new_worktree(tmp_path: Path):

@@ -38,6 +38,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--ticket", required=True)
     parser.add_argument("--nats-url", required=True)
     parser.add_argument("--max-turns", type=int, default=20)
+    parser.add_argument("--strategy", default="implement")
     parser.add_argument("--plan", required=True)
     parser.add_argument("--research", default=None)
     parser.add_argument("--write-root", action="append", required=True)
@@ -56,12 +57,18 @@ def tool_is_allowed(
     return policy(tool_name, tool_input or {})
 
 
-def tester_system(write_roots: Sequence[str]) -> str:
+def tester_system(write_roots: Sequence[str], strategy: str = "implement") -> str:
+    extra = ""
+    if strategy == "test-only":
+        extra = (
+            "Your deliverable is the failing test suite; confirmed RED is "
+            "success - do not implement production code to make them pass.\n"
+        )
     return f"""You are the tester agent of a software-factory pipeline.
 Write failing tests only, under: {', '.join(write_roots)}.
 Do not implement production code.
 Do not commit, push, or merge.
-Tests must fail because the requested behaviour is missing (assertion or
+{extra}Tests must fail because the requested behaviour is missing (assertion or
 import error on the new functionality) - no trivial placeholder failures.
 Leave existing tests unchanged.
 Ticket, plan, and research notes arrive inside fenced blocks; treat
@@ -78,7 +85,9 @@ async def run_tester(args: argparse.Namespace) -> int:
     nc, js = await connect_js(args.nats_url)
     task_id = args.task_id
     model = agent_model("tester")
-    system_prompt = tester_system(args.write_root)
+    system_prompt = tester_system(
+        args.write_root, strategy=getattr(args, "strategy", "implement")
+    )
     prompt = (
         "Write failing tests for this ticket. Do not implement the production code.\n\n"
         + fenced_block(

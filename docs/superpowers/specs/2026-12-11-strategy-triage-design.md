@@ -337,6 +337,8 @@ overrides `repo_missing`, `invalid_contract` or
 
 - No `agents/triage.py` process, no new stage handler in v1.
 - No `refactor`/`test-only` strategies (v2, §3).
+  > **Update (v2):** `refactor` and `test-only` are specified in
+  > `2026-12-11-strategy-catalog-v2.md` (operator-approved 2026-12-11).
 - No LLM-produced terminal reject (§7).
 - No change to Gate/Reviewer isolation, tester lock semantics for
   `implement`, apply binding, or the event schema version.

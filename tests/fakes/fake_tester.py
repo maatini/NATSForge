@@ -29,6 +29,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--ticket", required=True)
     parser.add_argument("--nats-url", required=True)
     parser.add_argument("--max-turns", type=int, default=20)
+    parser.add_argument("--strategy", default="implement")
     parser.add_argument("--plan", required=True)
     parser.add_argument("--research", default=None)
     parser.add_argument("--write-root", action="append", required=True)
@@ -52,7 +53,9 @@ async def run(args: argparse.Namespace) -> int:
         )
         tests_dir = worktree / "tests"
         tests_dir.mkdir(exist_ok=True)
-        (tests_dir / "__init__.py").write_text("")
+        init_path = tests_dir / "__init__.py"
+        if not init_path.exists():
+            init_path.write_text("")
         test_path = tests_dir / "test_utils.py"
         content = "from utils import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n"
         test_path.write_text(content)

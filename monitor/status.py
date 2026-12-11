@@ -8,18 +8,13 @@ from pathlib import Path
 from typing import Any
 
 from monitor.flow import format_duration, format_relative, parse_timestamp
+from monitor.strategies import (
+    strategy_includes_researcher,
+    strategy_output_terminal,
+    strategy_roles,
+)
 
 _ROLE_ORDER = ("planner", "tester", "builder", "gate", "reviewer")
-
-# Strategy stage lists mapped to monitor roles (spec §3/§9). ``build_gate``
-# covers tester+builder+gate in the monitor vocabulary, so the role lists
-# below spell those out; unknown or legacy strategies keep the full list.
-_STRATEGY_ROLES: dict[str, tuple[str, ...]] = {
-    "implement": ("planner", "tester", "builder", "gate", "reviewer"),
-    "research-only": ("researcher", "planner"),
-    "docs": ("planner", "builder", "gate", "reviewer"),
-    "reject": (),
-}
 
 
 # No event for this long while a stage owns the run: the agent is probably
@@ -85,9 +80,10 @@ class TaskSummary:
 
     @property
     def output_terminal(self) -> bool:
-        """research-only reached its output terminal (no merge promise)."""
+        """Output terminal reached (no merge promise): completed run whose
+        strategy ends in ``output`` and which was never triaged away."""
         return (
-            self.strategy_id == "research-only"
+            strategy_output_terminal(self.strategy_id)
             and self.completed
             and not self.triage_outcome
         )
@@ -260,14 +256,14 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:
         stage = "queued"
 
     # Strategy-derived role list (spec §9): research-only shows only
-    # Researcher + Planner, docs drops the Tester, reject shows no role
-    # steps (the stepper renders a single Triage step instead). Legacy
-    # runs keep the researcher-only-when-present behaviour.
-    if strategy_id in _STRATEGY_ROLES:
-        names = _STRATEGY_ROLES[strategy_id]
-        if strategy_id == "implement" and has_researcher:
-            names = ("researcher",) + names
-        if strategy_id == "docs" and has_researcher:
+    # Researcher + Planner, docs/refactor drop the Tester, test-only ends
+    # after the Tester, reject shows no role steps (the stepper renders a
+    # single Triage step instead). Legacy runs keep the
+    # researcher-only-when-present behaviour.
+    catalog_roles = strategy_roles(strategy_id)
+    if catalog_roles is not None and strategy_id != "implement":
+        names = catalog_roles
+        if "researcher" not in names and has_researcher and strategy_includes_researcher(strategy_id):
             names = ("researcher",) + names
     else:
         names = (("researcher",) if has_researcher else ()) + _ROLE_ORDER
@@ -363,7 +359,8 @@ def progress_view(
         current_label = "Human decision"
         tone = "run"
     elif summary.output_terminal:
-        # research-only terminal success: output published, no merge.
+        # Output-terminal success (research-only, test-only): output
+        # published, no merge.
         current_label = "Done"
         tone = "ok"
     elif settled:

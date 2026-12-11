@@ -202,6 +202,44 @@ def test_summary_docs_drops_tester_role():
     ]
 
 
+def test_summary_refactor_drops_tester_role():
+    summary = summarize(TID, [_created("refactor")])
+    assert summary.strategy_id == "refactor"
+    assert [role.name for role in summary.roles] == [
+        "planner",
+        "builder",
+        "gate",
+        "reviewer",
+    ]
+
+
+def test_summary_test_only_ends_after_tester_and_does_not_merge():
+    events = [
+        _created("test-only"),
+        _event(AGENT_PLANNER, "factory.agent.started", {"role": "planner"}),
+        _event(AGENT_PLANNER, "factory.agent.finished", {"role": "planner", "status": "ok"}),
+        _event(AGENT_ORCHESTRATOR, "factory.agent.started", {"role": "tester"}),
+        _event(AGENT_ORCHESTRATOR, "factory.agent.finished", {"role": "tester", "status": "ok"}),
+        _event(
+            AGENT_ORCHESTRATOR,
+            "factory.task.completed",
+            {"gate": "pending", "review": "missing", "strategyId": "test-only"},
+        ),
+    ]
+    summary = summarize(TID, events)
+    assert summary.strategy_id == "test-only"
+    assert [role.name for role in summary.roles] == ["planner", "tester"]
+    assert summary.completed is True
+    assert summary.output_terminal is True
+    assert summary.merge_allowed is False
+    assert task_status(summary) == "done"
+    progress = summary.progress
+    assert progress["current_label"] == "Done"
+    assert progress["tone"] == "ok"
+    assert progress["percent"] == 100
+    assert progress["total_steps"] == 2
+
+
 def test_summary_reject_has_no_roles_and_failed_status():
     events = [
         _created("reject", triageOutcome="reject", triageReasonCode="missing_contract"),
@@ -274,6 +312,36 @@ def test_stepper_docs_drops_tester_keeps_apply():
     labels = _labels(flow)
     assert "Tester" not in labels
     assert labels == ["Planner", "Builder", "Gate", "Reviewer", "Apply"]
+
+
+def test_stepper_refactor_drops_tester_keeps_apply():
+    flow = build_flow([_created("refactor")])
+    labels = _labels(flow)
+    assert "Tester" not in labels
+    assert labels == ["Planner", "Builder", "Gate", "Reviewer", "Apply"]
+
+
+def test_stepper_test_only_ends_after_tester_without_apply():
+    events = [
+        _created("test-only"),
+        _event(AGENT_PLANNER, "factory.agent.started", {"role": "planner"}),
+        _event(AGENT_PLANNER, "factory.agent.finished", {"role": "planner", "status": "ok"}),
+        _event(AGENT_ORCHESTRATOR, "factory.agent.started", {"role": "tester"}),
+        _event(AGENT_ORCHESTRATOR, "factory.agent.finished", {"role": "tester", "status": "ok"}),
+        _event(
+            AGENT_ORCHESTRATOR,
+            "factory.task.completed",
+            {"gate": "pending", "review": "missing", "strategyId": "test-only"},
+        ),
+    ]
+    view = flow_view(build_flow(events))
+    assert [step["label"] for step in view["stepper"]] == ["Planner", "Tester"]
+    assert view["outcome"]["merge_allowed"] is False
+    assert view["outcome"]["merge_label"] == "NO"
+    assert view["outcome"]["tone"] == "ok"
+    assert view["progress"]["current_label"] == "Done"
+    assert view["progress"]["tone"] == "ok"
+    assert view["progress"]["total_steps"] == 2
 
 
 def test_stepper_reject_shows_single_triage_step():

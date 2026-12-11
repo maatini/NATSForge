@@ -19,6 +19,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from agents.harness import (
+    DEFAULT_MAX_TURNS,
     agent_model,
     escape_fence,
     make_hooks,
@@ -64,7 +65,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--task-id", required=True)
     parser.add_argument("--worktree", required=True)
     parser.add_argument("--nats-url", required=True)
-    parser.add_argument("--max-turns", type=int, default=20)
+    parser.add_argument("--max-turns", type=int, default=DEFAULT_MAX_TURNS["reviewer"])
     parser.add_argument("--output-dir", default=None)
     return parser.parse_args(argv)
 

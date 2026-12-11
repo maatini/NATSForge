@@ -21,6 +21,8 @@ from agents.harness import (
     FENCE_CAPS,
     agent_model,
     builder_write_policy,
+    clip_head_tail,
+    escape_fence,
     fenced_block,
     make_hooks,
     prompt_hash,
@@ -38,6 +40,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--ticket", required=True)
     parser.add_argument("--nats-url", required=True)
     parser.add_argument("--max-turns", type=int, default=20)
+    parser.add_argument("--strategy", default="implement")
     parser.add_argument("--plan", required=True)
     parser.add_argument("--research", default=None)
     parser.add_argument("--repair-reason", default=None)
@@ -98,9 +101,10 @@ async def run_builder(args: argparse.Namespace) -> int:
         )
     )
     if args.test_command:
+        command_text = clip_head_tail(escape_fence(" ".join(args.test_command)), 512)
         prompt += (
             "Test command (run it before finishing and confirm it passes):\n"
-            + " ".join(args.test_command)
+            + command_text
             + "\n"
         )
     else:
@@ -123,6 +127,11 @@ async def run_builder(args: argparse.Namespace) -> int:
                 repair_reason,
                 max_chars=FENCE_CAPS["untrusted_repair_reason"],
             )
+        )
+    if getattr(args, "strategy", "implement") == "refactor":
+        prompt += (
+            "\nStrategy refactor: preserve existing behaviour; do not add "
+            "features; existing tests must stay green and unchanged.\n"
         )
     try:
         await publish_event(

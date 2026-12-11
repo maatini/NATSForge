@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-CATALOG_VERSION = 1
+CATALOG_VERSION = 2
 
 # Stage vocabulary shared with orchestrator.pipeline.STAGES (re-exported
 # from there). Kept here so the catalog can validate itself at import
@@ -30,7 +30,7 @@ STAGES: tuple[str, ...] = (
     "done",
 )
 
-GATE_MODES = ("tester-red", "contract", "none")
+GATE_MODES = ("tester-red", "contract", "baseline", "none")
 TERMINALS = ("merge", "output", "reject")
 
 # Rejection reason taxonomy (closed set). Deterministic codes come from
@@ -69,7 +69,7 @@ HINT_OVERRIDABLE = ("missing_contract", "empty_repo", "stack_mismatch_hint")
 class Strategy:
     id: str
     stages: tuple[str, ...]  # subset of STAGES, in run order
-    gate_mode: str  # "tester-red" | "contract" | "none"
+    gate_mode: str  # "tester-red" | "contract" | "baseline" | "none"
     terminal: str  # "merge" | "output" | "reject"
     allow_researcher: bool = False
     allow_repair: bool = True
@@ -103,6 +103,24 @@ CATALOG: dict[str, Strategy] = {
         allow_researcher=True,
         allow_repair=True,
         allow_apply=True,
+    ),
+    "refactor": Strategy(
+        id="refactor",
+        stages=("plan", "build_gate", "review", "sealed"),
+        gate_mode="baseline",
+        terminal="merge",
+        allow_researcher=True,
+        allow_repair=True,
+        allow_apply=True,
+    ),
+    "test-only": Strategy(
+        id="test-only",
+        stages=("plan", "test"),
+        gate_mode="none",
+        terminal="output",
+        allow_researcher=True,
+        allow_repair=False,
+        allow_apply=False,
     ),
     "reject": Strategy(
         id="reject",

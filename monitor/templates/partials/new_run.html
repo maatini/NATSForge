@@ -58,6 +58,8 @@
         <option value="implement" {% if form.get('strategy', 'auto') == 'implement' %}selected{% endif %}>implement</option>
         <option value="research-only" {% if form.get('strategy', 'auto') == 'research-only' %}selected{% endif %}>research-only</option>
         <option value="docs" {% if form.get('strategy', 'auto') == 'docs' %}selected{% endif %}>docs</option>
+        <option value="refactor" {% if form.get('strategy', 'auto') == 'refactor' %}selected{% endif %}>refactor</option>
+        <option value="test-only" {% if form.get('strategy', 'auto') == 'test-only' %}selected{% endif %}>test-only</option>
         <option value="reject" {% if form.get('strategy', 'auto') == 'reject' %}selected{% endif %}>reject</option>
       </select>
     </label>

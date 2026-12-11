@@ -20,12 +20,19 @@ from orchestrator.strategies import (
 )
 
 
-def test_catalog_version_is_one():
-    assert CATALOG_VERSION == 1
+def test_catalog_version_is_two():
+    assert CATALOG_VERSION == 2
 
 
-def test_catalog_ids_are_the_four_v1_strategies():
-    assert set(CATALOG) == {"implement", "research-only", "docs", "reject"}
+def test_catalog_ids_are_the_v2_strategies():
+    assert set(CATALOG) == {
+        "implement",
+        "research-only",
+        "docs",
+        "refactor",
+        "test-only",
+        "reject",
+    }
     assert CATALOG["implement"].stages == (
         "plan",
         "test",
@@ -35,6 +42,8 @@ def test_catalog_ids_are_the_four_v1_strategies():
     )
     assert CATALOG["research-only"].stages == ("research", "plan")
     assert CATALOG["docs"].stages == ("plan", "build_gate", "review", "sealed")
+    assert CATALOG["refactor"].stages == ("plan", "build_gate", "review", "sealed")
+    assert CATALOG["test-only"].stages == ("plan", "test")
     assert CATALOG["reject"].stages == ()
 
 
@@ -43,10 +52,17 @@ def test_catalog_gate_modes_and_terminals():
     assert CATALOG["implement"].terminal == "merge"
     assert CATALOG["docs"].gate_mode == "contract"
     assert CATALOG["docs"].terminal == "merge"
+    assert CATALOG["refactor"].gate_mode == "baseline"
+    assert CATALOG["refactor"].terminal == "merge"
+    assert CATALOG["refactor"].allow_apply is True
     assert CATALOG["research-only"].gate_mode == "none"
     assert CATALOG["research-only"].terminal == "output"
     assert CATALOG["research-only"].allow_apply is False
     assert CATALOG["research-only"].allow_repair is False
+    assert CATALOG["test-only"].gate_mode == "none"
+    assert CATALOG["test-only"].terminal == "output"
+    assert CATALOG["test-only"].allow_apply is False
+    assert CATALOG["test-only"].allow_repair is False
     assert CATALOG["reject"].terminal == "reject"
 
 
@@ -81,12 +97,22 @@ def test_unknown_strategy_is_a_contract_error():
     with pytest.raises(UnknownStrategyError, match="unknown strategy: nope"):
         get_strategy("nope")
     assert is_valid_strategy_id("implement") is True
-    assert is_valid_strategy_id("refactor") is False
+    assert is_valid_strategy_id("refactor") is True
+    assert is_valid_strategy_id("test-only") is True
+    assert is_valid_strategy_id("banana") is False
     assert is_valid_strategy_id(None) is False
 
 
 def test_hint_ids_include_auto_and_catalog():
-    assert HINT_IDS == ("auto", "implement", "research-only", "docs", "reject")
+    assert HINT_IDS == (
+        "auto",
+        "implement",
+        "research-only",
+        "docs",
+        "refactor",
+        "test-only",
+        "reject",
+    )
     assert is_valid_hint("auto") is True
     assert is_valid_hint("docs") is True
     assert is_valid_hint("banana") is False

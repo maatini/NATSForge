@@ -103,6 +103,18 @@ def test_planner_prompt_demands_task_type_and_defaults():
     assert "YAGNI" in PLANNER_SYSTEM or "simplicity" in PLANNER_SYSTEM.lower()
 
 
+def test_planner_prompt_names_every_strategy_and_reason_code():
+    # Prompt/catalog sync: every catalog id and every planner reason code
+    # must appear in PLANNER_SYSTEM, so prompt and closed catalog cannot
+    # drift apart unnoticed.
+    from orchestrator.strategies import CATALOG, PLANNER_REASON_CODES
+
+    for strategy_id in CATALOG:
+        assert strategy_id in PLANNER_SYSTEM, strategy_id
+    for code in PLANNER_REASON_CODES:
+        assert code in PLANNER_SYSTEM, code
+
+
 def test_builder_prompt_follows_plan_shape():
     lowered = BUILDER_SYSTEM.lower()
     assert "architecture" in lowered

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import os
 import sys
 from pathlib import Path
@@ -20,7 +21,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from events.schema import AGENT_VERIFIER, SUBJECTS, make_event
-from orchestrator.changeset import changeset_hash, snapshot_changes
+from orchestrator.changeset import changeset_hash, lock_intact, snapshot_changes
 from orchestrator.nats_client import connect_js, publish_event, replay_task_events
 from orchestrator.outputs import write_output
 from orchestrator.target_contract import is_green, run_command
@@ -100,6 +101,27 @@ async def run(args: argparse.Namespace) -> int:
                 ),
             )
             return 1
+        if args.tester_lock:
+            lock_path = Path(args.tester_lock)
+            if lock_path.is_file():
+                lock = json.loads(lock_path.read_text(encoding="utf-8"))
+                violated = lock_intact(worktree, lock)
+                if violated:
+                    await publish_event(
+                        js,
+                        make_event(
+                            task_id,
+                            AGENT_VERIFIER,
+                            SUBJECTS["factory.gate.rejected"],
+                            {
+                                "reason": f"tester lock violated: {violated}",
+                                "testCommand": command,
+                                "exitCode": exit_code,
+                                "changesetHash": live_hash,
+                            },
+                        ),
+                    )
+                    return 1
         await publish_event(
             js,
             make_event(

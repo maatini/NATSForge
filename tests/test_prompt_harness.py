@@ -133,3 +133,73 @@ def test_read_only_policy_allows_extra_web_tools(tmp_path):
 def test_read_only_policy_denies_web_tools_by_default(tmp_path):
     policy = read_only_policy(tmp_path)
     assert policy("WebSearch", {"query": "x"})[0] is False
+
+
+def test_default_max_turns_per_role():
+    from agents.harness import DEFAULT_MAX_TURNS
+
+    assert DEFAULT_MAX_TURNS == {
+        "researcher": 30,
+        "planner": 20,
+        "tester": 20,
+        "reviewer": 12,
+    }
+
+
+def test_agent_max_turns_defaults_match_harness():
+    from agents.planner import parse_args as planner_args
+    from agents.researcher import parse_args as researcher_args
+    from agents.reviewer import parse_args as reviewer_args
+
+    base = ["--task-id", "t", "--worktree", ".", "--nats-url", "nats://x"]
+    assert researcher_args(base + ["--ticket", "t.md", "--output", "r.md"]).max_turns == 30
+    assert planner_args(base + ["--ticket", "t.md", "--output", "p.md"]).max_turns == 20
+    assert reviewer_args(base).max_turns == 12
+
+
+def test_researcher_empty_fallback_never_contains_ticket():
+    import inspect
+
+    from agents import researcher
+
+    source = inspect.getsource(researcher.run_researcher)
+    assert "# Research\\n\\n{ticket_text}" not in source
+    assert "No findings: the researcher returned no output." in source
+    assert "## Uncertainties" in source
+
+
+def test_builder_and_tester_accept_strategy_flag():
+    from agents.builder import parse_args as builder_args
+    from agents.tester import parse_args as tester_args
+
+    base = ["--task-id", "t", "--worktree", ".", "--nats-url", "nats://x"]
+    b = builder_args(base + ["--ticket", "t.md", "--plan", "p.md", "--strategy", "refactor"])
+    assert b.strategy == "refactor"
+    t = tester_args(
+        base
+        + [
+            "--ticket",
+            "t.md",
+            "--plan",
+            "p.md",
+            "--write-root",
+            "tests",
+            "--strategy",
+            "test-only",
+        ]
+    )
+    assert t.strategy == "test-only"
+    assert builder_args(base + ["--ticket", "t.md", "--plan", "p.md"]).strategy == "implement"
+    assert (
+        tester_args(base + ["--ticket", "t.md", "--plan", "p.md", "--write-root", "tests"]).strategy
+        == "implement"
+    )
+
+
+def test_tester_system_test_only_declares_red_as_success():
+    from agents.tester import tester_system
+
+    text = tester_system(["tests"], strategy="test-only")
+    assert "deliverable is the failing test suite" in text
+    assert "confirmed RED is success" in text
+    assert "deliverable is the failing" not in tester_system(["tests"])
