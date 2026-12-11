@@ -16,12 +16,12 @@
   }
   *{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
   html,body{margin:0;padding:0;background:#e9edf3;color:var(--ink);
-    font:8.7pt/1.32 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;}
-  body{padding:10px;}
+    font:8.3pt/1.26 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;}
+  body{padding:8px;}
   @media print{ body{background:#fff;padding:0;} .page{box-shadow:none!important;margin:0!important;} }
   .page{background:#f7f9fc;border-radius:14px;box-shadow:0 8px 30px rgba(16,23,38,.18);
-    padding:11px 13px 9px;margin:0 auto 16px;max-width:196mm;min-height:282mm;display:flex;flex-direction:column;}
-  @media print{ .page{page-break-after:always;break-after:page;max-width:none;min-height:auto;} .page:last-child{page-break-after:auto;} html{zoom:.88;} }
+    padding:9px 11px 7px;margin:0 auto 12px;max-width:196mm;min-height:282mm;display:flex;flex-direction:column;}
+  @media print{ .page{page-break-after:always;break-after:page;max-width:none;min-height:auto;} .page:last-child{page-break-after:auto;} html{zoom:.80;} }
 
   header.hero{background:linear-gradient(118deg,var(--dark) 0%,var(--dark2) 62%,#1d3358 100%);
     color:#fff;border-radius:12px;padding:9px 14px 8px;position:relative;overflow:hidden;}
@@ -132,7 +132,7 @@
   </div>
 
   <!-- Q1 Initialisierung -->
-  <p class="sec-h" style="margin-top:10px">Q1 · Projekt initialisieren — Fabrik einmal, Zielprojekt pro Repo</p>
+  <p class="sec-h" style="margin-top:4px">Q1 · Projekt initialisieren — Fabrik einmal, Zielprojekt pro Repo</p>
   <div class="grid2" style="margin-top:0">
     <div class="card">
       <h3><span class="num b">A</span> Fabrik einrichten <span class="tag easy">einmalig</span></h3>
@@ -143,7 +143,7 @@
         <div><span class="p">$</span> mise run doctor <span class="c"># python/git/docker?</span></div>
         <div><span class="p">$</span> mise run nats <span class="c"># JetStream :4222</span></div>
       </div>
-      <ul class="tight small" style="margin-top:6px">
+      <ul class="tight small" style="margin-top:4px">
         <li><code class="k">ANTHROPIC_API_KEY</code> in <code class="k">.env</code> — heißt immer so, auch bei DeepSeek (<code class="k">FACTORY_MODEL=deepseek-flash</code>).</li>
         <li><b>Ohne Key testen:</b> Fake-Agenten aus dem README („Testlauf ohne KI“) — gleiche Events &amp; Gate-Logik, kein Modell. <code class="k">mise run run</code> fährt das Sample dagegen mit echten Agenten.</li>
       </ul>
@@ -152,20 +152,20 @@
       <h3><span class="num g">B</span> Zielprojekt vorbereiten <span class="tag easy">pro Repo</span></h3>
       <ul class="tight small">
         <li><b>Beliebiges Git-Repo oder Verzeichnis.</b> Kein Git nötig: Ordner ohne <code class="k">.git</code> wird pro Lauf kopiert (<code class="k">_sources/&lt;taskId&gt;</code>, Initial-Commit lokal) — das Original bleibt unberührt.</li>
-        <li><b>Testbefehl muss laufen:</b> Das Gate führt genau ihn aus. Python-Default ohne Datei: <code class="k">python -m pytest -q</code>, grün nur bei Exit <code class="k">0</code>.</li>
-        <li>Für Go/Java/… lege <code class="k">factory.toml</code> in den Repo-Root:</li>
+        <li><b>Testbefehl muss laufen:</b> Das Gate führt genau ihn aus. Python-Default ohne Datei: <code class="k">python -m pytest -q</code>, grün nur bei Exit <code class="k">0</code>. <b>Aber:</b> Wer einen Stack-Marker trägt (<code class="k">go.mod</code>, <code class="k">pom.xml</code>, <code class="k">package.json</code>, <code class="k">Cargo.toml</code> …), braucht eine <code class="k">factory.toml</code> — sonst bricht der <b>Preflight</b> vor dem Start ab (Exit 2).</li>
+        <li>Für Go/Java/… lege <code class="k">factory.toml</code> in den <b>Repo-Root des Zielprojekts</b> (Beispiel: <code class="k">examples/invaders-go/factory.toml</code>):</li>
       </ul>
-      <div class="term" style="margin-top:5px">
+      <div class="term" style="margin-top:3px">
         <div>[gate] <span class="u">command = ["go","test","./..."]</span></div>
         <div>[gate] <span class="u">green_exit_codes = [0]</span></div>
-        <div>[tester] <span class="u">write_roots = ["src/test"]</span></div>
+        <div>[tester] <span class="u">write_roots = ["."]  # Go: Tests neben dem Code</span></div>
       </div>
-      <p class="small muted" style="margin:5px 0 0"><code class="k">command</code> ist eine argv-Liste (keine Shell); Vertrag wird einmal pro Lauf aus <code class="k">--repo</code> eingefroren. Optional: <code class="k">ignored_allow = ["target/"]</code> für Build-Ausgaben (Spring).</p>
+      <p class="small muted" style="margin:5px 0 0"><code class="k">command</code> ist eine argv-Liste (keine Shell); Vertrag wird einmal pro Lauf aus <code class="k">--repo</code> eingefroren. Optional: <code class="k">ignored_allow = ["target/"]</code> für Build-Ausgaben (z.&nbsp;B. Spring).</p>
     </div>
   </div>
 
   <!-- Erstes Ticket -->
-  <p class="sec-h" style="margin-top:10px">Q2 · Erstes Ticket schreiben &amp; starten</p>
+  <p class="sec-h" style="margin-top:4px">Q2 · Erstes Ticket schreiben &amp; starten</p>
   <div class="grid2" style="margin-top:0">
     <div class="card">
       <h3><span class="num">T</span> Gutes Ticket = kurze Spezifikation</h3>
@@ -176,9 +176,9 @@
         <span class="ph">&lt;Akzeptanz: konkrete Testfälle mit erwarteten Werten&gt;</span><br>
         <span class="ph">&lt;Grenzen: nur dieses Zielprojekt · bestehende Tests bleiben grün&gt;</span>
       </div>
-      <ul class="tight small" style="margin-top:6px">
+      <ul class="tight small" style="margin-top:4px">
         <li>Tester schreibt die Tests <b>zuerst</b> in <code class="k">write_roots</code> (Default <code class="k">tests/</code>) — deshalb konkrete Fälle statt Prosa.</li>
-        <li>Vorlagen: <code class="k">examples/sample_ticket*.md</code> (Python, Go, Spring, Reversi).</li>
+        <li>Vorlagen: <code class="k">examples/go-invaders.md</code> (Go, läuft gegen <code class="k">examples/invaders-go/</code>) und <code class="k">examples/sample_ticket.md</code> (Python). Die alten Go-/Spring-/Reversi-Targets sind entfernt — ihre Ticketdateien liegen noch im Ordner, haben aber kein Zielprojekt mehr.</li>
       </ul>
     </div>
     <div class="card">
@@ -186,13 +186,13 @@
       <div class="term">
         <div><span class="c"># UI (Subprozess-Modus)</span></div>
         <div><span class="p">$</span> mise run ui <span class="c"># 127.0.0.1:8765 → New run</span></div>
-        <div><span class="c"># CLI, mit Übernahme ins Zielprojekt</span></div>
+        <div><span class="c"># CLI — --apply kopiert nur bei review passed</span></div>
         <div><span class="p">$</span> mise exec -- python -m orchestrator.main \</div>
         <div>&nbsp;&nbsp;--ticket tickets/001.md --repo /pfad/zum/projekt --apply</div>
       </div>
-      <ul class="tight small" style="margin-top:6px">
+      <ul class="tight small" style="margin-top:4px">
         <li><b>UI-Repo-Allowlist:</b> nur <code class="k">examples/*</code> + <code class="k">FACTORY_UI_REPOS</code> — eigenes Projekt dort eintragen (pfadgetrennt).</li>
-        <li>Ergebnis am Ende: <code class="k">taskId · gate · review · repairs · worktree · Merge allowed</code>. Exit <code class="k">0</code> nur bei Gate <b>und</b> Review <b>passed</b>.</li>
+        <li>Ergebnis am Ende: <code class="k">taskId · gate · review · repairs · worktree · Merge allowed</code>. Exit <code class="k">0</code> nur bei Gate <b>und</b> Review <b>passed</b> (und ohne Apply-Fehler). Ein <i>needs_human</i>-Stand lässt sich nur über die UI übernehmen.</li>
       </ul>
     </div>
   </div>
@@ -206,7 +206,7 @@
     <div class="card">
       <h3><span class="num v">0</span> Erster Lauf ohne Risiko <span class="tag">Fake-Agenten</span></h3>
       <ol style="margin:0;padding-left:18px" class="small">
-        <li><code class="k">mise run nats</code> starten, dann den Fake-Befehl aus dem README ausführen (5 Module unter <code class="k">tests/fakes/</code>) — oder das Sample mit Modell: <code class="k">mise run run</code>.</li>
+        <li><code class="k">mise run nats</code> starten, dann den Fake-Befehl aus dem README ausführen (6 Module unter <code class="k">tests/fakes/</code>; der optionale Researcher-Fake fehlt im Kommandobeispiel) — oder das Sample mit Modell: <code class="k">mise run run</code>.</li>
         <li>Ausgabe prüfen: <code class="k">taskId · gate passed · review passed · Merge allowed: yes</code>.</li>
         <li>In den Worktree schauen: dort liegt <code class="k">add()</code> + Test; der Plan liegt in <code class="k">_meta/&lt;taskId&gt;/plan.md</code>.</li>
         <li><b>Auf Fehler gefunden?</b> Der Lauf ist billig und wegwerfbar — einfach neu starten. <code class="k">--cleanup</code> entfernt Worktree + Meta danach.</li>
@@ -245,14 +245,14 @@
         <p class="sub">Jedes Ticket ist ein neuer Lauf — die Reihenfolge Apply → nächstes Ticket entscheidet, worauf aufgebaut wird</p>
       </div>
       <div class="chips">
-        <span class="mchip">Sequenziell <b>pro Repo</b></span>
-        <span class="mchip">Parallel <b>nur repo-übergreifend</b></span>
+        <span class="mchip">Max. <b>3</b> Läufe parallel</span>
+        <span class="mchip">Queue max. <b>50</b> wartend</span>
       </div>
     </div>
   </header>
 
   <!-- Q2 Folgetickets -->
-  <p class="sec-h" style="margin-top:9px">Q2 · Folgetickets zum Projekt anlegen</p>
+  <p class="sec-h" style="margin-top:4px">Q2 · Folgetickets zum Projekt anlegen</p>
   <div class="chain">
     <div class="box"><div class="t">Ticket 1</div><div class="d">Lauf 1 · Worktree 1</div></div><div class="arr">→</div>
     <div class="box hl"><div class="t">Apply 1</div><div class="d">Receipt → Zielprojekt</div></div><div class="arr">→</div>
@@ -267,7 +267,7 @@
       <ul class="tight small">
         <li>Im Ticket auf den <b>Bestand</b> verweisen: „Erweitere den bestehenden …; API X unverändert“.</li>
         <li><b>Invarianten</b> nennen: „bestehende Tests unverändert grün“.</li>
-        <li>Neue Signaturen &amp; Testfälle konkret angeben (Spring-Diagonal-Beispiel).</li>
+        <li>Neue Signaturen &amp; Testfälle konkret angeben (siehe <code class="k">examples/go-invaders.md</code>).</li>
       </ul>
     </div>
     <div class="card">
@@ -285,27 +285,29 @@
       </ul>
     </div>
   </div>
-  <div class="note warn" style="margin-top:8px"><strong>⚠ Reihenfolge-Regel:</strong> Erst <b>Apply</b> des Vorlaufs ins Zielprojekt, dann das Folgeticket starten. Läuft Ticket 2 gegen den alten Stand, baut es auf dem falschen Fundament — der Worktree entsteht immer frisch aus <code class="k">--repo</code>. Gleiche Repos ⇒ <b>sequenziell</b>; parallel nur verschiedene Repos (UI/Subprozess &amp; Worker: max. 3).</div>
+  <div class="note warn" style="margin-top:3px"><strong>⚠ Reihenfolge-Regel:</strong> Erst <b>Apply</b> des Vorlaufs ins Zielprojekt, dann das Folgeticket starten. Läuft Ticket 2 gegen den alten Stand, baut es auf dem falschen Fundament — der Worktree entsteht immer frisch aus <code class="k">--repo</code>. Parallelität begrenzt nur eine globale Obergrenze: <b>max. 3</b> aktive Läufe (Subprozess und Worker). Die Fabrik sperrt gleiche Repos nicht ab — zwei Läufe aufs selbe Repo parallel sind möglich und bauen auf demselben Fundament auf, also praktisch: sequenziell bleiben.</div>
 
   <!-- Q3 Monitoring -->
-  <p class="sec-h" style="margin-top:10px">Q3 · Fortschritt monitorieren — drei Blickwinkel</p>
+  <p class="sec-h" style="margin-top:4px">Q3 · Fortschritt monitorieren — drei Blickwinkel</p>
   <div class="grid3" style="margin-top:0">
     <div class="card">
       <h3 style="font-size:9.8pt"><span class="num b">1</span> Dashboard <code class="k">/</code></h3>
       <p class="small muted" style="margin:0 0 4px">„Wie steht das ganze Projekt?“ — Liste aller Läufe, 2-s-Takt.</p>
       <ul class="tight small">
         <li><b>Status-Chips</b> mit Zählern; <b>Failed runs × n</b> gruppiert Fehler.</li>
-        <li>Filter: <b>Status · Repo · Zeitraum · Freitext</b> (Task-ID, Ticket, Repo).</li>
-        <li>Spalten: Stage, Gate, Review, Human, Merge, Repairs, Events, Start.</li>
+        <li>Filter: <b>Status · Repo · Zeitraum · Freitext</b> (Task-ID, Ticket, Repo) plus <b>Sort</b>. „<b>Needs attention</b>“ zeigt Läufe, die auf den Menschen warten, ≥ 15 min laufen oder kürzlich fehlschlugen.</li>
+        <li>Spalten: Stage, Gate, Review, Human, Merge, Repairs, Events, Start — aktive Läufe mit <b>Fortschrittsbalken</b>.</li>
+        <li><b>Delete</b> in der Action-Spalte: nur abgeschlossene Läufe; löscht Evidence + Artefakte endgültig.</li>
       </ul>
     </div>
     <div class="card">
       <h3 style="font-size:9.8pt"><span class="num v">2</span> Task-Seite <code class="k">/tasks/{id}</code></h3>
       <p class="small muted" style="margin:0 0 4px">„Was tut dieser Lauf gerade?“</p>
       <ul class="tight small">
-        <li><b>Flow:</b> Stage-Karten (Order · Work · Artifacts · Result) — Nummernklick öffnet sie.</li>
-        <li><b>Run console:</b> Live-Log + Pause / Resume / Cancel / Repair.</li>
-        <li><b>Changes:</b> Diff je Datei, <i>Dry run</i> → <i>Apply</i>. Bei <code class="k">needs_human</code>: Entscheidung mit Begründung.</li>
+        <li><b>Fortschritt:</b> Balken mit Prozent/„x/y stages“, Verweildauer und „last event …“; ab 2 min ohne Event Stale-Hinweis („may be thinking or stuck“).</li>
+        <li><b>Flow:</b> Stage-Karten (Order · Work · Artifacts · Result) — Nummernklick öffnet sie; <b>Stepper</b> oben, <b>Flow-Filter</b> + Suche grenzen ein. „<b>Nächste Aktion</b>“ sagt, was jetzt zu tun ist.</li>
+        <li><b>Run console:</b> Live-Log + Pause / Resume / Cancel / Repair (Grundfelder optional) + <b>Delete</b> für abgeschlossene Läufe.</li>
+        <li><b>Changes:</b> Diff je Datei mit <b>Checkliste</b> der Apply-Voraussetzungen, <i>Dry run</i> → <i>Apply</i>. Bei <code class="k">needs_human</code>: Entscheidung mit Pflicht-Begründung, Hash + Dateizahl + Ziel-Repo sichtbar.</li>
       </ul>
     </div>
     <div class="card">
@@ -318,22 +320,22 @@
       <p class="small muted" style="margin:5px 0 0">Dateien: <code class="k">_meta/&lt;taskId&gt;/state.json</code> (Checkpoint), <code class="k">receipt.json</code>, <code class="k">_runs/&lt;taskId&gt;.log</code>.</p>
     </div>
   </div>
-  <table style="margin-top:7px">
+  <table style="margin-top:4px">
     <tr><th style="width:26%">Ablesen</th><th>Bedeutung</th></tr>
     <tr><td><span class="badge b-run">running</span> <span class="badge b-pend">needs_human</span></td><td>Läuft noch · oder wartet im Flow-Fallback auf deine Entscheidung (Exit 1, Stand versiegelt)</td></tr>
-    <tr><td><span class="badge b-ok">gate passed</span> + <span class="badge b-ok">review passed</span> → <span class="badge b-ok">Merge yes</span></td><td>Erfolgreich: Diff prüfen, <b>Apply</b>, selbst testen, committen. <i>passed (demo)</i> ist nur Demo.</td></tr>
+    <tr><td><span class="badge b-ok">gate passed</span> + <span class="badge b-ok">review passed</span> → <span class="badge b-ok">Merge yes</span></td><td>Erfolgreich: Diff prüfen, <b>Apply</b>, selbst testen, committen. <i>passed (demo)</i> ist nur Demo. Auch <i>needs_human</i> + menschliches <i>approved</i> ergibt „Merge yes“ in der UI.</td></tr>
     <tr><td><span class="badge b-fail">gate rejected</span> · <span class="badge b-fail">review rejected / unavailable</span></td><td>Gescheitert — Grund im Flow-Result / Completion reason; dann Repair oder neues Ticket.</td></tr>
   </table>
 
   <!-- Q4 Wissen -->
-  <p class="sec-h" style="margin-top:10px">Q4 · Was man wissen muss</p>
+  <p class="sec-h" style="margin-top:4px">Q4 · Was man wissen muss</p>
   <div class="grid2" style="margin-top:0">
     <div class="card">
       <h3 style="font-size:9.8pt">Harte Regeln <span class="tag easy">gelten immer</span></h3>
       <ul class="tight small">
         <li><b>Evidence = nur JetStream</b> (<code class="k">FACTORY</code>, Subjects <code class="k">factory.&lt;taskId&gt;.&lt;typ&gt;</code>). UI, Run-Register und Logs sind Projektionen/Betriebszustand — keine zweite Wahrheit.</li>
         <li><b>Exit 0</b> nur bei letztem Gate <i>passed</i> + <code class="k">review.passed</code>. Review-Default <b>strict</b> (fail-closed); <b>demo</b> ist Opt-in und gelabelt.</li>
-        <li><b>Tester zuerst, dann Lock:</b> Tests müssen initial rot sein (sonst startet der Builder nicht); danach darf der Builder Testdateien nicht mehr ändern.</li>
+        <li><b>Tester zuerst, dann Lock:</b> Der Tester-Lauf muss „rot“ sein — Exit-Codes <code class="k">0</code> (grün) und <code class="k">5</code> (keine Tests) zählen als „schon grün“ und stoppen den Builder, bevor er startet.</li>
         <li><b>Ignorierte Dateien</b> im Worktree ⇒ Gate-Reject (außer <code class="k">ignored_allow</code>). <b>Apply</b> ist receipt-/hashgebunden und kopiert nur den versiegelten Stand.</li>
       </ul>
     </div>
@@ -341,8 +343,8 @@
       <h3 style="font-size:9.8pt">Grenzen &amp; ehrliche Risiken <span class="tag warn">kein Produktivsystem</span></h3>
       <ul class="tight small">
         <li>Agenten laufen als <b>Host-Prozesse</b> — Prozess-Policy, <b>keine OS-Sandbox</b>. Bash-Guard ist Heuristik; nur UI ist localhost (<code class="k">127.0.0.1</code>, kein Login, CSRF ≠ Auth).</li>
-        <li><b>Keine NATS-Auth/Signaturen</b> (P2 offen): lokaler Client kann Events fälschen; Prompt-Injection bleibt möglich. Nur lokal &amp; vertrauenswürdig betreiben.</li>
-        <li>Stream begrenzt: <b>10.000 Messages / 7 Tage</b> (Discard old). <code class="k">nats:reset</code> löscht die Evidence endgültig.</li>
+        <li><b>Keine NATS-Auth/Signaturen:</b> lokaler Client kann Events fälschen; Prompt-Injection bleibt möglich (Fencing mildert nur). Nur lokal &amp; vertrauenswürdig betreiben.</li>
+        <li>Stream begrenzt: <b>10.000 Messages / 7 Tage</b> (Discard old), Duplikat-Fenster <b>120 s</b>. <code class="k">nats:reset</code> und der <b>Delete</b>-Button löschen die Evidence endgültig.</li>
         <li><b>Resume ist fail-closed:</b> <code class="k">state.json</code> vergleicht Stage + Hash — Worktree von Hand ändern kann den Lauf blockieren. Limits: <code class="k">max-turns 20</code>, <code class="k">timeout 600 s/Stufe</code>, <code class="k">repairs 2</code>.</li>
       </ul>
     </div>
@@ -358,9 +360,11 @@
     <div class="card"><h3 style="font-size:9.8pt">Häufige Stolpersteine</h3>
       <ul class="tight small">
         <li><b>„NATS disconnected“</b> ⇒ <code class="k">mise run nats</code> fehlt/active prüfen.</li>
-        <li><b>„Queued“ hängt</b> ⇒ Worker läuft nicht (<code class="k">mise run worker</code>).</li>
+        <li><b>„Queued“ hängt</b> ⇒ Worker läuft nicht (<code class="k">mise run worker</code>). In der Queue warten max. 50 Commands.</li>
+        <li><b>„No new events“ / Stale</b> ⇒ Agent denkt nach oder hängt — Flow + Console prüfen, nicht nervös Pause drücken.</li>
         <li><b>Merge bleibt no</b> ⇒ Gate/Review/Begründung im Flow-Result lesen.</li>
         <li><b>Repo nicht wählbar</b> ⇒ <code class="k">FACTORY_UI_REPOS</code> ergänzen.</li>
+        <li><b>Start scheitert sofort (Exit 2)</b> ⇒ Preflight: <code class="k">factory.toml</code> fehlt/ungültig oder Gate-Binary nicht gefunden — Meldung in der Run-Console.</li>
       </ul></div>
     <div class="card"><h3 style="font-size:9.8pt">Glossar (30 s)</h3>
       <ul class="tight small">

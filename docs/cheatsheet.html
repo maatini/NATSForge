@@ -155,27 +155,27 @@
   .recipe p .muted{font-size:8.2pt;}
 
   /* ---------- Verdichtung: exakt 2 A4-Seiten ---------- */
-  body{font-size:8.7pt;line-height:1.32;}
-  .page{padding:11px 13px 9px;}
-  header.hero{padding:9px 14px 8px;}
-  .hero h1{font-size:19pt;} .hero .sub{font-size:9pt;}
-  .logo{width:38px;height:38px;}
-  .pipe{margin-top:8px;padding:7px 10px 7px;}
-  .step{padding:4px 2px 3px;} .step .nm{font-size:9pt;}
-  .grid2,.grid3,.setup{gap:8px;margin-top:8px;}
-  .card{padding:7px 10px 8px;}
-  .card>h3{margin-bottom:4px;font-size:10.5pt;}
-  .term{padding:6px 9px;font-size:8.1pt;line-height:1.5;}
-  table{font-size:8.2pt;} td{padding:2.7px 5px 2.7px 0;} th{padding:2px 5px 2px 0;}
-  .zone{padding:3.5px 6px;margin:2px 0;font-size:8.1pt;}
-  .bbody{padding:6px 8px 7px;}
-  .box{padding:6px 7px 5px;} .box .port{font-size:7.6pt;white-space:nowrap;}
-  .setup .card{padding:7px 9px 8px;}
-  .recipe{margin:4px 0;}
-  .note{padding:7px 10px;font-size:8.4pt;}
-  footer{padding-top:7px;}
+  body{font-size:8.3pt;line-height:1.26;}
+  .page{padding:9px 11px 7px;}
+  header.hero{padding:8px 12px 7px;}
+  .hero h1{font-size:17pt;} .hero .sub{font-size:8.5pt;}
+  .logo{width:34px;height:34px;}
+  .pipe{margin-top:6px;padding:6px 9px 6px;}
+  .step{padding:3px 2px 3px;} .step .nm{font-size:8.6pt;}
+  .grid2,.grid3,.setup{gap:6px;margin-top:6px;}
+  .card{padding:6px 9px 7px;}
+  .card>h3{margin-bottom:3px;font-size:10pt;}
+  .term{padding:5px 8px;font-size:7.8pt;line-height:1.45;}
+  table{font-size:7.9pt;} td{padding:2.2px 4px 2.2px 0;} th{padding:1.8px 4px 1.8px 0;}
+  .zone{padding:3px 5px;margin:1.5px 0;font-size:7.8pt;}
+  .bbody{padding:5px 7px 6px;}
+  .box{padding:5px 6px 4px;} .box .port{font-size:7.3pt;white-space:nowrap;}
+  .setup .card{padding:6px 8px 7px;}
+  .recipe{margin:3px 0;}
+  .note{padding:6px 9px;font-size:8.1pt;}
+  footer{padding-top:6px;}
   @page{margin:6mm;}
-  @media print{ html{zoom:.88;} }
+  @media print{ html{zoom:.75;} }
 </style>
 </head>
 <body>
@@ -192,7 +192,7 @@
       </div>
       <div>
         <h1>NATSForge <span class="thin">Cheatsheet</span></h1>
-        <p class="sub">Monitor-UI bedienen &amp; MISE-Umgebung auf einen Blick — Stand <span class="mono">main</span> (P0/P1/P3)</p>
+        <p class="sub">Monitor-UI bedienen &amp; MISE-Umgebung auf einen Blick — Stand <span class="mono">main</span> (Dezember 2026)</p>
       </div>
       <div class="chips">
         <span class="mchip">UI <b>127.0.0.1:8765</b></span>
@@ -222,7 +222,7 @@
       <div class="arrow">→</div>
       <div class="step s-apply"><span class="n">OPTIONAL</span><span class="nm">Apply</span><span class="ds">Dateien kopieren,<br><b>kein Commit</b></span></div>
     </div>
-    <p class="loop-note">↺ <b>Repair:</b> nach einem Gate-Reject laufen nur Builder + Gate erneut (Standard: max. 2×). Exit&nbsp;0 nur bei <b>Gate passed <i>und</i> Review passed</b>.</p>
+    <p class="loop-note">↺ <b>Repair:</b> nach einem Gate-Reject laufen nur Builder + Gate erneut (Standard: max. 2×). Exit&nbsp;0 nur bei <b>Gate passed <i>und</i> Review passed</b> (und ohne Apply-Fehler). Der Planner-Plan muss 5 Abschnitte haben: <b>Task type · Architecture · Layers · Simplicity · Steps</b> — sonst bricht der Lauf vor dem Tester ab. Ticket, Plan und Research erreichen spätere Agenten nur in markierten Daten-Blöcken (Fencing gegen Prompt-Injection).</p>
   </div>
 
   <!-- Startmodi -->
@@ -251,17 +251,18 @@
     <!-- Dashboard -->
     <div class="card">
       <h3><span class="num">1</span> Dashboard <code class="k">GET&nbsp;/</code></h3>
-      <p class="small" style="margin:0 0 6px">Live-Liste aller Läufe — aktualisiert sich alle <b>2&nbsp;s</b> selbst. Roter Balken <b>„NATS disconnected“</b> heißt: erst <code class="k">mise run nats</code> starten.</p>
+      <p class="small" style="margin:0 0 4px">Live-Liste aller Läufe — aktualisiert sich alle <b>2&nbsp;s</b> selbst. Roter Balken <b>„NATS disconnected“</b> heißt: erst <code class="k">mise run nats</code> starten. Aktive Läufe zeigen einen <b>Fortschrittsbalken</b> (Prozent, „x/y stages“); ohne neues Event seit <b>2 Minuten</b> heißt es „<i>no new events — may be thinking or stuck</i>“ statt eingefroren zu wirken.</p>
       <table>
         <tr><th style="width:34%">Element</th><th>Was es tut</th></tr>
         <tr><td><b class="ui">New run</b> aufklappen</td><td>Formular zum Anstoßen (Details →)</td></tr>
         <tr><td><b class="ui">Status-Chips</b></td><td>Zähler, Klick filtert die Liste</td></tr>
         <tr><td><b class="ui">Failed runs × n</b></td><td>Fehlergruppen — Klick zeigt alle Fehlschläge</td></tr>
-        <tr><td><b class="ui">Status / Repo / Periode</b></td><td>Dropdown-Filter</td></tr>
+        <tr><td><b class="ui">Status / Repo / Periode / Sort</b></td><td>Dropdown-Filter und Sortierung</td></tr>
         <tr><td><b class="ui">Search</b></td><td>Freitext: Task-ID, Ticket- oder Repo-Name (Tippen genügt, 400&nbsp;ms)</td></tr>
+        <tr><td><b class="ui">Needs attention</b></td><td>Eingang: wartet auf Mensch · läuft ≥ 15 min · kürzlich fehlgeschlagen</td></tr>
         <tr><td><b class="ui">Task-ID / Zeile</b></td><td>öffnet die Task-Detailseite</td></tr>
       </table>
-      <h3 style="margin-top:10px"><span class="num">2</span> Neuer Lauf: <b class="ui">New run</b></h3>
+      <h3 style="margin-top:4px"><span class="num">2</span> Neuer Lauf: <b class="ui">New run</b></h3>
       <table>
         <tr><th style="width:34%">Feld</th><th>Bedeutung / Default</th></tr>
         <tr><td><b class="ui">Ticket markdown</b></td><td>Ticket-Text einfügen <i>oder</i> unter <b>Load from file</b> eine <code class="k">.md/.txt</code> laden</td></tr>
@@ -280,7 +281,7 @@
       <div class="browser">
         <div class="bbar"><span class="dot" style="background:#ff6b6b"></span><span class="dot" style="background:#ffb86b"></span><span class="dot" style="background:#3dd68c"></span><span class="url">127.0.0.1:8765/tasks/&lt;id&gt;</span></div>
         <div class="bbody">
-          <h4>Ticket-Name · Badges: Stage · Gate · Review · Merge · Repairs</h4>
+          <h4>Ticket-Name · Badges: Stage · Gate · Review · Human · Merge · Repairs + Fortschrittsbalken</h4>
           <div class="zone"><span class="z">1</span><div><b>Run context</b> <span>— Pfade zu Ticket, Repo, Worktree, Sidecar + <i>copy</i>-Buttons</span></div></div>
           <div class="zone"><span class="z">2</span><div><b>Run console</b> <span>— Live-Log (Tail, 2-s-Takt) + Pause / Resume / Cancel / Repair</span></div></div>
           <div class="zone a"><span class="z">3</span><div><b>Human decision</b> <span>— nur bei <i>needs_human</i>: Approve/Reject <b>mit Pflicht-Begründung</b></span></div></div>
@@ -290,8 +291,9 @@
           <div class="zone"><span class="z">7</span><div><b>Raw events</b> <span>— Zeit · Typ · Agent · Payload; live per SSE bis <i>task.completed</i></span></div></div>
         </div>
       </div>
-      <ul class="tight small" style="margin-top:7px">
+      <ul class="tight small" style="margin-top:4px">
         <li><b>Flow-Karte</b> zeigt <b>Order</b> (Input / Isolation), <b>Work</b> (Tool-Calls), <b>Artifacts</b> (SHA) und <b>Result</b>. Gate &amp; Reviewer sehen Worktree + Events — <i>nie</i> Ticket oder Plan.</li>
+        <li><b>Stepper</b> oben fasst die Stufen zusammen; <b>Flow-Filter</b> (all/failures/tool/file/verdict) und Suche grenzen die Karten ein.</li>
         <li>Geöffnete Karten überleben das 2-s-Polling (Open-State in der Session); Zahlen-Link <code class="k">#stage-N</code> öffnet gezielt.</li>
       </ul>
     </div>
@@ -313,21 +315,23 @@
       <table>
         <tr><td><b class="ui">Pause</b></td><td>hält die Prozessgruppe an (<code class="k">SIGSTOP</code>)</td></tr>
         <tr><td><b class="ui">Resume</b></td><td>setzt fort (<code class="k">SIGCONT</code>)</td></tr>
-        <tr><td><b class="ui">Cancel</b></td><td>mit Grund → <code class="k">SIGTERM</code>, dann <code class="k">SIGKILL</code></td></tr>
-        <tr><td><b class="ui">Repair as new run</b></td><td>neuer Lauf mit Begründung als Builder-Input</td></tr>
+        <tr><td><b class="ui">Cancel</b></td><td><code class="k">SIGTERM</code>, dann <code class="k">SIGKILL</code> — Grundfeld ist <b>optional</b></td></tr>
+        <tr><td><b class="ui">Repair as new run</b></td><td>neuer Lauf; Begründung als Builder-Input (<b>optional</b> — Pflicht ist nur die Begründung bei der Human-Entscheidung)</td></tr>
+        <tr><td><b class="ui">Pause/Resume</b></td><td>bei nur <i>queued</i> Läufen verweigert die UI (noch kein Prozess)</td></tr>
+        <tr><td><b class="ui">Delete</b></td><td>nur für abgeschlossene/abgebrochene Läufe — löscht Evidence + Artefakte <b>endgültig</b>, macht ein Apply nicht rückgängig</td></tr>
       </table>
     </div>
     <div class="card">
       <h3 style="font-size:10pt">Gates &amp; Freigaben</h3>
       <ul class="tight small">
-        <li><b>Merge yes</b> nur bei Gate <i>und</i> Review <b>passed</b></li>
-        <li><b>Human:</b> Entscheidung ist an Review-Event + Changeset-Hash gebunden — fremde Änderung = <i>invalid</i>, bleibt gesperrt</li>
-        <li><b>Apply:</b> erst <b>Dry run</b> lesen, dann <b>Apply</b>; schreibt gezielt Dateien, erzeugt <b>keinen Commit</b></li>
+        <li><b>Merge yes</b> bei Gate <b>passed</b> <i>und</i> (Review <b>passed</b> <i>oder</i> <i>needs_human</i> + menschliches <b>approved</b>)</li>
+        <li><b>Human:</b> Entscheidung ist an Review-Event + Changeset-Hash gebunden — fremde Änderung = <i>invalid</i>, bleibt gesperrt. Die Changes-Checkliste zeigt alle Voraussetzungen einzeln.</li>
+        <li><b>Apply:</b> erst <b>Dry run</b> lesen, dann <b>Apply</b>; schreibt gezielt Dateien, erzeugt <b>keinen Commit</b>. Ein <i>needs_human</i>-Receipt lässt sich nur über die UI übernehmen, nie per CLI.</li>
       </ul>
     </div>
   </div>
 
-  <div class="grid2" style="margin-top:10px">
+  <div class="grid2" style="margin-top:4px">
     <div class="note safe"><strong>✓ Sicher per Konstruktion:</strong> UI bindet nur an <code class="k">127.0.0.1</code>, kein Login nötig — dafür ist sie <b>nicht</b> für Netzwerke gedacht. Formular-Tokens sind CSRF-Schutz, keine Authentifizierung.</div>
     <div class="note warn"><strong>⚠ Ehrlich bleiben:</strong> Änderungen immer zuerst im <b>Changes</b>-Diff prüfen. „Merge allowed“ heißt noch nicht übernommen — übernommen wird erst durch <b>Apply</b> (oder gar nicht).</div>
   </div>
@@ -364,20 +368,20 @@
   <div class="setup">
     <div class="card"><h3><span class="num b">1</span> mise aktivieren</h3>
       <div class="term"><div><span class="p">$</span> eval <span class="u">"$(mise activate zsh)"</span></div></div>
-      <p style="margin-top:5px">In <code class="k">~/.zshrc</code> eintragen, dann Terminal neu — oder pro Befehl <code class="k">mise exec -- …</code> nutzen.</p></div>
+      <p style="margin-top:3px">In <code class="k">~/.zshrc</code> eintragen, dann Terminal neu — oder pro Befehl <code class="k">mise exec -- …</code> nutzen.</p></div>
     <div class="card"><h3><span class="num b">2</span> Umgebung einrichten</h3>
       <div class="term"><div><span class="p">$</span> mise install</div></div>
-      <p style="margin-top:5px">Liest <code class="k">mise.toml</code>: Python 3.11 + uv installieren, <code class="k">.venv</code> anlegen.</p></div>
+      <p style="margin-top:3px">Liest <code class="k">mise.toml</code>: Python 3.11 + uv installieren, <code class="k">.venv</code> anlegen.</p></div>
     <div class="card"><h3><span class="num b">3</span> .env befüllen</h3>
       <div class="term"><div><span class="p">$</span> cp .env.example .env</div></div>
-      <p style="margin-top:5px">Dort <code class="k">ANTHROPIC_API_KEY</code> setzen — heißt immer so, auch bei DeepSeek.</p></div>
+      <p style="margin-top:3px">Dort <code class="k">ANTHROPIC_API_KEY</code> setzen — heißt immer so, auch bei DeepSeek.</p></div>
     <div class="card"><h3><span class="num b">4</span> Prüfen &amp; Pakete</h3>
       <div class="term"><div><span class="p">$</span> mise run doctor</div><div><span class="p">$</span> mise run install</div></div>
-      <p style="margin-top:5px"><code class="k">doctor</code> prüft python/git/docker · <code class="k">install</code> (Alias <code class="k">i</code>) installiert Abhängigkeiten.</p></div>
+      <p style="margin-top:3px"><code class="k">doctor</code> prüft python/git/docker · <code class="k">install</code> (Alias <code class="k">i</code>) installiert Abhängigkeiten.</p></div>
   </div>
 
   <!-- Architektur / Ports -->
-  <div class="card" style="margin-top:10px">
+  <div class="card" style="margin-top:4px">
     <h3 style="font-size:10.5pt">Wer redet mit wem? <span class="tag" style="margin-left:auto">Ports &amp; Prozesse</span></h3>
     <div class="arch">
       <div class="box"><div class="t">Browser</div><div class="d">Dashboard &amp; Task-Seiten</div><div class="port">Port 8765</div></div>
@@ -390,7 +394,7 @@
       <div class="arr">→</div>
       <div class="box"><div class="t">Ziel-Repo</div><div class="d">nur per Apply beschrieben</div><div class="port">kein Auto-Commit</div></div>
     </div>
-    <p class="small muted" style="margin:6px 0 0">NATS-Monitoring/-Health: <code class="k">127.0.0.1:8222</code> · UI-Port per <code class="k">MONITOR_PORT</code> änderbar (Bind bleibt <code class="k">127.0.0.1</code>).</p>
+    <p class="small muted" style="margin:5px 0 0">NATS-Monitoring/-Health: <code class="k">127.0.0.1:8222</code> · UI-Port per <code class="k">MONITOR_PORT</code> änderbar (Bind bleibt <code class="k">127.0.0.1</code>).</p>
   </div>
 
   <!-- Task-Gruppen -->
@@ -430,22 +434,27 @@
         <tr><td><span class="cmd"><span class="m">mise</span> run <span class="a">typecheck</span></span></td><td>mypy (0 Fehler angestrebt)</td></tr>
         <tr><td><span class="cmd"><span class="m">mise</span> run <span class="a">coverage</span></span></td><td>Fast-Suite, Floor <b>70&nbsp;%</b></td></tr>
       </table>
-      <p class="small muted" style="margin:6px 0 0">Weitere Helfer: <code class="k">mise tasks</code> (alle Tasks listen) · <code class="k">mise run &lt;task&gt;</code> · <code class="k">mise exec -- python …</code></p>
+      <p class="small muted" style="margin:5px 0 0">Weitere Helfer: <code class="k">mise tasks</code> (alle Tasks listen) · <code class="k">mise run &lt;task&gt;</code> · <code class="k">mise exec -- python …</code></p>
     </div>
     <div class="card taskgroup">
       <h3><span class="num a">⚙</span> Wichtige .env-Variablen</h3>
       <table>
         <tr><td><code class="k">NATS_URL</code></td><td><code class="k">nats://127.0.0.1:4222</code></td></tr>
         <tr><td><code class="k">ANTHROPIC_API_KEY</code></td><td>immer dieser Name (SDK) — auch für DeepSeek</td></tr>
-        <tr><td><code class="k">FACTORY_MODEL</code></td><td><code class="k">deepseek-flash</code> (oder Anthropic-Modell)</td></tr>
+        <tr><td><code class="k">FACTORY_MODEL</code></td><td><code class="k">deepseek-flash</code> (oder Anthropic-Modell) · per Rolle: <code class="k">FACTORY_MODEL_&lt;ROLE&gt;</code></td></tr>
+        <tr><td><code class="k">ANTHROPIC_BASE_URL</code></td><td>Upstream-URL (z.&nbsp;B. DeepSeek) — für natives Anthropic leer lassen</td></tr>
         <tr><td><code class="k">MONITOR_PORT</code></td><td>Default <code class="k">8765</code></td></tr>
         <tr><td><code class="k">FACTORY_RUN_LAUNCHER</code></td><td><code class="k">subprocess</code> ⌄ oder <code class="k">queue</code></td></tr>
-        <tr><td><code class="k">FACTORY_UI_REPOS</code></td><td>weitere erlaubte Repo-Pfade (getrennt)</td></tr>
+        <tr><td><code class="k">FACTORY_UI_REPOS</code></td><td>weitere erlaubte Repo-Pfade (pfadgetrennt, <code class="k">:</code> auf macOS/Linux)</td></tr>
         <tr><td><code class="k">FACTORY_REVIEW_MODE</code></td><td><code class="k">strict</code> (Default) oder <code class="k">demo</code></td></tr>
-        <tr><td><code class="k">FACTORY_SANDBOX</code></td><td><code class="k">process</code> ⌄ oder <code class="k">docker</code> (nur Testbefehl)</td></tr>
-        <tr><td><code class="k">FACTORY_NOTIFY_WEBHOOK</code></td><td>optional: Webhook für Benachrichtigungen</td></tr>
+        <tr><td><code class="k">FACTORY_SANDBOX</code></td><td><code class="k">process</code> ⌄ oder <code class="k">docker</code> (nur Testbefehl) · Image: <code class="k">FACTORY_SANDBOX_IMAGE</code></td></tr>
+        <tr><td><code class="k">FACTORY_MAX_TURNS</code> / <code class="k">FACTORY_TIMEOUT_SECONDS</code></td><td>20 ⌄ / 600&nbsp;s ⌄ pro Stufe (CLI-Flags schlagen sie)</td></tr>
+        <tr><td><code class="k">FACTORY_MAX_REPAIRS</code></td><td>Default <code class="k">2</code></td></tr>
+        <tr><td><code class="k">FACTORY_WORKTREE_ROOT</code></td><td>Default <code class="k">.factory-worktrees</code></td></tr>
+        <tr><td><code class="k">FACTORY_NOTIFY_WEBHOOK</code> / <code class="k">FACTORY_NOTIFY_BASE_URL</code></td><td>optional: Webhook + Basis-URL für Task-Links</td></tr>
+        <tr><td><code class="k">FACTORY_TICKET_ROOTS</code> / <code class="k">FACTORY_ALLOWED_HOSTS</code></td><td>erlaubte Sidecar-Wurzeln / erlaubte Host-Header (DNS-Rebinding-Schutz)</td></tr>
       </table>
-      <p class="small muted" style="margin:6px 0 0">⌄ = Standardwert. <code class="k">mise.toml</code> setzt automatisch <code class="k">PYTHONPATH</code> + <code class="k">FACTORY_ROOT</code> und lädt <code class="k">.env</code> maskiert.</p>
+      <p class="small muted" style="margin:5px 0 0">⌄ = Standardwert. <code class="k">mise.toml</code> setzt automatisch <code class="k">PYTHONPATH</code> + <code class="k">FACTORY_ROOT</code> und lädt <code class="k">.env</code> maskiert.</p>
     </div>
   </div>
 
@@ -467,8 +476,11 @@
         <li><b>Port belegt:</b> <code class="k">MONITOR_PORT=8766 mise run ui</code>.</li>
         <li><b>Kein Repo in der Liste:</b> liegt es nicht in <code class="k">examples/</code>? → <code class="k">FACTORY_UI_REPOS</code> setzen.</li>
         <li><b>Kein Commit/Push heimlich:</b> Builder-Bash darf Worktrees nutzen, aber <b>nie</b> <code class="k">git commit/push/merge</code> — Apply kopiert nur Dateien.</li>
+        <li><b>„No new events — may be thinking or stuck“:</b> Agent denkt zwischen Tool-Calls nach oder hängt. Nach ein paar Minuten im Flow/Console prüfen — Pause tut hier nichts.</li>
+        <li><b>Task löschen?</b> Nur abgeschlossene Läufe; aktive Läufe und Queue-Kommandos (max. 50 wartend) lassen sich nicht löschen. Gelöscht ist gelöscht — auch die Evidence.</li>
+        <li><b>Start schlägt mit Fehlercode 2 fehl?</b> Preflight: ungültige <code class="k">factory.toml</code>, Stack-Marker (<code class="k">go.mod</code>, <code class="k">pom.xml</code> …) ohne Vertrag oder fehlende Gate-Binary — Meldung in der Run-Console lesen.</li>
       </ul>
-      <div class="note warn" style="margin-top:7px"><strong>⚠ Vorsicht:</strong> <code class="k">nats:reset</code> löscht die komplette Evidence (JetStream-Volume). Vorher ggf. exportieren — kaputt ist kaputt.</div>
+      <div class="note warn" style="margin-top:4px"><strong>⚠ Vorsicht:</strong> <code class="k">nats:reset</code> löscht die komplette Evidence (JetStream-Volume). Vorher ggf. exportieren — kaputt ist kaputt.</div>
     </div>
   </div>
 

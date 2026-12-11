@@ -27,8 +27,12 @@ Default `FACTORY_SANDBOX=process`:
 - Each agent and the frozen test command run as a host process in a new
   session, with a timeout that kills the process group
 - The environment is an allowlist (`PATH`, `HOME`, `FACTORY_*`,
-  `ANTHROPIC_*` only for LLM roles). `AWS_*`, `GITHUB_TOKEN`, and
-  `SSH_AUTH_SOCK` are dropped
+  `FAKE_*`, `ANTHROPIC_*` only for LLM roles). `FAKE_*` and all
+  `FACTORY_*` (e.g. `FACTORY_NOTIFY_WEBHOOK`) pass through to every
+  role, including the verifier and the frozen test command; only
+  `ANTHROPIC_*` (for non-LLM roles) plus `AWS_*`, `GITHUB_TOKEN`, and
+  `SSH_AUTH_SOCK` are dropped (`orchestrator/sandbox.py:95-109`, `_KEEP`
+  at `:34-62`)
 - Builder `Write`/`Edit` and cwd checks, Tester `write_roots`, and the
   normalised Bash command policy (denies `git commit/push/merge` also
   behind global options and quoting tricks, plus `cd`/redirects out
@@ -72,14 +76,30 @@ This is not a signed audit chain. Optional `NATS_TOKEN`, signed hash
 chains, and an external immutable archive are documented extensions,
 not this tree.
 
+## Evidence deletion
+
+The operator can delete a settled task from the Monitor UI
+(`POST /tasks/{id}/delete`, CSRF control token). Deletion purges the
+task's JetStream evidence (`orchestrator/nats_client.py` `purge_task`,
+including sequence-precise removal of global
+`factory.command.requested`) plus local artifacts (`_meta/<taskId>`,
+`_runs/<taskId>.*`, `_tickets/`). Only settled (completed, failed,
+cancelled) runs can be deleted; an active run or one that exists only
+as a CLI process is refused, and without NATS the endpoint answers
+503. Deleting does not undo an already applied receipt. The stream is
+therefore a local log the operator can erase — it is not a WORM
+archive, and an erased task leaves no tombstone.
+
 ## Monitor
 
 - Ticket sidecars are read only from `{worktree_root}`,
   `FACTORY_ROOT/examples`, and `FACTORY_TICKET_ROOTS`; `ticketPath`
   equality alone is not enough. Plan and research stay under
   `{worktree_root}`
-- `TrustedHostMiddleware` allows `127.0.0.1`, `localhost`, and `[::1]`
-  by default, configurable via `FACTORY_ALLOWED_HOSTS` (DNS rebinding)
+- `TrustedHostMiddleware` allows `127.0.0.1`, `localhost`, `[::1]`, and
+  `testserver` by default, configurable via `FACTORY_ALLOWED_HOSTS`
+  (DNS rebinding). `testserver` is the FastAPI TestClient host used by
+  the test suite (`monitor/app.py:71`)
 - Per-process tokens on apply/command/control endpoints are CSRF
   protection, not authentication. There is no login and no role model
 
@@ -154,9 +174,9 @@ substitute for review in production.
   with reason `builder failed`
 - Ignored worktree files fail closed: `git status --ignored=matching`
   reports them and the gate rejects, except ephemeral caches and
-  `[gate].ignored_allow` patterns (the Spring target allows `target/`).
-  `snapshot_changes` is unchanged; ignored files stay out of the
-  changeset
+  `[gate].ignored_allow` patterns (e.g. a Spring target may allow
+  `target/`). `snapshot_changes` is unchanged; ignored files stay out
+  of the changeset
 - `factory.gate.rejected` is still published by the orchestrator for
   planner/tester failures as well as by the verifier. Do not treat every
   `gate.rejected` as a verifier decision

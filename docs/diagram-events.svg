@@ -50,7 +50,7 @@
   </g>
 
   <text x="80" y="300" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14">optional davor: factory.research.published · bei Gate-Reject: factory.repair.started, dann erneut Builder+Gate</text>
-  <text x="80" y="328" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14">type ist identisch mit dem NATS-Subject. Unbekannte Typen werden abgelehnt.</text>
+  <text x="80" y="328" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14">type ist der letzte Teil des Subjects (factory.&lt;taskId&gt;.&lt;type&gt;); command.requested bleibt global. Unbekannte Typen werden abgelehnt.</text>
   <text x="80" y="372" fill="#7FE8FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15" font-weight="700">python -m monitor.cli --task-id &lt;taskId&gt;</text>
   <text x="80" y="400" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14">Replay der Kette. --live folgt bis factory.task.completed.</text>
 </svg>

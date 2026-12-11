@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 620" role="img" aria-labelledby="t d">
   <title id="t">NATSForge Pipeline</title>
-  <desc id="d">Ticket, Orchestrator, Planner, Tester, Builder, Gate, Reviewer. Optional Researcher. Evidence nur über NATS JetStream. Exit 0 nur bei Gate und Review passed.</desc>
+  <desc id="d">Ticket, Orchestrator, Planner, Tester, Builder, Gate, Reviewer. Optional Researcher. Evidence nur über NATS JetStream. Exit 0 nur bei Gate und Review passed (und ohne Apply-Fehler).</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#07141F"/>
@@ -58,11 +58,11 @@
 
   <rect x="560" y="230" width="240" height="92" rx="16" fill="#0E2233" stroke="#7FE8FF" stroke-width="1.6"/>
   <text x="680" y="270" text-anchor="middle" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="700">7 Reviewer</text>
-  <text x="680" y="294" text-anchor="middle" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13">darf nur rejecten, kein Ticket</text>
+  <text x="680" y="294" text-anchor="middle" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13">passed / rejected / needs_human, kein Ticket</text>
 
   <rect x="820" y="230" width="240" height="92" rx="16" fill="#0E2233" stroke="#7DFFB3" stroke-width="1.6"/>
   <text x="940" y="270" text-anchor="middle" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="700">Merge allowed</text>
-  <text x="940" y="294" text-anchor="middle" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13">Exit 0 nur Gate+Review passed</text>
+  <text x="940" y="294" text-anchor="middle" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13">Exit 0 nur Gate+Review passed (und ohne Apply-Fehler)</text>
 
   <line x1="940" y1="200" x2="160" y2="228" stroke="#7FE8FF" stroke-width="2" fill="none"/>
   <line x1="280" y1="276" x2="298" y2="276" stroke="#FFC457" stroke-width="2" marker-end="url(#arrow-gold)"/>
