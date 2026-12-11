@@ -21,7 +21,9 @@ from monitor.runs import (
     RunManager,
     RunRequestError,
     discover_repos,
+    scaffold_target_repo,
     slugify,
+    validate_repo_name,
 )
 
 
@@ -68,6 +70,113 @@ def test_discover_repos_skips_duplicate_names(tmp_path: Path):
 def test_slugify_strips_path_unfriendly_characters():
     assert slugify("Add slugify!.md") == "add-slugify-md"
     assert slugify("") == "ticket"
+
+
+def test_scaffold_target_repo_writes_python_pytest_scaffold(tmp_path: Path):
+    factory = _factory(tmp_path)
+    target = scaffold_target_repo(factory, "target-pomodoro")
+    assert target == factory / "examples" / "target-pomodoro"
+    assert (target / "pytest.ini").read_text() == (
+        "[pytest]\npythonpath = .\ntestpaths = tests\n"
+    )
+    assert (target / ".gitignore").read_text() == (
+        "__pycache__/\n*.py[cod]\n.pytest_cache/\n.venv/\n"
+    )
+    assert (target / "tests" / "__init__.py").read_text() == ""
+    assert not (target / "factory.toml").exists()
+    assert not (target / ".git").exists()
+    # The new folder joins the discoverable repos for the next form render.
+    assert "target-pomodoro" in [o.name for o in discover_repos(factory)]
+
+
+def test_scaffold_target_repo_is_idempotent_and_never_overwrites(tmp_path: Path):
+    factory = _factory(tmp_path)
+    existing = factory / "examples" / "target-custom"
+    (existing / "tests").mkdir(parents=True)
+    (existing / "pytest.ini").write_text("[pytest]\ncustom = 1\n")
+    (existing / "keep.txt").write_text("mine\n")
+    target = scaffold_target_repo(factory, "target-custom")
+    assert target == existing
+    assert (target / "pytest.ini").read_text() == "[pytest]\ncustom = 1\n"
+    assert (target / "keep.txt").read_text() == "mine\n"
+    assert (target / ".gitignore").is_file()
+    assert (target / "tests" / "__init__.py").is_file()
+    # Second call is a no-op.
+    scaffold_target_repo(factory, "target-custom")
+    assert (target / "keep.txt").read_text() == "mine\n"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["", " ", ".", "..", "../evil", "a/b", "a\\b", ".hidden", "-lead",
+     "_lead", "UPPER", "mit Umlaut", "a b", "a" * 65],
+)
+def test_validate_repo_name_rejects_unsafe_names(bad: str):
+    with pytest.raises(RunRequestError):
+        validate_repo_name(bad)
+
+
+@pytest.mark.parametrize(
+    "good", ["target-pomodoro", "a", "9lives", "my_target-2", "a" * 64]
+)
+def test_validate_repo_name_accepts_safe_names(good: str):
+    assert validate_repo_name(good) == good
+    assert validate_repo_name(f"  {good}  ") == good
+
+
+async def test_start_creates_new_target_repo_and_runs_there(tmp_path: Path):
+    manager = _manager(tmp_path, "print('hello from run')")
+    events: list = []
+    manager.publisher = _collect(events)
+    handle = await manager.start(
+        ticket="# Pomodoro\nBaue einen Timer\n",
+        repo="",
+        create_repo=True,
+        new_repo_name="target-pomodoro",
+    )
+    assert handle.process is not None
+    await asyncio.wait_for(handle.process.wait(), timeout=10)
+    target = tmp_path / "factory" / "examples" / "target-pomodoro"
+    assert (target / "pytest.ini").is_file()
+    assert handle.repo == target.resolve()
+    assert handle.extra.get("repoCreated") is True
+    assert "created target repo: examples/target-pomodoro" in manager.tail(
+        handle.task_id
+    )
+    payload = events[0][2]
+    assert payload["repoName"] == "target-pomodoro"
+    assert payload["repoCreated"] is True
+
+
+async def test_start_create_repo_reuses_existing_folder_without_flag(tmp_path: Path):
+    manager = _manager(tmp_path, "print('hello from run')")
+    events: list = []
+    manager.publisher = _collect(events)
+    existing = tmp_path / "factory" / "examples" / "target-a"
+    (existing / "keep.txt").write_text("mine\n")
+    handle = await manager.start(
+        ticket="# Ticket\n",
+        create_repo=True,
+        new_repo_name="target-a",
+    )
+    assert handle.process is not None
+    await asyncio.wait_for(handle.process.wait(), timeout=10)
+    assert (existing / "keep.txt").read_text() == "mine\n"
+    assert handle.extra.get("repoCreated") is False
+    assert "repoCreated" not in events[0][2]
+
+
+async def test_start_create_repo_rejects_bad_names_before_any_event(tmp_path: Path):
+    manager = _manager(tmp_path)
+    events: list = []
+    manager.publisher = _collect(events)
+    for bad in ("", "../evil", "Bad Name"):
+        with pytest.raises(RunRequestError, match="New target name"):
+            await manager.start(
+                ticket="# Ticket\n", create_repo=True, new_repo_name=bad
+            )
+    assert events == []
+    assert manager.active_count() == 0
 
 
 async def test_start_writes_ticket_and_publishes_request(tmp_path: Path):
@@ -272,6 +381,67 @@ def test_form_lists_allowed_repos(tmp_path: Path):
     assert '<option value="target-a"' in page
     assert '<option value="target-b"' in page
     assert "README.md" not in page
+
+
+def test_form_offers_create_new_target_option(tmp_path: Path):
+    client, _manager, _events = _client(tmp_path)
+    page = client.get("/").text
+    assert 'name="create_repo"' in page
+    assert 'id="run-create-repo"' in page
+    assert "Create new target" in page
+    assert 'name="new_repo"' in page
+    assert 'id="run-new-repo"' in page
+    assert "updateCreateRepo" in page
+
+
+def test_post_create_repo_scaffolds_target_and_redirects(tmp_path: Path):
+    client, manager, events = _client(tmp_path)
+    token = client.app.state.command_token
+    response = client.post(
+        "/tasks",
+        data={
+            "token": token,
+            "ticket": "# Pomodoro\nBaue einen Timer.\n",
+            "name": "pomodoro.md",
+            "repo": "",
+            "create_repo": "on",
+            "new_repo": "target-pomodoro",
+            "review_mode": "strict",
+            "max_turns": "20",
+            "timeout": "600",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    task_id = response.headers["location"].rsplit("/", 1)[-1]
+    handle = manager.get(task_id)
+    assert handle is not None
+    target = tmp_path / "factory" / "examples" / "target-pomodoro"
+    assert handle.repo == target.resolve()
+    assert (target / "pytest.ini").is_file()
+    assert (target / "tests" / "__init__.py").is_file()
+    assert events[0][2]["repoName"] == "target-pomodoro"
+    assert events[0][2]["repoCreated"] is True
+
+
+def test_post_create_repo_bad_name_shows_error_and_preserves_form(tmp_path: Path):
+    client, _manager, events = _client(tmp_path)
+    token = client.app.state.command_token
+    response = client.post(
+        "/tasks",
+        data={
+            "token": token,
+            "ticket": "# Ticket\n",
+            "create_repo": "on",
+            "new_repo": "../evil",
+        },
+    )
+    assert response.status_code == 400
+    assert "New target name" in response.text
+    assert 'value="../evil"' in response.text or "../evil" in response.text
+    assert "checked" in response.text
+    assert events == []
+    assert not (tmp_path / "factory" / "evil").exists()
 
 
 # -- run control: cancel, pause, resume, repair, register ---------------

@@ -685,6 +685,8 @@ def create_app(
             "max_turns": str(form.get("max_turns") or "20"),
             "timeout": str(form.get("timeout") or "600"),
             "researcher": str(form.get("researcher") or "") in {"on", "true", "1"},
+            "create_repo": str(form.get("create_repo") or "") in {"on", "true", "1"},
+            "new_repo": str(form.get("new_repo") or ""),
         }
 
     def _dashboard(request: Request) -> dict:
@@ -723,6 +725,8 @@ def create_app(
                 strategy=submitted["strategy"],
                 max_turns=submitted["max_turns"],
                 timeout=submitted["timeout"],
+                create_repo=submitted["create_repo"],
+                new_repo_name=submitted["new_repo"],
             )
         except RunRequestError as exc:
             dashboard = _dashboard(request)

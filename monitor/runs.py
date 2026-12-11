@@ -174,6 +174,74 @@ def slugify(value: str, fallback: str = "ticket") -> str:
     return slug[:48] or fallback
 
 
+_REPO_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+
+PYTEST_INI_TEXT = "[pytest]\npythonpath = .\ntestpaths = tests\n"
+GITIGNORE_TEXT = "__pycache__/\n*.py[cod]\n.pytest_cache/\n.venv/\n"
+
+
+def validate_repo_name(value: str) -> str:
+    """One directory segment under ``examples/``; nothing path-shaped.
+
+    Rejects path separators, ``..``, hidden names, and empty input so the
+    scaffold can never escape the examples root.
+    """
+    name = str(value or "").strip()
+    if not name or name in {".", ".."} or "/" in name or "\\" in name:
+        raise RunRequestError(
+            "New target name must be a single folder name, e.g. target-pomodoro."
+        )
+    if name.startswith("."):
+        raise RunRequestError("New target name must not start with a dot.")
+    if not _REPO_NAME_RE.fullmatch(name) or len(name) > 64:
+        raise RunRequestError(
+            "New target name may use only lowercase letters, digits, '-' "
+            "and '_', and must start with a letter or digit (max 64 chars)."
+        )
+    return name
+
+
+def scaffold_target_repo(factory_root: Path, name: str) -> Path:
+    """Create ``examples/<name>`` with the Python pytest scaffold.
+
+    Idempotent: an existing directory keeps its files; only missing
+    scaffold files are written and existing content is never overwritten.
+    No ``factory.toml`` is written — the Python pytest default applies,
+    exactly like ``examples/target``.
+    """
+    validated = validate_repo_name(name)
+    examples_dir = Path(factory_root).resolve() / "examples"
+    target = examples_dir / validated
+    try:
+        resolved = target.resolve()
+        resolved.relative_to(examples_dir.resolve())
+    except (OSError, ValueError) as exc:
+        raise RunRequestError(
+            "New target name must stay inside the examples folder."
+        ) from exc
+    if target.exists() and not target.is_dir():
+        raise RunRequestError(f"Cannot create target {validated}: path is a file.")
+    try:
+        (target / "tests").mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise RunRequestError(f"Could not create target {validated}: {exc}") from exc
+    for rel, text in (
+        ("pytest.ini", PYTEST_INI_TEXT),
+        (".gitignore", GITIGNORE_TEXT),
+        ("tests/__init__.py", ""),
+    ):
+        path = target / rel
+        if path.exists():
+            continue
+        try:
+            path.write_text(text, encoding="utf-8")
+        except OSError as exc:
+            raise RunRequestError(
+                f"Could not create target {validated}: {exc}"
+            ) from exc
+    return target
+
+
 def discover_repos(factory_root: Path, extra: str | None = None) -> list[RepoOption]:
     """Repos the UI may start. Only directories under known roots qualify."""
     candidates = allowed_repo_roots(Path(factory_root), extra)
@@ -403,6 +471,22 @@ class RunManager:
             if option.name == value:
                 return option
         raise RunRequestError(f"Repository not allowed: {value}")
+
+    def _find_or_create_repo(
+        self, repo: str, *, create: bool, new_name: str
+    ) -> tuple[RepoOption, bool]:
+        """Resolve the run target, scaffolding ``examples/<new_name>`` on request.
+
+        Returns ``(option, created)``. Creating is a request for a fresh
+        directory under ``examples/``; an existing directory under that
+        name is reused as-is (idempotent), never overwritten.
+        """
+        if create:
+            name = validate_repo_name(new_name)
+            created = not (self.factory_root / "examples" / name).is_dir()
+            path = scaffold_target_repo(self.factory_root, name)
+            return RepoOption(name, path, repo_test_hint(path)), created
+        return self._find_repo(str(repo or "")), False
 
     # -- control --------------------------------------------------------
 
@@ -639,6 +723,8 @@ class RunManager:
         timeout: object = 600,
         repair_reason: str = "",
         repair_of: str | None = None,
+        create_repo: bool = False,
+        new_repo_name: str = "",
     ) -> RunHandle:
         text = str(ticket or "")
         if not text.strip():
@@ -647,7 +733,9 @@ class RunManager:
             raise RunRequestError(
                 f"The ticket is too large ({len(text):,} chars, limit {TICKET_CAP:,})."
             )
-        target = self._find_repo(str(repo or ""))
+        target, repo_created = self._find_or_create_repo(
+            str(repo or ""), create=bool(create_repo), new_name=str(new_repo_name or "")
+        )
         pf_errors, pf_warnings = preflight(target.path, text)
         if pf_errors:
             raise RunRequestError("Preflight failed: " + "; ".join(pf_errors))
@@ -741,6 +829,8 @@ class RunManager:
         if repair_of:
             requested["repairOf"] = str(repair_of)
             requested["repairReason"] = seed_reason
+        if repo_created:
+            requested["repoCreated"] = True
         if pf_warnings:
             requested["preflightWarnings"] = list(pf_warnings)
 
@@ -758,6 +848,7 @@ class RunManager:
                 "researcher": bool(researcher),
                 "maxTurns": turns,
                 "timeout": seconds,
+                "repoCreated": bool(repo_created),
                 "preflightWarnings": list(pf_warnings),
             },
             repair_of=str(repair_of) if repair_of else None,
@@ -813,6 +904,10 @@ class RunManager:
         log = log_path.open("ab")
         try:
             log.write((f"$ {shlex.join(cmd)}\n\n").encode("utf-8"))
+            if repo_created:
+                log.write(
+                    f"created target repo: examples/{target.name}\n\n".encode("utf-8")
+                )
             for warning in pf_warnings:
                 log.write(f"preflight warning: {warning}\n".encode("utf-8"))
             if pf_warnings:

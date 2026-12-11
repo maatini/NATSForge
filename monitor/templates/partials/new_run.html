@@ -37,12 +37,23 @@
     </label>
     <label>
       <span>Repository</span>
-      <select name="repo" id="run-repo" required>
+      <select name="repo" id="run-repo">
         {% for repo in repos %}
         <option value="{{ repo.name }}" data-hint="{{ repo.test_hint or '' }}" {% if form.get('repo', '') == repo.name %}selected{% endif %}>{{ repo.name }} — {{ repo.path }}</option>
         {% endfor %}
       </select>
       <span class="hint" id="repo-hint"></span>
+    </label>
+    <label class="check">
+      <input type="checkbox" name="create_repo" id="run-create-repo" value="on" {% if form.get('create_repo') %}checked{% endif %}>
+      <span>Create new target</span>
+    </label>
+    <label id="run-new-repo-wrap" hidden>
+      <span>New target name (examples/…)</span>
+      <input name="new_repo" id="run-new-repo" type="text"
+             value="{{ form.get('new_repo', '') }}" placeholder="target-pomodoro"
+             pattern="[a-z0-9][a-z0-9_-]*" maxlength="64">
+      <span class="hint">Creates examples/&lt;name&gt; with the Python pytest scaffold (pytest.ini, .gitignore, tests/) and starts the run there. An existing folder is reused unchanged.</span>
     </label>
     <label>
       <span>Review mode</span>
@@ -64,7 +75,7 @@
       </select>
     </label>
     <label>
-      <span>Max turns</span>
+      <span>Max turns (floor per stage)</span>
       <input name="max_turns" id="run-max-turns" type="number" min="1" max="200" value="{{ form.get('max_turns', '20') }}">
     </label>
     <label>
@@ -136,6 +147,30 @@
       updateHint();
     }
 
+    var createRepo = document.getElementById('run-create-repo');
+    var newRepoWrap = document.getElementById('run-new-repo-wrap');
+    var newRepoInput = document.getElementById('run-new-repo');
+    function updateCreateRepo() {
+      if (!createRepo) return;
+      var on = createRepo.checked;
+      if (newRepoWrap) newRepoWrap.hidden = !on;
+      if (newRepoInput) newRepoInput.required = on;
+      if (repoSelect) {
+        repoSelect.disabled = on;
+        repoSelect.required = !on;
+      }
+      if (hint) hint.textContent = on
+        ? 'a new examples/ folder will be scaffolded and used as the target'
+        : (repoSelect && repoSelect.options[repoSelect.selectedIndex]
+            && repoSelect.options[repoSelect.selectedIndex].getAttribute('data-hint')
+            ? 'likely test command: ' + repoSelect.options[repoSelect.selectedIndex].getAttribute('data-hint')
+            : '');
+    }
+    if (createRepo) {
+      createRepo.addEventListener('change', updateCreateRepo);
+      updateCreateRepo();
+    }
+
     var form = document.getElementById('run-form');
     var KEY = 'natsforge-new-run';
     function saved() {
@@ -150,7 +185,10 @@
         if (state.max_turns) document.getElementById('run-max-turns').value = state.max_turns;
         if (state.timeout) document.getElementById('run-timeout').value = state.timeout;
         if (state.researcher) document.getElementById('run-researcher').checked = true;
+        if (state.create_repo && createRepo) createRepo.checked = true;
+        if (state.new_repo && newRepoInput) newRepoInput.value = state.new_repo;
         updateHint();
+        updateCreateRepo();
       }
       form.addEventListener('submit', function () {
         try {
@@ -160,7 +198,9 @@
             strategy: document.getElementById('run-strategy').value,
             max_turns: document.getElementById('run-max-turns').value,
             timeout: document.getElementById('run-timeout').value,
-            researcher: document.getElementById('run-researcher').checked
+            researcher: document.getElementById('run-researcher').checked,
+            create_repo: createRepo ? createRepo.checked : false,
+            new_repo: newRepoInput ? newRepoInput.value : ''
           }));
         } catch (e) {}
       });
