@@ -398,6 +398,7 @@ Die CLI-Flags des Orchestrators stehen unter [Flags](#flags); diese Tabelle list
 | `ANTHROPIC_API_KEY` | — (in `.env`) | Key für Live-Läufe (SDK-Name, auch für DeepSeek). Ohne Key nur Fake-Agenten (Schritt 3 unter *Dein erster Lauf*) |
 | `ANTHROPIC_BASE_URL` | — | Optionaler Upstream-Endpunkt der Anthropic-kompatiblen API (siehe `.env.example`) |
 | `FACTORY_MODEL` | `deepseek-flash` | Default-Modell DeepSeek V4.1 Flash über die Anthropic-kompatible API |
+| `FACTORY_MODEL_<ROLE>` | `FACTORY_MODEL` | Optional pro Rolle (`RESEARCHER`, `PLANNER`, `TESTER`, `BUILDER`, `REVIEWER`); Fallback ist `FACTORY_MODEL` |
 | `FACTORY_MAX_TURNS` | `20` | Schritt-Limit pro Agenten-Stufe (`--max-turns`) |
 | `FACTORY_MAX_REPAIRS` | `2` | Extra Builder+Gate-Versuche nach Gate-Reject (`--max-repairs`) |
 | `FACTORY_WORKTREE_ROOT` | `.factory-worktrees/` | Ablage der Worktrees (`--worktree-root`) |

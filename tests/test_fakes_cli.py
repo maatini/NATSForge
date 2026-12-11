@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
+from agents.plan_schema import validate_plan
 from events.schema import SUBJECTS
 from orchestrator.nats_client import connect_js, replay_task_events
 
@@ -44,7 +45,9 @@ async def test_fake_planner_writes_sidecar_and_publishes(nats_url: str, tmp_path
     code = await fake_planner.run(args)
     assert code == 0
     assert output.exists()
-    assert "add()" in output.read_text()
+    plan_text = output.read_text()
+    assert "add()" in plan_text
+    assert validate_plan(plan_text) == []
     nc, js = await connect_js(nats_url)
     try:
         events = await replay_task_events(js, "task-plan")

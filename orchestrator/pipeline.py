@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
+from agents.plan_schema import format_plan_schema_reason, validate_plan
 from events.schema import AGENT_ORCHESTRATOR, SUBJECTS, make_event, new_task_id
 from orchestrator.apply import (
     ApplyError,
@@ -57,6 +58,7 @@ from orchestrator.target_contract import (
     load_contract,
     preflight,
     run_command,
+    test_command_flags,
     tester_cli_flags,
 )
 from orchestrator.worktree import (
@@ -767,6 +769,18 @@ class Pipeline:
                 status="timeout" if timed_out else "crash",
             )
             return False
+        try:
+            plan_text = self._paths().plan.read_text(encoding="utf-8")
+        except OSError:
+            plan_text = ""
+        errors = validate_plan(plan_text)
+        if errors:
+            await self._reject(
+                format_plan_schema_reason(errors),
+                role="planner",
+                status="error",
+            )
+            return False
         return True
 
     async def _test(self) -> bool:
@@ -810,12 +824,18 @@ class Pipeline:
     async def _build_gate(self) -> bool:
         contract = self.contract
         while True:
-            cmd = _command(self.builder) + self.common + tester_cli_flags(contract) + [
-                "--ticket",
-                str(self.ticket),
-                "--plan",
-                str(self._paths().plan),
-            ]
+            cmd = (
+                _command(self.builder)
+                + self.common
+                + tester_cli_flags(contract)
+                + test_command_flags(contract)
+                + [
+                    "--ticket",
+                    str(self.ticket),
+                    "--plan",
+                    str(self._paths().plan),
+                ]
+            )
             if self.researcher:
                 cmd += ["--research", str(self._paths().research)]
             if self.state.attempt_repair_reason:

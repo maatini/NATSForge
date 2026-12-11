@@ -289,13 +289,18 @@ def write_allowed(rel_posix: str, write_roots: Sequence[str]) -> bool:
     return False
 
 
-def gate_cli_flags(contract: TargetContract) -> list[str]:
+def test_command_flags(contract: TargetContract) -> list[str]:
     flags: list[str] = []
     for part in contract.command:
         if part.startswith("-"):
             flags.append(f"--test-command={part}")
         else:
             flags.extend(["--test-command", part])
+    return flags
+
+
+def gate_cli_flags(contract: TargetContract) -> list[str]:
+    flags = test_command_flags(contract)
     for code in contract.green_exit_codes:
         flags.extend(["--green-exit", str(code)])
     for pattern in contract.ignored_allow:

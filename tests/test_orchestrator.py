@@ -503,6 +503,65 @@ async def test_planner_crash_skips_tester(nats_url: str, tmp_path: Path):
     assert tester_starts == []
 
 
+async def test_thin_plan_skips_tester(nats_url: str, tmp_path: Path):
+    repo = _copy_target(tmp_path)
+    thin = tmp_path / "thin_planner.py"
+    thin.write_text(
+        "import argparse, asyncio, os, sys\n"
+        "from pathlib import Path\n"
+        "ROOT = Path(r'''" + str(ROOT) + "''')\n"
+        "sys.path.insert(0, str(ROOT))\n"
+        "from events.schema import AGENT_PLANNER, SUBJECTS, make_event\n"
+        "from orchestrator.nats_client import connect_js, publish_event\n"
+        "\n"
+        "p = argparse.ArgumentParser()\n"
+        "p.add_argument('--task-id', required=True)\n"
+        "p.add_argument('--worktree', required=True)\n"
+        "p.add_argument('--ticket', required=True)\n"
+        "p.add_argument('--nats-url', required=True)\n"
+        "p.add_argument('--max-turns', type=int, default=20)\n"
+        "p.add_argument('--output', required=True)\n"
+        "p.add_argument('--research', default=None)\n"
+        "args = p.parse_args()\n"
+        "\n"
+        "async def go():\n"
+        "    nc, js = await connect_js(args.nats_url)\n"
+        "    try:\n"
+        "        await publish_event(js, make_event(args.task_id, AGENT_PLANNER, SUBJECTS['factory.agent.started'], {'role': 'planner', 'pid': os.getpid()}))\n"
+        "        path = Path(args.output)\n"
+        "        path.parent.mkdir(parents=True, exist_ok=True)\n"
+        "        path.write_text('# Plan\\n\\nImplement the ticket.\\n')\n"
+        "        await publish_event(js, make_event(args.task_id, AGENT_PLANNER, SUBJECTS['factory.plan.published'], {'path': str(path), 'chars': 8}))\n"
+        "        await publish_event(js, make_event(args.task_id, AGENT_PLANNER, SUBJECTS['factory.agent.finished'], {'role': 'planner', 'status': 'ok'}))\n"
+        "        return 0\n"
+        "    finally:\n"
+        "        await nc.close()\n"
+        "\n"
+        "raise SystemExit(asyncio.run(go()))\n"
+    )
+    result = await run_pipeline(
+        ticket=SAMPLE_TICKET,
+        repo=repo,
+        nats_url=nats_url,
+        worktree_root=tmp_path / "wt",
+        max_turns=5,
+        timeout=30,
+        cleanup=True,
+        **_fakes(planner=str(thin)),
+    )
+    assert result.exit_code == 1
+    events = await _events(nats_url, result.task_id)
+    tester_starts = [
+        e
+        for e in events
+        if e["type"] == SUBJECTS["factory.agent.started"] and e.get("payload", {}).get("role") == "tester"
+    ]
+    assert tester_starts == []
+    rejected = [e for e in events if e["type"] == SUBJECTS["factory.gate.rejected"]]
+    assert rejected
+    assert "invalid plan schema" in (rejected[-1].get("payload") or {}).get("reason", "")
+
+
 async def test_green_tester_skips_builder(nats_url: str, tmp_path: Path):
     repo = _copy_target(tmp_path)
     green = tmp_path / "green_tester.py"

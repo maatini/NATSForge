@@ -29,6 +29,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-turns", type=int, default=20)
     parser.add_argument("--output", required=True)
     parser.add_argument("--research", default=None)
+    parser.add_argument("--planner-retries", type=int, default=1)
     return parser.parse_args(argv)
 
 
@@ -48,7 +49,19 @@ async def run(args: argparse.Namespace) -> int:
         )
         ticket = Path(args.ticket).read_text()
         first = ticket.strip().splitlines()[0] if ticket.strip() else "plan"
-        text = f"# Plan\n\nImplement: {first}\n"
+        text = (
+            "# Plan\n\n"
+            "## Task type\n"
+            "function — follow the ticket as a small change.\n\n"
+            "## Architecture\n"
+            "existing tree: keep the current module layout.\n\n"
+            "## Layers\n"
+            "not layered because this is not a web-app or service.\n\n"
+            "## Simplicity\n"
+            "No extra modules, services, or frameworks.\n\n"
+            "## Steps\n"
+            f"Implement: {first}\n"
+        )
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(text)
         await publish_event(
