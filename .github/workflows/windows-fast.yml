@@ -1,0 +1,36 @@
+name: Windows fast tests
+
+# Nightly/manual platform check. The README claims Windows support, so
+# the fast suite runs there too — non-blocking for its first month
+# (continue-on-error) while signal/process-group differences settle;
+# remove continue-on-error once the job is reliably green.
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  windows-fast:
+    name: Fast tests (windows)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Fast tests (no NATS)
+        run: python -m pytest tests/ -q -m "not integration"

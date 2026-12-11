@@ -1,0 +1,74 @@
+# NATSForge — guidance for coding agents
+
+A small software factory: ticket → planner → tester → builder → deterministic
+gate → reviewer → sealed receipt → optional apply. Agents run as separate
+processes and share evidence only via NATS JetStream (stream `FACTORY`).
+Entry points: `orchestrator/` (pipeline, worker, gate, apply), `agents/`
+(planner/tester/builder/reviewer/verifier/researcher + `harness.py` shared
+guards), `events/schema.py` (closed event schema), `monitor/` (FastAPI +
+Jinja2 + HTMX UI, read-only projection of the stream).
+
+Read `README.md` for operator docs, `docs/THREAT-MODEL.md` for the security
+model, and `docs/superpowers/specs/` for design specs. `HANDOFF.md` is a
+local, gitignored session log — it may not exist in your clone and is never
+committed; do not rely on it.
+
+## Environment — always via mise
+
+System `python3` has no pytest. Use the project venv through mise:
+
+```bash
+mise trust && mise install
+mise run install     # uv pip install -r requirements.txt
+mise run test        # fast suite, no NATS needed (~20 s)
+mise run lint        # ruff check .
+mise run typecheck   # mypy (agents, events, orchestrator, monitor)
+mise run coverage    # fast suite with the 70 % floor
+mise run test:all    # + integration tests against a live NATS (~5 min)
+```
+
+`requirements.txt` is the single dependency source (exact `==` pins).
+`pyproject.toml` holds only tool config (ruff/mypy/coverage) — there is no
+`[project]` table and no build; do not add packaging. Code targets Python
+3.11; UI strings are English, chat/docs may be German.
+
+## Working rules
+
+- **Scope freeze (MVP hardening plan `docs/superpowers/plans/2026-12-11-mvp-plan-punkte-4-8.md`):** until Phase 4 lands, no new strategies, agent roles, event types, or UI features — bugfixes and plan tasks only. New event types/roles/launch paths require a spec in `docs/superpowers/specs/` plus a Threat Model entry. Launch entry points are frozen at three (CLI, worker, monitor subprocess), all building runs through `orchestrator/run_spec.py`.
+
+- **Test first, run the fast suite before you finish.** Tests requesting the
+  `nats_url` fixture are auto-marked `integration` (`tests/conftest.py`) —
+  keep new unit tests NATS-free using the fakes in `tests/fakes/` and the
+  `create_app(index=...)` injection for monitor tests.
+- **Keep policy in one place.** Shared guards live in `agents/harness.py`
+  and `orchestrator/policy.py`; gate/verifier logic in `agents/verifier.py`
+  + `orchestrator/changeset.py`. Do not copy a guard into a second agent —
+  security fixes must land once. `tests/test_harness.py` is the canonical
+  policy matrix; guard tests keep only entry-point-unique cases.
+- **Fail closed.** Reviewer verdicts other than an explicit `passed` are
+  `unavailable`; pytest exit 5 never passes the gate; unknown strategy ids
+  raise instead of falling back (`orchestrator/strategies.py`).
+- **Evidence rules:** new event types need a closed-schema entry in
+  `events/schema.py`; scoped subjects are `factory.<taskId>.<type>` with the
+  payload `type` authoritative. Monitor code is a pure projection — no new
+  store, no new evidence source, no schema invention there.
+- **No git writes from agents.** Builder bash must never run
+  `git commit/push/merge`; the factory itself never commits. Apply copies a
+  sealed receipt into the target repo — it is not a merge.
+- **Monitor UI:** HTMX served locally, no SPA/build step/npm/CDN. Polling
+  partials (`hx-swap="outerHTML"`) must have exactly one root element
+  matching the swap target, or siblings accumulate on every poll.
+- **Big files:** `orchestrator/pipeline.py`, `monitor/app.py`,
+  `monitor/render.py`, `monitor/runs.py` are each 1,000+ lines. Prefer
+  extracting pure helpers (as in `monitor/status.py`, `monitor/flow.py`)
+  over growing them further.
+- Do not commit `examples/target` leftovers, `.factory-worktrees/`,
+  `.nats-store/`, or a stray `uv.lock` (requirements.txt is canonical;
+  `uv.lock` is gitignored on purpose).
+
+## Before committing
+
+Run `mise run lint && mise run typecheck && mise run test`, then check
+`git status` — the working tree often carries unrelated session changes;
+stage only your own files. Never start the host UI, run Wave 5, or
+commit/push/merge without an explicit operator GO.

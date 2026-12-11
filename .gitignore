@@ -17,3 +17,5 @@ build/
 .commandcode/
 ember-analyse.md
 ember-verifikation-und-plan.md
+.superpowers/
+uv.lock
