@@ -871,6 +871,7 @@ def _protocol_tester_script() -> str:
         "    p.add_argument(flag, default='x')\n"
         "p.add_argument('--research', default=None)\n"
         "p.add_argument('--write-root', action='append', default=None)\n"
+        "p.add_argument('--mutable-existing', action='append', default=None)\n"
         "p.add_argument('--test-command', action='append', default=None)\n"
         "a = p.parse_args()\n"
         "wt = Path(a.worktree)\n"
@@ -892,10 +893,7 @@ async def test_tester_rewriting_mutable_existing_passes_guard(
         'mutable_existing = ["tests/test_utils.py"]\n'
     )
     protocol = tmp_path / "protocol_tester.py"
-    script = _protocol_tester_script().replace(
-        "'--write-root', action='append', default=None",
-        "'--write-root', action='append', default=None",
-    )
+    script = _protocol_tester_script()
     script = script.replace(
         "print('protocol tests written')\n",
         "(wt / 'tests' / 'test_utils.py').write_text(\n"
