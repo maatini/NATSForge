@@ -11,64 +11,17 @@ from pathlib import Path
 from typing import Any
 
 from events.schema import SUBJECTS
+from monitor.activity import (
+    ROLE_LABEL as _ROLE_LABEL,
+)
+from monitor.activity import describe_tool as _tool_text
+from monitor.activity import payload_model_chips
 from monitor.flow import (
     first_line,
     format_bytes,
     format_count,
     shorten_path,
-    shrink_in_text,
 )
-
-_ROLE_LABEL = {
-
-    "researcher": "Researcher",
-
-    "planner": "Planner",
-
-    "tester": "Tester",
-
-    "builder": "Builder",
-
-    "verifier": "Gate",
-
-    "gate": "Gate",
-
-    "reviewer": "Reviewer",
-
-    "orchestrator": "Orchestrator",
-
-    "human": "Human",
-
-    "triage": "Triage",
-
-}
-
-
-
-
-_TOOL_VERB = {
-
-    "read": "Reads",
-
-    "write": "Writes",
-
-    "edit": "Edits",
-
-    "notebookedit": "Edits",
-
-    "bash": "Runs",
-
-    "grep": "Searches",
-
-    "glob": "Lists",
-
-    "webfetch": "Fetches",
-
-    "websearch": "Searches",
-
-}
-
-
 
 
 @dataclass(frozen=True)
@@ -111,36 +64,6 @@ def _status_text(status: str | None, exit_code: Any = None) -> str:
     if value:
         return value
     return "finished"
-
-
-def _split_summary(summary: str) -> tuple[str, list[str]]:
-    """Split `Read path content_chars=12` into body and extra chips."""
-    parts = str(summary or "").split()
-    extras: list[str] = []
-    while len(parts) > 1:
-        key, sep, value = parts[-1].partition("=")
-        if sep and key == "content_chars" and value.isdigit():
-            extras.insert(0, f"content {format_count(int(value))} chars")
-            parts.pop()
-            continue
-        break
-    return " ".join(parts), extras
-
-
-def _tool_text(
-    tool: str,
-    summary: str,
-    *,
-    worktree: str | None = None,
-    sidecar_dir: str | None = None,
-) -> tuple[str, list[str]]:
-    body, extras = _split_summary(summary)
-    tokens = body.split()
-    if tokens and tokens[0].lower() == tool.lower():
-        body = body[len(tokens[0]) :].strip()
-    body = shrink_in_text(body, worktree=worktree, sidecar_dir=sidecar_dir)
-    verb = _TOOL_VERB.get(tool.lower(), tool)
-    return (f"{verb} {body}" if body else verb), extras
 
 
 def _path(path: str | None, *, worktree: str | None, sidecar_dir: str | None) -> str:
@@ -338,7 +261,13 @@ def _lifecycle_line(event_type, payload, label, worktree, sidecar_dir):
         if path:
             bits.append(_path(str(path), worktree=worktree, sidecar_dir=sidecar_dir))
         detail = str(path) if path else ""
-        return EventLine(kind="started", text=" · ".join(bits), detail=detail, tone="run")
+        return EventLine(
+            kind="started",
+            text=" · ".join(bits),
+            detail=detail,
+            tone="run",
+            chips=tuple(payload_model_chips(payload)),
+        )
 
 
     if event_type == SUBJECTS["factory.agent.finished"]:
@@ -362,7 +291,13 @@ def _lifecycle_line(event_type, payload, label, worktree, sidecar_dir):
         if path:
             bits.append(_path(str(path), worktree=worktree, sidecar_dir=sidecar_dir))
         detail = str(path) if path else ""
-        return EventLine(kind="started", text=" · ".join(bits), detail=detail, tone="run")
+        return EventLine(
+            kind="started",
+            text=" · ".join(bits),
+            detail=detail,
+            tone="run",
+            chips=tuple(payload_model_chips(payload)),
+        )
 
 
     return None

@@ -11,6 +11,14 @@ from collections.abc import Sequence
 from datetime import datetime, timezone
 from typing import Any
 
+from monitor.activity import (
+    Activity,
+    activity_view,
+    derive_activity,
+    model_label,
+    triple_of,
+)
+from monitor.activity import split_summary as _split_summary  # noqa: F401  (re-exported helper)
 from monitor.flow import (
     ROLE_ORDER,
     Flow,
@@ -37,7 +45,6 @@ from monitor.render_lines import (  # noqa: F401  (re-exported helpers)
     _lifecycle_line,
     _path,
     _role_of,
-    _split_summary,
     _status_text,
     _status_tone,
     _tool_text,
@@ -232,6 +239,34 @@ def _line_view(event: dict[str, Any], *, worktree: str | None, sidecar_dir: str 
     }
 
 
+def _stage_lines(
+    run: StageRun, *, worktree: str | None, sidecar_dir: str | None
+) -> list[dict[str, Any]]:
+    """Event lines of one stage, with the stage model chip attached.
+
+    The chip appears on the first tool/file line per distinct model —
+    and again when a later line carries a different model — instead of
+    repeating it on every line. The started line already carries the
+    model chips from its own payload.
+    """
+    views = [
+        _line_view(event, worktree=worktree, sidecar_dir=sidecar_dir)
+        for event in run.events
+    ]
+    seen: set[str] = set()
+    for view in views:
+        if view["kind"] not in {"tool", "file"}:
+            continue
+        payload = view["event"].get("payload") or {}
+        model = triple_of(payload)[0] or run.model
+        if model and model not in seen:
+            seen.add(model)
+            chips = list(view["chips"])
+            chips.append(f"model {model}")
+            view["chips"] = tuple(chips)
+    return views
+
+
 _ISOLATION = (
     "Sees the worktree and the event stream. Does not receive the ticket or the plan."
 )
@@ -251,6 +286,15 @@ def _run_facts(run: StageRun, *, test_command: Sequence[str] = ()) -> list[dict[
         add("Attempt", str(run.attempt))
     if run.source == "orchestrator":
         add("Source", "orchestrator event")
+    label = model_label(run.model, run.provider, run.effort)
+    if label:
+        add("Model", label)
+    elif run.role == "gate":
+        add("Model", "deterministic — no model")
+    elif any(
+        str(e.get("type") or "").endswith("agent.started") for e in run.events
+    ):
+        add("Model", "— (no model in event)")
     if run.started_at:
         add("Started", str(run.started_at))
     if run.finished_at:
@@ -512,6 +556,7 @@ def _flow_progress(
     *,
     now: datetime | None,
     last_event_dt: datetime | None,
+    activity: Activity | None = None,
 ) -> dict[str, Any]:
     """Progress-bar derivation twin of monitor.status.progress_view.
 
@@ -585,6 +630,7 @@ def _flow_progress(
         "idle_duration": format_duration(idle_s),
         "stale": stale,
         "last_event_at": last_event_dt.isoformat() if last_event_dt else "",
+        "activity": activity_view(activity) if not settled and not awaiting else None,
     }
 
 
@@ -642,10 +688,7 @@ def flow_view(flow: Flow, *, now: datetime | None = None) -> dict[str, Any]:
                 "source": run.source,
                 "summary": _run_summary(run),
                 "counts": _tool_counts(run),
-                "lines": [
-                    _line_view(event, worktree=worktree, sidecar_dir=sidecar)
-                    for event in run.events
-                ],
+                "lines": _stage_lines(run, worktree=worktree, sidecar_dir=sidecar),
                 "inputs": [
                     _input_view(item, worktree=worktree, sidecar_dir=sidecar)
                     for item in run.inputs
@@ -729,7 +772,20 @@ def flow_view(flow: Flow, *, now: datetime | None = None) -> dict[str, Any]:
         "finished": format_clock(flow.finished_at),
         "stepper": stepper,
         "progress": _flow_progress(
-            flow, stepper, cards, now=effective_now, last_event_dt=last_event_dt
+            flow,
+            stepper,
+            cards,
+            now=effective_now,
+            last_event_dt=last_event_dt,
+            activity=derive_activity(
+                [event for stage in flow.runs for event in stage.events],
+                stage=next(
+                    (stage.role for stage in reversed(flow.runs) if stage.status == "running"),
+                    "queued",
+                ),
+                worktree=worktree,
+                sidecar_dir=sidecar,
+            ),
         ),
         "outcome": outcome,
         "context": {

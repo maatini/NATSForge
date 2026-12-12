@@ -26,7 +26,9 @@ from monitor.runs import (
     slugify,
     validate_repo_name,
 )
+from orchestrator.changeset import ignored_paths
 from orchestrator.target_contract import load_contract
+from orchestrator.worktree import ensure_git_repo
 
 
 def _factory(tmp_path: Path) -> Path:
@@ -98,16 +100,25 @@ def test_scaffold_target_repo_writes_python_pytest_scaffold(tmp_path: Path):
 
 
 @pytest.mark.parametrize(
-    "stack, marker, command_tail, write_roots",
+    "stack, marker, command_tail, write_roots, ignored_allow",
     [
-        ("go", "go.mod", ("go", "test", "./..."), (".",)),
-        ("java", "pom.xml", ("mvn", "test"), ("src/test",)),
-        ("node", "package.json", ("npm", "test"), ("tests",)),
-        ("rust", "Cargo.toml", ("cargo", "test"), ("tests",)),
+        # mvn/cargo test create target/ and npm installs create
+        # node_modules/ inside the worktree; without an explicit
+        # [gate].ignored_allow the deterministic gate would reject its
+        # own build byproducts as "ignored file in changeset".
+        ("go", "go.mod", ("go", "test", "./..."), (".",), ()),
+        ("java", "pom.xml", ("mvn", "test"), ("src/test",), ("target/",)),
+        ("node", "package.json", ("npm", "test"), ("tests",), ("node_modules/", "dist/")),
+        ("rust", "Cargo.toml", ("cargo", "test"), ("tests",), ("target/",)),
     ],
 )
 def test_scaffold_target_repo_writes_stack_preset(
-    tmp_path: Path, stack: str, marker: str, command_tail: tuple, write_roots: tuple
+    tmp_path: Path,
+    stack: str,
+    marker: str,
+    command_tail: tuple,
+    write_roots: tuple,
+    ignored_allow: tuple,
 ):
     factory = _factory(tmp_path)
     target = scaffold_target_repo(factory, f"target-{stack}", stack)
@@ -117,6 +128,37 @@ def test_scaffold_target_repo_writes_stack_preset(
     assert contract.command == command_tail
     assert contract.green_exit_codes == (0,)
     assert contract.write_roots == write_roots
+    assert contract.ignored_allow == ignored_allow
+
+
+@pytest.mark.parametrize(
+    "stack, byproduct",
+    [
+        ("java", "target/classes/factory/App.class"),
+        ("node", "node_modules/left-pad/index.js"),
+        ("node", "dist/main.js"),
+        ("rust", "target/debug/web-app"),
+    ],
+)
+def test_scaffold_contract_allows_stack_build_byproducts(
+    tmp_path: Path, stack: str, byproduct: str
+):
+    """The gate rejects ignored files; the scaffold must allow its own builds.
+
+    Regression for a Java run that passed `mvn test` but failed the gate
+    with "ignored file in changeset: target/": the generated contract
+    declared no ignored_allow, so the gate flagged the byproducts of its
+    own test command.
+    """
+    factory = _factory(tmp_path)
+    target = scaffold_target_repo(factory, f"target-{stack}", stack)
+    ensure_git_repo(target)
+    artifact = target / byproduct
+    artifact.parent.mkdir(parents=True, exist_ok=True)
+    artifact.write_text("byproduct\n")
+    contract = load_contract(target)
+    assert ignored_paths(target) != ()
+    assert ignored_paths(target, contract.ignored_allow) == ()
 
 
 @pytest.mark.parametrize(

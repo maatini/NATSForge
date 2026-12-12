@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from monitor.activity import Activity, activity_view, derive_activity
 from monitor.flow import format_duration, format_relative, parse_timestamp
 from monitor.strategies import (
     strategy_includes_researcher,
@@ -56,6 +57,7 @@ class TaskSummary:
     strategy_id: str = "implement"
     triage_outcome: str = ""
     triage_reason_code: str = ""
+    activity: Activity | None = None
 
     @property
     def progress(self) -> dict[str, Any]:
@@ -307,6 +309,7 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:  # noq
         strategy_id=strategy_id,
         triage_outcome=triage_outcome,
         triage_reason_code=triage_reason_code,
+        activity=derive_activity(events, stage=stage, worktree=worktree),
     )
 
 
@@ -334,6 +337,9 @@ def progress_view(
     nothing for ``STALE_AFTER_S`` — agent thinking is normal between tool
     calls, silence past the threshold is worth naming. Paused and
     awaiting-human runs are legitimately idle and never stale.
+    ``activity`` carries the current/last action of the open stage
+    (see ``monitor.activity``); it is suppressed for settled and
+    awaiting-human runs so a terminal verdict is never overridden.
     """
     current = now or datetime.now(timezone.utc)
     if current.tzinfo is None:
@@ -419,4 +425,7 @@ def progress_view(
         "idle_duration": format_duration(idle_s),
         "stale": stale,
         "last_event_at": summary.last_event_at or "",
+        "activity": activity_view(summary.activity)
+        if not settled and not awaiting
+        else None,
     }

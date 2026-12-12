@@ -271,6 +271,11 @@ def factory_toml_text(stack: str, name: str = "") -> str:
     """
     if stack not in TARGET_STACKS:
         raise RunRequestError(f"Unknown target stack: {stack}.")
+    # The deterministic gate rejects ignored worktree files fail-closed.
+    # Stacks whose test command writes a gitignored build directory must
+    # therefore allow exactly that directory, or the gate would reject
+    # its own build byproducts ("ignored file in changeset: target/").
+    ignored_allow = ""
     if stack == "python":
         command = 'command = ["python3", "-m", "pytest", "-q"]'
         reds = "tester_red_exit_codes = [0, 5]\n"
@@ -283,20 +288,24 @@ def factory_toml_text(stack: str, name: str = "") -> str:
         command = 'command = ["mvn", "test"]'
         reds = ""
         roots = 'write_roots = ["src/test"]'
+        ignored_allow = 'ignored_allow = ["target/"]\n'
     elif stack == "node":
         command = 'command = ["npm", "test"]'
         reds = ""
         roots = 'write_roots = ["tests"]'
+        ignored_allow = 'ignored_allow = ["node_modules/", "dist/"]\n'
     else:  # rust
         command = 'command = ["cargo", "test"]'
         reds = ""
         roots = 'write_roots = ["tests"]'
+        ignored_allow = 'ignored_allow = ["target/"]\n'
     return (
         "# Written by \"Create new target\" in the monitor; edit freely.\n"
         f"# Stack: {stack}\n"
         "[gate]\n"
         f"{command}\n"
         "green_exit_codes = [0]\n"
+        f"{ignored_allow}"
         "\n"
         "[tester]\n"
         f"{roots}\n"
@@ -344,7 +353,7 @@ def _scaffold_files(stack: str, name: str) -> list[tuple[str, str]]:
                 '  "scripts": { "test": "node --test tests/" }\n'
                 "}\n",
             ),
-            (".gitignore", "node_modules/\n.DS_Store\n"),
+            (".gitignore", "node_modules/\ndist/\n.DS_Store\n"),
             ("tests/.gitkeep", ""),
         ]
     else:  # rust

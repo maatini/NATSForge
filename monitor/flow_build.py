@@ -304,6 +304,9 @@ class _FlowBuilder:
                     run = new_run(role, event, inputs=inputs_for(role, repair=self.repair_reason))
                     if role == "builder":
                         self.repair_reason = None
+                run.model = str(payload.get("model") or "") or None
+                run.provider = str(payload.get("provider") or "") or None
+                run.effort = str(payload.get("effort") or "") or None
                 if payload.get("worktree") and not self.worktree:
                     self.worktree = str(payload["worktree"])
                 if run is None:  # pragma: no cover - defensive

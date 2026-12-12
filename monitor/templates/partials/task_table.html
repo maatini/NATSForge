@@ -60,6 +60,9 @@
         <span class="progress-track progress-mini" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ prog.percent }}" aria-label="Progress: {{ prog.current_label }}, {{ prog.percent }} percent"><span class="progress-fill tone-{{ prog.tone }}" style="width: {{ prog.percent }}%"></span></span>
         <span class="muted">{{ prog.percent }}%{% if prog.elapsed %} · {{ prog.elapsed }} in stage{% endif %}</span>
         {% endif %}
+        {% if prog and prog.activity %}
+        <span class="activity activity-compact" title="{{ prog.activity.text }}{% if prog.activity.model_text %} · {{ prog.activity.model_text }}{% endif %}">{{ prog.activity.text }}{% if prog.activity.model_short %} · {{ prog.activity.model_short }}{% endif %}</span>
+        {% endif %}
       </td>
       <td><span class="badge gate-{{ task.gate }}">{{ task.gate }}</span></td>
       <td><span class="badge review-{{ task.review }}">{{ task.review }}</span></td>

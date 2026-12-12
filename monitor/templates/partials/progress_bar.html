@@ -10,5 +10,8 @@
     {% if progress.active and progress.idle_label %}<span>· last event {{ progress.idle_label }}</span>{% endif %}
     {% if progress.stale %}<span class="progress-stale">no new events for {{ progress.idle_duration }} — may be thinking or stuck</span>{% endif %}
   </span>
+  {% if progress.activity %}
+  <span class="activity" title="{{ progress.activity.detail or progress.activity.text }}">{% if progress.stale %}Last action: {% endif %}{{ progress.activity.text }}{% if progress.activity.model_text %} · <span class="chip">{{ progress.activity.model_text }}</span>{% endif %}{% if progress.activity.model_changed %} <span class="chip">model changed</span>{% endif %}</span>
+  {% endif %}
 </span>
 {% endif %}

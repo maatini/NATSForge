@@ -87,6 +87,11 @@ class StageRun:
     result_detail: str = ""
     replayed_events: int | None = None
     events: list[dict[str, Any]] = field(default_factory=list)
+    # Model triple from this run's agent.started payload (None = the
+    # event carried none: fake agent, gate, or a synthetic run).
+    model: str | None = None
+    provider: str | None = None
+    effort: str | None = None
 
 
 @dataclass(frozen=True)

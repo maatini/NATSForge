@@ -3,6 +3,8 @@
   <td>{{ event.type }}</td>
   <td>{{ event.agentId }}</td>
   <td>
+    {% set action_text = event | event_action_text %}
+    {% if action_text %}<span class="event-action">{{ action_text }}{% if event.payload and event.payload.model %} · <span class="chip">model {{ event.payload.model }}</span>{% endif %}</span>{% endif %}
     <details>
       <summary>payload</summary>
       <pre>{{ event.payload | event_payload }}</pre>

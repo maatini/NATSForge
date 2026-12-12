@@ -368,6 +368,12 @@ a.chip:hover, a.chip.active { color: var(--fg); border-color: var(--muted); }
   font-size: 0.8rem; color: var(--muted); margin-top: 0.3rem;
 }
 .progress-meta strong { color: var(--fg); }
+.activity { display: block; margin-top: 0.2rem; font-size: 0.85rem; color: var(--fg); }
+.activity-compact {
+  color: var(--muted); font-size: 0.85em; max-width: 22rem;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.event-action { display: block; margin-bottom: 0.25rem; }
 .progress-stale { color: #e8b64c; font-weight: 600; }
 .progress-mini { min-width: 5rem; margin-top: 0.3rem; }
 .step.tone-run .step-symbol { animation: step-pulse 1.2s ease-in-out infinite alternate; }

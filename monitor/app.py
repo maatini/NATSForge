@@ -29,7 +29,7 @@ from monitor.files import (
 )
 from monitor.flow import format_duration, format_relative
 from monitor.index import EventIndex
-from monitor.render import role_label
+from monitor.render import render_event, role_label
 from monitor.routes.apply import build_apply_router
 from monitor.routes.control import build_control_router
 from monitor.routes.decision import build_decision_router
@@ -145,6 +145,9 @@ def create_app(  # noqa: C901 -- baseline; split in plan Phase 3B
     templates = Jinja2Templates(directory=str(MONITOR_DIR / "templates"))
     templates.env.filters["event_payload"] = lambda payload: json.dumps(
         payload or {}, indent=2, ensure_ascii=False
+    )
+    templates.env.filters["event_action_text"] = lambda event: (
+        render_event(event).text if isinstance(event, dict) else ""
     )
     templates.env.globals["format_duration"] = format_duration
     templates.env.globals["relative_time"] = format_relative
