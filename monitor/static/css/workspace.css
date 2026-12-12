@@ -1,0 +1,172 @@
+/* One palette for native controls, server fragments and the workspace shell. */
+:root {
+  color-scheme: dark;
+  --bg: #0c1018; --side: #101520; --panel: #151c29; --raised: #1c2535; --line: #2a3548;
+  --fg: #eef2fc; --muted: #a4b0c6; --run: #94b5ff; --ok: #5eddb1; --fail: #ff8c90;
+  --warn: #f8c575; --pend: #a9b5cb; --purple: #c5b2ff; --accent: #405ad6;
+  --code: #0f141f; --radius: 12px; --rail: 218px; --pad: clamp(18px, 3.2vw, 56px);
+}
+:root[data-theme=light] {
+  color-scheme: light;
+  --bg: #f6f8fc; --side: #fff; --panel: #fff; --raised: #f0f3f9; --line: #dce2ed;
+  --fg: #18243a; --muted: #576782; --run: #2e50c8; --ok: #097047; --fail: #b32637;
+  --warn: #945700; --pend: #52617b; --purple: #713eae; --code: #f5f7fb;
+}
+[hidden] {display: none !important}
+body {font: 14px/1.5 "Segoe UI", "Helvetica Neue", Arial, "Liberation Sans", system-ui, sans-serif; -webkit-font-smoothing: antialiased}
+button,input,select,textarea {font-family: inherit}
+body, .task-table, .metrics {font-variant-numeric: tabular-nums}
+svg {vertical-align: middle; flex-shrink: 0}
+:where(h1,h2,h3,p,code,td,summary,dd) {overflow-wrap: anywhere}
+:where(section,article,form,div,label,input,select,textarea,main) {min-width: 0}
+:where(input,textarea,select,pre,code) {max-width: 100%}
+h1 {font-size: clamp(23px,2.1vw,30px); letter-spacing: -.04em; line-height: 1.25; margin: 0}
+h2 {font-size: 17px; font-weight: 650; letter-spacing: -.02em}
+a {text-underline-offset: 3px}
+small,.muted,.hint {color: var(--muted)}
+code,pre,.src-line {font-family: ui-monospace, 'Liberation Mono', monospace; font-size: .92em}
+code {background: transparent}
+pre {background: var(--code); border-radius: 8px}
+:target {scroll-margin-top: 85px}
+.skip-link {position: fixed; top: -150px; z-index: 20; background: var(--panel); padding: 1rem}
+.skip-link:focus {top: 0}
+.top {padding: 0 22px; background: var(--side); height: 64px; flex-wrap: nowrap; gap: 16px; position: sticky; top: 0; z-index: 12}
+.brand {display: flex; align-items: center; gap: 9px; font-size: 18px; font-weight: 720; letter-spacing: -.045em; text-decoration: none; color: var(--fg); margin-right: auto}
+.icon-button {background: none; border: 0; padding: 5px; color: var(--muted); cursor: pointer}
+.icon-button:hover {color: var(--run)}
+.nats-status {white-space: nowrap; font-size: 12px; font-weight: 550}
+.nats-status span {margin-inline-end: 4px}
+.top .notify-btn, #theme-switch {margin: 0; font-size: 12px; padding: 6px 10px; min-height: 32px}
+.workspace {display: grid; grid-template-columns: var(--rail) minmax(0,1fr)}
+.collapsed .workspace {grid-template-columns: minmax(0,1fr)}
+.collapsed #workspace-nav {display: none}
+#workspace-nav {padding: 23px 14px; border-right: 1px solid var(--line); background: var(--side); position: sticky; top: 64px; height: calc(100dvh - 64px); overflow: auto}
+#workspace-nav h2,.eyebrow {color: var(--muted); letter-spacing: .12em; font-weight: 650; font-size: 10.5px; text-transform: uppercase}
+#workspace-nav h2 {margin: 6px 12px 12px}
+#workspace-nav h2:not(:first-child) {margin-top: 30px}
+#workspace-nav a {display: flex; gap: 11px; align-items: center; border-radius: 7px; color: var(--muted); padding: 10px 12px; text-decoration: none; font-weight: 520; font-size: 13px; margin: 3px 0}
+#workspace-nav a:hover,.open-run:hover {background: var(--raised); color: var(--fg)}
+#workspace-nav [aria-current] {background: color-mix(in srgb,var(--run) 12%,transparent); color: var(--run)}
+[data-count] {margin-left: auto; font-size: 12px}
+.repo-name {overflow: hidden; text-overflow: ellipsis; white-space: nowrap}
+main {padding: 30px var(--pad) 80px; width: 100%; max-width: 1660px; margin-inline: auto}
+.page-title,.section-title,.tile-title,.tile-foot {display: flex; justify-content: space-between; align-items: center; gap: 12px}
+.page-title {margin: 0 0 23px}
+.eyebrow {margin: 0 0 4px}
+.page-title h1 {display: inline; margin-right: auto}
+.button, .copy, #theme-switch {border: 1px solid var(--line); color: var(--fg); background: var(--panel); border-radius: 7px; font: 550 13px/1.4 "Segoe UI", "Helvetica Neue", Arial, "Liberation Sans", system-ui, sans-serif; margin: 0; cursor: pointer; padding: 8px 12px; text-decoration: none}
+.button.primary {background: var(--accent); color: white; border-color: var(--accent); box-shadow: 0 1px 3px #16265725}
+.button.primary:hover {background: #3146b7; border-color: #3146b7}
+.page-title .button {display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; padding: 10px 15px}
+.button.danger {border-color: var(--line); background: transparent}
+.copy {font-size: 11px; padding: 2px 6px}
+.panel,.new-run[open],.inbox,.metric {border: 1px solid var(--line); background: var(--panel); border-radius: var(--radius); box-shadow: 0 2px 4px #0f193105}
+.new-run:not([open]) {margin: 0; padding: 0; border: none}
+.new-run:not([open])>summary {display: none}
+.new-run[open] {padding: 22px}
+.new-run>summary::after {content: 'Close ×'; color: var(--muted); margin-left: auto}
+.run-form {grid-template-columns: repeat(auto-fit,minmax(min(210px,100%),1fr)); gap: 16px}
+.run-form .wide,.advanced {grid-column: 1/-1}
+.advanced {border-block: 1px solid var(--line); padding-block: 14px}
+.advanced summary {cursor: pointer; font-weight: 600}
+#option-summary {font-weight: 400; margin-left: 10px; font-size: 12px}
+.run-form :is(textarea, select, input[type=text],input[type=file],input[type=number]),.task-filters :is(input[type=search],select),.filterbar :is(select,input[type=search]),.run-actions input[type=text],.decision-form textarea,.diff-tools select,.diff-tools input[type=search] {
+  font-size: 13px; padding: 8px 10px; min-height: 36px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--fg);
+}
+.run-form textarea {background: var(--code)}
+.task-filters {display: grid; grid-template-columns: minmax(155px,1.8fr) repeat(4, minmax(110px,1fr)) auto auto; gap: 10px; margin-bottom: 20px}
+.task-filters .grow {grid-column: 1; grid-row: 1}
+.task-filters label {font-size: 12px; font-weight: 500}
+.reset {align-self: end; padding: 8px 0; font-size: 13px}
+.metrics {display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 15px; margin-bottom: 20px}
+.metric {--tone: var(--run); display: grid; grid-template-columns: 1fr auto; gap: 6px; padding: clamp(12px,1.5vw,22px); text-decoration: none; color: var(--muted); font-weight: 530; font-size: 13px}
+[data-metric=done] {--tone: var(--ok)} [data-metric=failed] {--tone: var(--fail)} [data-metric=human] {--tone: var(--warn)}
+.metric strong {font-size: 29px; line-height: 1.18; letter-spacing: -.04em; color: var(--fg); font-weight: 660}
+.metric i {grid-row: 1/3; grid-column: 2; display: grid; place-items: center; align-self: center; width: 39px; height: 39px; border-radius: 11px; background: color-mix(in srgb, var(--tone) 12%, transparent); color: var(--tone)}
+.metric:hover,.metric[aria-current] {border-color: var(--tone)}
+.inbox {border-left: 3px solid var(--warn); padding: 15px 19px}
+.inbox h2 {font-size: 15px; margin: 0 0 8px}
+.inbox-label {font-size: 13px; min-width: 200px}
+.inbox-group {margin-top: 10px; gap: 8px; align-items: center}
+.inbox-label svg {margin-right: 5px}
+.inbox .chip,.failure-groups .chip,.changes .chip,.run-context .chip {max-width: 100%; white-space: normal; overflow-wrap: anywhere; font-size: 12px; padding: 3px 7px}
+.inbox .chip {text-decoration: none; border-radius: 6px; color: var(--fg); background: var(--raised)}
+.inbox .chip:hover {border-color: var(--run)}
+.failure-groups {margin-top: 10px; font-size: 12px}
+.failure-group.active {outline: 1px solid var(--fail)}
+.section-title {margin: 26px 0 12px}
+.section-title h2 {margin: 0}
+.section-title small {font-size: 12px; font-weight: 500; background: var(--raised); border-radius: 6px; padding: 2px 7px; margin-left: 5px}
+.active-grid {display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px,100%),1fr)); gap: 14px}
+.run-tile {padding: 18px 20px}
+.tile-title {align-items: start}
+.ticket-link {font-weight: 630; color: var(--fg); text-decoration: none; overflow-wrap: anywhere}
+.run-tile .ticket-link {font-size: 16px; letter-spacing: -.02em}
+.ticket-link:hover {color: var(--run); text-decoration: underline}
+.ticket-meta {display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; margin: 3px 0}
+.mini-flow {font-size: 12px; display: flex; flex-wrap: wrap; gap: 9px; margin: 18px 0 4px; color: var(--muted)}
+.run-tile .progress-mini {width: 100%; margin: 6px 0; height: 5px; display: block}
+.run-tile .activity-compact {font-size: 13px; margin: 8px 0; color: var(--fg); max-width: 100%}
+.tile-foot {font-size: 12px; margin-top: 12px}
+.tile-foot a {text-decoration: none; font-weight: 600; white-space: nowrap}
+.badge {font-size: 12px; font-weight: 550; border-radius: 6px; padding: 3px 8px; background: var(--raised)}
+.result-done {color: var(--ok)} .result-failed {color: var(--fail)}
+.warn,.result-human,.decision-missing,.role-waiting,.review-needs_human {color: var(--warn)}
+.history {overflow: hidden}
+.task-table {font-size: 13px; min-width: 0}
+.task-table th,.task-table td {vertical-align: middle; padding: 13px 17px}
+.task-table th {background: var(--raised); color: var(--muted); font-size: 12px; font-weight: 550}
+.task-table td:first-child {width: 35%}
+.task-table tr:last-child td {border: none}
+.task-table tr.needs-attention td {background: color-mix(in srgb, var(--warn) 6%, transparent)}
+.task-table tbody tr:hover {background: var(--raised)}
+.task-table :is(td,th):last-child {text-align: right}
+.task-table .button,.open-run {padding: 5px 8px; font-size: 12px}
+.open-run {display: inline-block; border-radius: 6px; color: var(--muted)}
+.empty {text-align: center; padding: 52px 20px}
+.empty>svg {color: var(--run)}
+.empty p {color: var(--muted); margin-bottom: 26px}
+@media (max-width: 1200px) {
+  :root {--rail: 183px; --pad: 22px}
+  .task-filters {grid-template-columns: repeat(4,minmax(0,1fr))}
+  .task-filters .grow {grid-column: 1/3; grid-row: 2}
+  .task-filters .reset {text-align: center}
+  .metric i {width: 28px; height: 28px}
+  .metric i svg {width: 17px}
+  .task-table td,.task-table th {padding: 12px}
+}
+@media (max-width: 860px) {
+  .workspace {display: block}
+  #workspace-nav {position: fixed; width: min(295px,90vw); z-index: 10; box-shadow: 9px 16px 35px #0b111c30}
+  .metrics {gap: 9px}
+  .metric {font-size: 12px}
+  .top {padding: 0 12px; gap: 9px}
+  .top .notify-btn {display: none}
+}
+@media (max-width: 720px) {
+  :root {--pad: 14px}
+  main {padding-top: 22px}
+  .page-title .button {padding: 9px 10px}
+  .top .brand {font-size: 16px; gap: 6px}
+  .brand img {width: 24px; height: 24px}
+  .nats-status {font-size: 10px; white-space: normal}
+  .top #theme-switch {padding: 4px; font-size: 11px}
+  .task-filters,.metrics {grid-template-columns: repeat(2,minmax(0,1fr))}
+  .task-filters .grow {grid-row: 1}
+  .run-tile,.new-run[open],.inbox {padding: 14px}
+  .task-table,.task-table tbody {display: block}
+  .task-table thead {position: absolute; clip-path: inset(100%); width: 1px; overflow: hidden}
+  .task-table tr {display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); align-items: center; border-bottom: 1px solid var(--line); padding: 12px; gap: 9px}
+  .task-table tr:last-child {border-bottom: none}
+  .task-table td {padding: 0; border: 0}
+  .task-table td:first-child,.task-table td:nth-child(2) {grid-column: 1/-1; width: 100%}
+  .task-table td[data-label] {color: var(--muted); font-size: 12px}
+  .task-table td[data-label]::before {content: attr(data-label) ': '}
+  .task-table td:last-child {grid-column: 1/-1}
+  .task-table .button {padding: 8px 12px}
+}
+.stream-health { margin-block: 1rem; padding: 1rem; }
+.stream-health summary { cursor:pointer; font-weight:600; }
+.stream-health dl { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr)); gap:1rem; }
+.stream-health dt,.stream-health small { color:var(--muted); }
+.stream-health dd { margin:.25rem 0; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }

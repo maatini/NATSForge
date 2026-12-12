@@ -1,7 +1,8 @@
-<section class="changes" id="changes"
+{% from 'partials/icons.html' import icon %}
+<section class="changes" id="changes" data-files="{{ file_count }}"
          data-task-id="{{ task_id }}"
          {% if not completed %}hx-get="/tasks/{{ task_id }}/changes"
-         hx-trigger="every 2s [document.visibilityState==='visible']"
+         hx-trigger="refresh, every 60s [document.visibilityState==='visible']" hx-sync="this:queue last"
          hx-swap="outerHTML"{% endif %}>
   <div class="changes-head">
     <h2>Changes &amp; apply</h2>
@@ -20,11 +21,12 @@
   <p class="muted">Worktree <code>{{ worktree }}</code></p>
   {% endif %}
 
-  {% if completed and checklist %}
+  {% if recovery_required %}<p role="alert" class="apply-result tone-warn">Recovery required · Preserve staging files and check the target before retrying.</p>{% endif %}
+  {% if completed and checklist and not output_terminal %}
   <ul class="checklist" aria-label="Apply preconditions">
     {% for item in checklist %}
     <li class="{{ 'ok' if item.ok else 'fail' }}">
-      <span aria-hidden="true">{{ '✓' if item.ok else '✗' }}</span>
+      <span aria-hidden="true">{{ icon('check' if item.ok else 'cross',15) }}</span>
       <span>{{ item.label }}</span>
       <span class="muted" title="{{ item.detail }}">{{ item.detail }}</span>
     </li>
@@ -36,6 +38,14 @@
   <p class="muted">No worktree changes found.</p>
   {% else %}
   <div class="diff-tools">
+    <label>View <select data-diff-mode><option value="unified">Unified</option><option value="split">Split</option></select></label>
+    <input type="search" data-file-search placeholder="Find file…" aria-label="Find file">
+    <select data-file-action aria-label="File status">
+      <option value="all">All changes</option><option value="modified">Modified</option>
+      <option value="added">Added</option><option value="delete">Deleted</option><option value="symlink">Symlinks</option>
+    </select>
+    <button class="button" type="button" data-move="-1" aria-label="Previous file">↑</button>
+    <button class="button" type="button" data-move="1" aria-label="Next file">↓</button>
     <button class="button" type="button" data-expand-all>Expand all</button>
     <button class="button" type="button" data-collapse-all>Collapse all</button>
     <label class="check">
@@ -43,18 +53,27 @@
       <span>no soft-wrap</span>
     </label>
   </div>
+  <p data-no-files hidden>No files match the filters.</p>
+  <div class="diff-layout">
+  <nav aria-label="Changed files" class="file-nav">
+    {% for folder, entries in files|groupby('directory',case_sensitive=true) %}
+    <div>{% if folder %}<strong>{{ folder }}/</strong>{% endif %}
+      {% for file in entries %}<a href="#diff-{{ file.path|urlencode }}" data-file="{{ file.path }}" title="{{ file.path }}">{{ file.name }}</a>{% endfor %}
+    </div>
+    {% endfor %}
+  </nav>
   <div class="file-list">
     {% for file in files %}
-    <details class="file-diff">
+    <details class="file-diff" id="diff-{{ file.path|urlencode }}" data-path="{{ file.path }}" data-action="{{ file.category }}" {% if loop.first %}open{% endif %}>
       <summary>
-        <span class="badge action-{{ file.action }}">{{ file.action }}</span>
+        <span class="badge action-{{ file.action }}">{{ file.category }}</span>
         <code>{{ file.path }}</code>
         {% if file.additions or file.deletions %}<span class="diff-add-count">+{{ file.additions }}</span><span class="diff-del-count">−{{ file.deletions }}</span>{% endif %}
         <span class="muted">{{ file.bytes }} B</span>
       </summary>
       <div class="diff">
         {% for line in file.diff_lines %}
-        <div class="diff-line kind-{{ line.kind }}">{{ line.text or ' ' }}</div>
+        <div class="diff-line kind-{{ line.kind }}" data-old="{{ line.old }}" data-new="{{ line.new }}">{{ line.text or ' ' }}</div>
         {% else %}
         <div class="diff-line kind-ctx"> </div>
         {% endfor %}
@@ -62,9 +81,12 @@
     </details>
     {% endfor %}
   </div>
+  </div>
   {% endif %}
 
   <div class="apply-controls">
+    {% if output_terminal %}<p>Output ready · no apply step for this strategy.</p>
+    {% else %}
     {% if available %}
     <form class="inline-form"
           hx-post="/tasks/{{ task_id }}/apply/dry-run"
@@ -84,6 +106,7 @@
     {% if repo %}<p class="muted">Target <code>{{ repo }}</code></p>{% endif %}
     {% else %}
     <p class="muted">Apply unavailable: {{ reason }}</p>
+    {% endif %}
     {% endif %}
   </div>
 </section>

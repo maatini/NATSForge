@@ -39,6 +39,10 @@ class FakeJS:
         self._command_messages = list(command_messages or [])
         self.sub = _FakeSub(self._command_messages)
 
+    async def stream_info(self, name, subjects_filter):
+        state = SimpleNamespace(last_seq=13, subjects={subjects_filter: len(self._command_messages)})
+        return SimpleNamespace(state=state)
+
     async def purge_stream(self, name: str, seq=None, subject=None, keep=None) -> bool:
         self.purge_calls.append((name, subject))
         return True

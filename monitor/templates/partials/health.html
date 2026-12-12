@@ -1,0 +1,26 @@
+{% set m = dashboard.health %}
+{% macro value(v,unit='') %}{{ (v|string ~ unit) if v is not none else '—' }}{% endmacro %}
+{% macro capacity(used,limit) %}{{ value(used) }}{% if limit and limit > 0 %} / {{ limit }}{% endif %}{% endmacro %}
+<details class="panel stream-health" id="stream-health">
+  <summary>System health · FACTORY
+    {% if not nats_ok %}<strong class="warn">Disconnected · last known values</strong>{% endif %}
+    {% if m.high %}<strong class="warn">Stream capacity ≥ 80%</strong>{% endif %}
+    {% if m.incomplete %}<strong class="warn">Incomplete evidence · {{ m.incomplete }} runs</strong>{% endif %}
+    {% if m.at_risk %}<strong class="warn">Open decisions near retention limit · {{ m.at_risk }}</strong>{% endif %}
+  </summary>
+  <dl>
+    <div><dt>Messages</dt><dd>{{ capacity(m.messages,m.max_messages) }}</dd></div>
+    <div><dt>Stored bytes</dt><dd>{{ capacity(m.bytes,m.max_bytes) }}</dd></div>
+    <div><dt>Oldest message</dt><dd>{{ relative_time(m.oldest.isoformat()) if m.oldest else '—' }}</dd></div>
+    <div><dt>New sequences/s</dt><dd>{{ value(m.rate) }}</dd></div>
+    <div><dt>Sequence lag before sync</dt><dd>{{ value(m.lag) }}</dd></div>
+    <div><dt>Last rebuild</dt><dd>{{ value(m.rebuild,' s') }}</dd></div>
+    <div><dt>Indexed runs</dt><dd>{{ m.tasks }} · {{ m.active }} active</dd></div>
+    <div><dt>Process RSS</dt><dd>{{ value(m.rss,' MiB') }}</dd></div>
+    <div><dt>Events in RAM</dt><dd>{{ m.cached_events }} · {{ m.cached_tasks }} runs</dd></div>
+    <div><dt>Invalid messages</dt><dd>{{ m.invalid }}</dd></div>
+    <div><dt>Dashboard p95</dt><dd>{{ value(m.dashboard,' ms') }}</dd></div>
+    <div><dt>Monitor publish p95</dt><dd>{{ value(m.publish,' ms') }}</dd></div>
+  </dl>
+  <small>Last stream sample · local timings over up to 128 samples. The oldest messages expire first, including open reviews.</small>
+</details>

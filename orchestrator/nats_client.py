@@ -8,35 +8,27 @@ inspect another agent's in-process logs.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 from collections.abc import AsyncIterator
 from typing import Any
 
 import nats
 from nats.js.api import (
-    AckPolicy,
-    ConsumerConfig,
     DeliverPolicy,
-    DiscardPolicy,
-    RetentionPolicy,
-    StorageType,
     StreamConfig,
 )
 from nats.js.errors import NotFoundError
 
 from events.schema import (
-    STREAM_DUPLICATE_WINDOW_SECONDS,
-    STREAM_MAX_AGE_SECONDS,
-    STREAM_MAX_MSGS,
     STREAM_NAME,
-    STREAM_SUBJECTS,
     SUBJECTS,
     event_json,
     event_subject,
     parse_event,
 )
 from orchestrator.policy import is_valid_task_id
+from orchestrator.stream_config import stream_config
+from orchestrator.stream_reader import ALL, LEGACY, snapshot_rows, stream_window
 
 logger = logging.getLogger(__name__)
 
@@ -51,41 +43,31 @@ async def connect(url: str) -> nats.NATS:
 async def connect_js(url: str):
     nc = await connect(url)
     js = nc.jetstream()
-    await ensure_stream(js)
+    try:
+        await ensure_stream(js)
+    except BaseException:
+        await nc.close()
+        raise
     return nc, js
 
 
-def _stream_mismatches(info) -> list[str]:
+def _stream_mismatches(info, expected: StreamConfig) -> list[str]:
     cfg = info.config
-    found: list[str] = []
-    if set(cfg.subjects or []) != set(STREAM_SUBJECTS):
+    keys = ("retention", "discard", "storage", "max_msgs", "max_bytes", "max_age")
+    found = [k for k in keys if getattr(cfg, k, None) != getattr(expected, k)]
+    if set(cfg.subjects or []) != set(expected.subjects or []):
         found.append("subjects")
-    if cfg.retention != RetentionPolicy.LIMITS:
-        found.append("retention")
-    if cfg.max_msgs != STREAM_MAX_MSGS:
-        found.append("max_msgs")
-    if int(cfg.max_age or 0) != STREAM_MAX_AGE_SECONDS:
-        found.append("max_age")
     return found
 
 
 async def ensure_stream(js) -> None:
-    config = StreamConfig(
-        name=STREAM_NAME,
-        subjects=list(STREAM_SUBJECTS),
-        retention=RetentionPolicy.LIMITS,
-        max_msgs=STREAM_MAX_MSGS,
-        max_age=STREAM_MAX_AGE_SECONDS,
-        storage=StorageType.FILE,
-        discard=DiscardPolicy.OLD,
-        duplicate_window=STREAM_DUPLICATE_WINDOW_SECONDS,
-    )
+    config = stream_config()
     try:
         info = await js.stream_info(STREAM_NAME)
     except NotFoundError:
         await js.add_stream(config)
         return
-    mismatches = _stream_mismatches(info)
+    mismatches = _stream_mismatches(info, config)
     if mismatches:
         logger.warning(
             "FACTORY stream exists with mismatched %s; leaving the existing stream as-is",
@@ -134,51 +116,17 @@ def _task_subject(task_id: str) -> str:
     return event_subject(task_id, "factory.>")
 
 
-async def _replay_subject(
-    js,
-    subject: str,
-    batch: int = 64,
-    idle_timeout: float = 0.5,
-) -> list[dict[str, Any]]:
-    """Pull every valid message matching ``subject`` in stream order."""
-    sub = await js.pull_subscribe(
-        subject,
-        stream=STREAM_NAME,
-        config=ConsumerConfig(
-            deliver_policy=DeliverPolicy.ALL,
-            ack_policy=AckPolicy.NONE,
-            filter_subject=subject,
-            mem_storage=True,
-        ),
-    )
-    collected: list[dict[str, Any]] = []
-    idle_rounds = 0
-    while idle_rounds < 2:
-        try:
-            msgs = await sub.fetch(batch, timeout=idle_timeout)
-        except (TimeoutError, nats.errors.TimeoutError):
-            idle_rounds += 1
-            continue
-        if not msgs:
-            idle_rounds += 1
-            continue
-        idle_rounds = 0
-        for msg in msgs:
-            try:
-                event = parse_event(msg.data)
-            except (ValueError, TypeError):
-                continue
-            collected.append(event)
-    return collected
-
-
 async def replay_all_events(
     js,
-    batch: int = 64,
-    idle_timeout: float = 0.5,
+    batch: int | None = None,
+    idle_timeout: float = 5.0,
 ) -> list[dict[str, Any]]:
     """Replay every valid FACTORY message in stream order."""
-    return await _replay_subject(js, "factory.>", batch=batch, idle_timeout=idle_timeout)
+    return [
+        event
+        async for _, event in snapshot_rows(js, batch=batch, timeout=idle_timeout)
+        if event is not None
+    ]
 
 
 def _merge_events(
@@ -209,86 +157,35 @@ def _merge_events(
 async def replay_task_events(
     js,
     task_id: str,
-    batch: int = 64,
-    idle_timeout: float = 0.5,
+    batch: int | None = None,
+    idle_timeout: float = 5.0,
     include_legacy: bool = True,
 ) -> list[dict[str, Any]]:
-    """Replay one task's evidence.
-
-    New events live under ``factory.<taskId>.>`` and are replayed with a
-    subject filter. Only when that yields nothing do we fall back to the
-    global stream for events published before per-task subjects existed.
-    """
-    scoped = [
-        event
-        for event in await _replay_subject(
-            js,
-            _task_subject(task_id),
-            batch=batch,
-            idle_timeout=idle_timeout,
-        )
-        if event.get("taskId") == task_id
-    ]
-    legacy: list[dict[str, Any]] = []
-    if not scoped and include_legacy:
-        legacy = [
-            event
-            for event in await replay_all_events(js, batch=batch, idle_timeout=idle_timeout)
-            if event.get("taskId") == task_id
+    """Prefer scoped events; only consult old global subjects for legacy tasks."""
+    subject = _task_subject(task_id)
+    for scope in (subject, LEGACY) if include_legacy and subject != ALL else (subject,):
+        matched = [
+            item
+            async for _, item in snapshot_rows(
+                js, scope, batch=batch, timeout=idle_timeout
+            )
+            if item is not None and item["taskId"] == task_id
         ]
-    if scoped and legacy:
-        return _merge_events(scoped, legacy)
-    return scoped or legacy
-
-
-def _stream_seq(msg) -> int | None:
-    try:
-        seq = msg.metadata.sequence.stream
-    except (AttributeError, TypeError):
-        return None
-    if not isinstance(seq, int) or seq <= 0:
-        return None
-    return seq
+        if matched:
+            return matched
+    return []
 
 
 async def _delete_global_commands(js, task_id: str) -> None:
-    """Drop ``factory.command.requested`` messages for ``task_id`` by seq."""
-    sub = await js.pull_subscribe(
-        SUBJECTS["factory.command.requested"],
-        stream=STREAM_NAME,
-        config=ConsumerConfig(
-            deliver_policy=DeliverPolicy.ALL,
-            ack_policy=AckPolicy.NONE,
-            filter_subject=SUBJECTS["factory.command.requested"],
-            mem_storage=True,
-        ),
-    )
-    try:
-        idle_rounds = 0
-        while idle_rounds < 2:
-            try:
-                msgs = await sub.fetch(64, timeout=0.5)
-            except (TimeoutError, nats.errors.TimeoutError):
-                idle_rounds += 1
-                continue
-            if not msgs:
-                idle_rounds += 1
-                continue
-            idle_rounds = 0
-            for msg in msgs:
-                try:
-                    event = parse_event(msg.data)
-                except (ValueError, TypeError):
-                    continue
-                if event.get("taskId") != task_id:
-                    continue
-                seq = _stream_seq(msg)
-                if seq is None:
-                    continue
-                await js.delete_msg(STREAM_NAME, seq)
-    finally:
-        with contextlib.suppress(Exception):
-            await sub.unsubscribe()
+    """Snapshot before deleting so the purge cannot change our own cursor."""
+    subject = SUBJECTS["factory.command.requested"]
+    sequences = [
+        seq
+        async for seq, event in snapshot_rows(js, subject)
+        if event is not None and event["taskId"] == task_id
+    ]
+    for seq in sequences:
+        await js.delete_msg(STREAM_NAME, seq)
 
 
 async def purge_task(js, task_id: str) -> None:
@@ -320,12 +217,8 @@ async def follow_task_events(
     """
     subject = _task_subject(task_id)
     if include_history and include_legacy and subject != "factory.>":
-        scoped_history = [
-            event
-            for event in await _replay_subject(js, subject)
-            if event.get("taskId") == task_id
-        ]
-        if not scoped_history:
+        _, pending = await stream_window(js, subject)
+        if not pending:
             subject = "factory.>"
     policy = DeliverPolicy.ALL if include_history else DeliverPolicy.NEW
     sub = await js.subscribe(

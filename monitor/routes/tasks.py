@@ -47,6 +47,18 @@ def _index_page(
     )
 
 
+def _actions_fragment(deps: AppDeps, request: Request, task_id: str) -> HTMLResponse:
+    summary = deps.index.summary(task_id)
+    if summary is None:
+        return HTMLResponse("not found", status_code=404)
+    changes = changes_view(deps, task_id, include_diff=False) if summary.completed else {}
+    return deps.templates.TemplateResponse(
+        request, "partials/run_actions.html",
+        ctx(deps, task_id=task_id, next_action=next_action(deps, task_id, changes),
+            **human_view(deps, task_id)),
+    )
+
+
 def build_tasks_router(deps: AppDeps) -> APIRouter:
     router = APIRouter()
     idx = deps.index
@@ -148,6 +160,10 @@ def build_tasks_router(deps: AppDeps) -> APIRouter:
                 **_run_view(task_id, completed=_completed(events)),
             ),
         )
+
+    @router.get("/tasks/{task_id}/actions", response_class=HTMLResponse)
+    async def task_actions(request: Request, task_id: str) -> HTMLResponse:
+        return _actions_fragment(deps, request, task_id)
 
     @router.get("/tasks/{task_id}/flow", response_class=HTMLResponse)
     async def task_flow(request: Request, task_id: str) -> HTMLResponse:

@@ -18,14 +18,14 @@
   <rect width="1120" height="460" rx="28" fill="url(#bg)"/>
   <rect x="0" y="0" width="1120" height="4" fill="url(#accent)"/>
   <text x="48" y="46" fill="#FFC457" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13" font-weight="700" letter-spacing="3">EVENTS</text>
-  <text x="48" y="76" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="26" font-weight="700">Jedes Event heißt wie sein NATS-Subject.</text>
+  <text x="48" y="76" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="26" font-weight="700">Event-Typen im Stream FACTORY · Auswahl für implement</text>
 
   <line x1="56" y1="210" x2="1064" y2="210" stroke="#1E4A62" stroke-width="3"/>
   <line x1="56" y1="210" x2="1064" y2="210" stroke="url(#accent)" stroke-width="2"/>
 
   <g font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" text-anchor="middle">
     <circle cx="80" cy="210" r="11" fill="#07141F" stroke="#7FE8FF" stroke-width="3"/>
-    <text x="80" y="128" fill="#7FE8FF" font-size="13" font-weight="700">created</text>
+    <text x="80" y="128" fill="#7FE8FF" font-size="13" font-weight="700">task.created</text>
     <text x="80" y="148" fill="#E8F4FF" font-size="12">Orchestrator</text>
 
     <circle cx="260" cy="210" r="11" fill="#07141F" stroke="#FFC457" stroke-width="3"/>
@@ -45,12 +45,12 @@
     <text x="800" y="148" fill="#E8F4FF" font-size="12">Reviewer</text>
 
     <circle cx="980" cy="210" r="11" fill="#07141F" stroke="#7DFFB3" stroke-width="3"/>
-    <text x="980" y="128" fill="#7DFFB3" font-size="13" font-weight="700">completed</text>
+    <text x="980" y="128" fill="#7DFFB3" font-size="13" font-weight="700">task.completed</text>
     <text x="980" y="148" fill="#E8F4FF" font-size="12">Orchestrator</text>
   </g>
 
-  <text x="80" y="300" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14">optional davor: factory.research.published · bei Gate-Reject: factory.repair.started, dann erneut Builder+Gate</text>
-  <text x="80" y="328" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14">type ist der letzte Teil des Subjects (factory.&lt;taskId&gt;.&lt;type&gt;); command.requested bleibt global. Unbekannte Typen werden abgelehnt.</text>
-  <text x="80" y="372" fill="#7FE8FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15" font-weight="700">python -m monitor.cli --task-id &lt;taskId&gt;</text>
+  <text x="80" y="300" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14">Vor dem Plan: Triage und ggf. Research. Nach bestandenem Review: factory.run.sealed vor dem Abschluss.</text>
+  <text x="80" y="328" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14">JSON-Typ factory.gate.passed → Subject factory.abc.gate.passed für Task abc. factory.command.requested bleibt global.</text>
+  <text x="80" y="372" fill="#7FE8FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15" font-weight="700">mise run monitor -- --task-id TASK_ID</text>
   <text x="80" y="400" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14">Replay der Kette. --live folgt bis factory.task.completed.</text>
 </svg>

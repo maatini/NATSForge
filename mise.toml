@@ -27,6 +27,14 @@ run = "python -m pytest tests/ -q -m \"not integration\""
 description = "Full suite including live NATS integration tests (~5 min)"
 run = "python -m pytest tests/ -q"
 
+[tasks."nats:limits"]
+description = "Preview FACTORY capacity changes (explicit --execute to migrate)"
+run = "python -m scripts.stream_limits"
+
+[tasks."bench:stream"]
+description = "Isolated JetStream load matrix (up to 1 million messages)"
+run = "python -m pytest -q -s tests/bench_stream.py"
+
 [tasks."test:integration"]
 description = "Only tests that need a live NATS JetStream server"
 run = "python -m pytest tests/ -q -m integration"

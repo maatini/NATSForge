@@ -1,5 +1,7 @@
 # Web-App: Aufgabenverwaltung
 
+Alle Befehle hier beziehen sich auf `examples/web-app/`, nicht auf das NATSForge-Stammverzeichnis. Der [Factory-Vertrag](factory.toml) ruft `mvn test` mit Maven im `PATH` auf. Die manuellen Wrapper- und Frontend-Tests unten sind davon unabhängig. [Zum Testvertrag](../../docs/TARGET-CONTRACT.md).
+
 Kleine, vollständig lauffähige Full-Stack-App zur Verwaltung von Aufgaben
 (Single-User, lokal). Browser → Angular-Frontend → REST-API →
 Spring-Boot-Backend → PostgreSQL. Aufgaben werden persistent in der

@@ -1,0 +1,17 @@
+  <div class="filterbar" data-filterbar="flow">
+    <label>
+      <span>Show</span>
+      <select data-filter-mode>
+        <option value="all">all lines</option>
+        <option value="failures">failures only</option>
+        <option value="tool">tool calls</option>
+        <option value="file">file changes</option>
+        <option value="verdict">gate / review</option>
+      </select>
+    </label>
+    <label>
+      <span>Search</span>
+      <input type="search" data-filter-text placeholder="text in lines">
+    </label>
+    <span class="muted" data-filter-count></span>
+  </div>

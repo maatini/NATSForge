@@ -1,9 +1,10 @@
+{% from 'partials/icons.html' import icon %}
 {% if dashboard.inbox and dashboard.inbox.total %}
 <section class="inbox" aria-label="Needs attention">
   <h2>Needs attention</h2>
   {% if dashboard.inbox.human %}
   <div class="inbox-group">
-    <span class="inbox-label tone-run">⏳ Waiting for a human decision</span>
+    <span class="inbox-label tone-run">{{ icon('human',16) }} Waiting for a human decision</span>
     {% for task in dashboard.inbox.human %}
     <a class="chip" href="/tasks/{{ task.task_id }}">{{ task.ticket_name or task.task_id[:8] }}{% if task.created_at %} · {{ relative_time(task.created_at) }}{% endif %}</a>
     {% endfor %}
@@ -11,7 +12,7 @@
   {% endif %}
   {% if dashboard.inbox.long_running %}
   <div class="inbox-group">
-    <span class="inbox-label tone-run">▶ Running for a long time</span>
+    <span class="inbox-label tone-run">{{ icon('queued',16) }} Running for a long time</span>
     {% for task in dashboard.inbox.long_running %}
     <a class="chip" href="/tasks/{{ task.task_id }}">{{ task.ticket_name or task.task_id[:8] }} · {{ task.stage }}{% if task.created_at %} · {{ relative_time(task.created_at) }}{% endif %}</a>
     {% endfor %}
@@ -19,7 +20,7 @@
   {% endif %}
   {% if dashboard.inbox.failed %}
   <div class="inbox-group">
-    <span class="inbox-label tone-fail">✗ Recently failed</span>
+    <span class="inbox-label tone-fail">{{ icon('failed',16) }} Recently failed</span>
     {% for task in dashboard.inbox.failed %}
     <a class="chip failure-group" href="/tasks/{{ task.task_id }}">{{ task.ticket_name or task.task_id[:8] }} · gate {{ task.gate }} / review {{ task.review }}</a>
     {% endfor %}

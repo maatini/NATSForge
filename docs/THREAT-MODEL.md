@@ -1,5 +1,7 @@
 # Threat Model
 
+[Documentation](README.md) · [Operations](OPERATIONS.md) · [Monitor](MONITOR.md)
+
 NATSForge is a local factory on the operator laptop. It is **not** a
 complete security sandbox and does not claim one.
 
@@ -59,14 +61,23 @@ host `.venv` is not copied into Docker Desktop's Linux VM.
 
 Stream `FACTORY` is a **best-effort local log**:
 
-- Retention `LIMITS`, discard old, 10_000 messages, 7-day max age
+- Retention `LIMITS`, discard old, defaults 500,000 messages, 2 GiB, 30 days.
+  Limits are stream-wide, not per task. The first limit reached can remove
+  parts of active runs and pending approvals. See [operations](OPERATIONS.md#jetstream).
 - Localhost, no authentication, no signatures, no WORM archive
 - New streams set `duplicate_window=120s` and publishers send
   `Nats-Msg-Id` = `eventId`. An existing stream is left as-is; a
-  mismatch logs a warning. Duplicate detection needs a newly created
-  stream (or `mise run nats:reset`)
-- Follow uses one ordered consumer (`DeliverPolicy.ALL` or `NEW`)
-- New events are scoped as `factory.<taskId>.<type>`; the payload
+  mismatch logs a warning. `mise run nats:limits` previews retention
+  changes only. It never changes the duplicate window; a reset destroys
+  the Compose volume and is **not** a migration.
+- The monitor follows from the sequence after its retained snapshot. It
+  reconciles with the stream periodically and before decisions and apply.
+  The in-memory cache is not evidence. Missing task origins or dangling gate
+  and review references on a retained seal block these monitor actions.
+  This detects common truncation, not arbitrary interior deletions. The
+  standalone receipt-based apply path is independent of the monitor.
+- CLI follow uses one ordered consumer (`DeliverPolicy.ALL` or `NEW`)
+- New events are scoped as task subjects such as `factory.abc.gate.passed` for task `abc`; the payload
   `type` stays authoritative. Verifier, reviewer, and orchestrator
   replay only `factory.<taskId>.>`. Legacy events under global
   `factory.*` subjects are read only as a fallback when no scoped
@@ -99,7 +110,7 @@ archive, and an erased task leaves no tombstone.
 - `TrustedHostMiddleware` allows `127.0.0.1`, `localhost`, `[::1]`, and
   `testserver` by default, configurable via `FACTORY_ALLOWED_HOSTS`
   (DNS rebinding). `testserver` is the FastAPI TestClient host used by
-  the test suite (`monitor/app.py:71`)
+  the test suite (`monitor/app.py`)
 - Per-process tokens on apply/command/control endpoints are CSRF
   protection, not authentication. There is no login and no role model
 
@@ -114,7 +125,8 @@ Apply copies a sealed worktree into `--repo`. It is not a git merge.
   refused
 - A `needs_human` receipt is accepted only with an approved
   `factory.human.decision` whose `reviewEventId` and `changesetHash`
-  match the receipt. A forged or stale approval is refused
+  match the receipt. A decision with mismatched references is refused. This does not
+  authenticate the publisher. Standalone CLI apply cannot supply this decision
 - Re-hashes immediately before copy; aborts on mutation, missing
   checks, target conflicts versus baseline, or symlink escape
 - Staging under `{target}/.factory-apply-staging/{taskId}/` with a
@@ -164,8 +176,9 @@ changeset hash. Only an approved, correctly bound decision releases the
 receipt-bound apply. The monitor's decision endpoint requires the
 per-process control token and binds the payload to the receipt.
 
-Demo is for the fake/demo path without a live model. It is not a
-substitute for review in production.
+Demo simulates the review only. Other model roles can still use live
+providers. A fully model-free run needs the explicit fake agents in the
+[quick start](../README.md#3-testlauf-ohne-ki).
 
 ## Gate and tester lock
 
@@ -195,7 +208,8 @@ substitute for review in production.
 ## Resume and checkpoint
 
 `_meta/<taskId>/state.json` stores the last completed stage and the
-changeset hash. A restart with the same task id skips completed stages
+changeset hash. A restart requires retained task-origin evidence. A valid checkpoint with
+the same task id skips completed stages
 and refuses to continue when the worktree no longer matches the
 checkpoint (fail closed). A crash inside a stage can therefore block a
 resume until the worktree is restored or the checkpoint matches again.

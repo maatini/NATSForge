@@ -1,13 +1,24 @@
 <p class="badges" id="task-summary"
+   data-stage="{{ summary.stage }}" data-settled="{{ 1 if run_completed else 0 }}" data-count-events="{{ summary.event_count }}"
    data-task-id="{{ task_id }}"
    {% if not run_completed %}hx-get="/tasks/{{ task_id }}/summary"
-   hx-trigger="every 2s [document.visibilityState==='visible']"
+   hx-trigger="refresh, every 8s [document.visibilityState==='visible']" hx-sync="this:queue last"
    hx-swap="outerHTML"{% endif %}>
-  <span class="badge stage-{{ summary.stage }}">{{ summary.stage }}{% if summary.attempt > 1 %} · attempt {{ summary.attempt }}{% endif %}</span>
-  <span class="badge gate-{{ summary.gate }}">gate {{ summary.gate }}</span>
-  <span class="badge review-{{ summary.review }}">review {{ summary.review }}</span>
+  {% if summary.incomplete %}<span class="badge result-failed">Incomplete evidence · approvals blocked</span>
+  {% elif summary.cancelled %}<span class="badge">Cancelled</span>
+  {% elif summary.awaiting_human %}<span class="badge result-human">Needs decision</span>
+  {% elif summary.completed %}
+    {% if summary.output_terminal %}<span class="badge gate-passed">Output ready</span>
+    {% elif summary.merge_allowed %}<span class="badge gate-passed">Checks passed</span>
+    {% else %}<span class="badge result-failed">Checks failed</span>{% endif %}
+  {% else %}<span class="badge stage-{{ summary.stage }}">{{ 'Paused' if summary.paused else summary.stage }}{% if summary.attempt > 1 %} · attempt {{ summary.attempt }}{% endif %}</span>
+  {% endif %}
+  {% if not summary.output_terminal %}
+    <span class="badge gate-{{ summary.gate }}">gate {{ summary.gate }}</span>
+    <span class="badge review-{{ summary.review }}">review {{ 'pending' if not run_completed and summary.review == 'missing' else summary.review }}</span>
+  {% endif %}
   {% if summary.review == "needs_human" %}<span class="badge decision-{{ summary.human }}">human {{ summary.human }}</span>{% endif %}
-  <span class="badge {{ 'gate-passed' if summary.merge_allowed else 'gate-rejected' }}">merge {{ 'allowed' if summary.merge_allowed else 'blocked' }}</span>
+  <span class="badge">{{ summary.strategy_id }}</span>
   <span class="badge">repairs {{ summary.repairs }}</span>
   <span class="badge">{{ summary.event_count }} events</span>
   {% if summary.duration_s is not none %}<span class="badge">{{ format_duration(summary.duration_s) }}</span>{% endif %}

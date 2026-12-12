@@ -1,26 +1,32 @@
 {% extends "base.html" %}
 {% block title %}NATSForge tasks{% endblock %}
 {% block content %}
-<h1>Tasks</h1>
+<div class="page-title">
+  <div><p class="eyebrow">Software factory</p><h1>Run overview</h1></div>
+  <a class="button primary" href="#new-run" data-new-run>{{ icon('plus') }} New run</a>
+</div>
 {% include "partials/new_run.html" %}
 
 <form id="task-filters" class="task-filters"
+      action="/" method="get" hx-sync="#task-table:replace"
       hx-get="/partials/tasks"
       hx-target="#task-table"
       hx-swap="innerHTML"
-      hx-trigger="submit, change, keyup changed delay:400ms">
+      hx-trigger="submit, change, input changed delay:350ms from:input[type=search]">
+  <input type="hidden" name="page" value="{{ dashboard.page }}">
+  {% if dashboard.query.failure %}<input type="hidden" name="failure" value="{{ dashboard.query.failure }}">{% endif %}
   <label>
     <span>Status</span>
-    <select name="status">
+    <select name="status" id="scope-status">
       {% for option in dashboard.status_options %}
-      <option value="{{ option.key }}" {% if option.active %}selected{% endif %}>{{ option.label }} ({{ option.count }})</option>
+      <option value="{{ option.key }}" {% if option.active %}selected{% endif %}>{{ option.label }}</option>
       {% endfor %}
     </select>
   </label>
   <label>
     <span>Repository</span>
     <select name="repo">
-      <option value="">all repositories</option>
+      <option value="">All repos</option>
       {% set repo_names = repos | map(attribute='name') | list %}
       {% for name in repo_names %}
       <option value="{{ name }}" {% if dashboard.query.repo == name %}selected{% endif %}>{{ name }}</option>
@@ -51,29 +57,15 @@
     <input name="q" type="search" value="{{ dashboard.query.q }}" placeholder="task id, ticket, repo">
   </label>
   <button class="button" type="submit">Filter</button>
+  <a class="reset" href="/">Reset</a>
 </form>
 
 <div id="task-table"
      hx-get="/partials/tasks"
      hx-include="#task-filters"
-     hx-trigger="every 2s [document.visibilityState==='visible']"
+     hx-sync="this:drop" hx-trigger="every 6s [document.visibilityState==='visible']"
      hx-swap="innerHTML">
   {% include "partials/task_table.html" %}
 </div>
-<script>
-  (function () {
-    var form = document.getElementById('task-filters');
-    if (!form) return;
-    function syncUrl() {
-      var params = new URLSearchParams();
-      new FormData(form).forEach(function (value, key) {
-        if (value && value !== 'all' && value !== 'newest') params.set(key, value);
-      });
-      var qs = params.toString();
-      history.replaceState(null, '', qs ? '/?' + qs : '/');
-    }
-    form.addEventListener('input', syncUrl);
-    form.addEventListener('change', syncUrl);
-  })();
-</script>
+<script src="/static/js/dashboard.js" defer></script>
 {% endblock %}

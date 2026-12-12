@@ -1,6 +1,10 @@
 <section class="run-context">
   <h2>Run context</h2>
   <dl>
+    {% if view.outcome.strategy_id %}<div><dt>Strategy</dt><dd>{{ view.outcome.strategy_id }}</dd></div>{% endif %}
+    {% for label, key in [('Effort','effort'),('Artifact','artifactType'),('Language','language')] %}
+      {% if view.outcome.classification.get(key) %}<div><dt>{{ label }}</dt><dd>{{ view.outcome.classification[key] }}</dd></div>{% endif %}
+    {% endfor %}
     {% if view.context.ticket.path %}
     <div>
       <dt>Ticket</dt>

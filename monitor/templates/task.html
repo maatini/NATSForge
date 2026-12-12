@@ -1,20 +1,27 @@
 {% extends "base.html" %}
 {% block title %}{{ summary.ticket_name or summary.task_id }}{% endblock %}
 {% block content %}
-<p><a href="/">All tasks</a></p>
-<h1>{{ summary.ticket_name or ("Task " ~ summary.task_id[:8]) }}</h1>
-{% include "partials/task_delete.html" %}
+<a href="/" class="breadcrumb">{{ icon('back',15) }} All tasks</a>
+<span class="muted"> / {{ summary.repo.rstrip('/').split('/')[-1] ~ ' / ' if summary.repo else '' }}<code>{{ task_id[:8] }}</code></span>
+<div class="page-title run-title"><h1>{{ summary.ticket_name or ("Task " ~ summary.task_id[:8]) }}</h1>
+  {% include "partials/task_delete.html" %}
+</div>
 {% include "partials/task_header.html" %}
-{% include "partials/next_action.html" %}
-
-{% include "partials/run_context.html" %}
-{% if run %}{% include "partials/run_console.html" %}{% endif %}
-{% include "partials/human_decision.html" %}
+{% include "partials/run_actions.html" %}
+<nav class="run-tabs" aria-label="Run views">
+  {% for key, label in [('overview','Overview'), ('activity','Activity'), ('changes','Changes'), ('tests','Test results'), ('sources','Sources'), ('events','Events')] %}
+  <a href="#{{ key }}" data-view="{{ key }}">{{ label }}{% if key == 'changes' %}<span data-change-count>{{ file_count }}</span>{% endif %}</a>
+  {% endfor %}
+  {% if run %}<a href="#console" data-view="console">Console</a>{% endif %}
+</nav>
+<section data-panel="activity" id="activity" aria-label="Activity filters">
+  {% include 'partials/activity_filters.html' %}
+</section>
 {% include "partials/flow.html" %}
-{% include "partials/changes.html" %}
-
-{% include "partials/sources.html" %}
-
+{% if run %}<div data-panel="console" id="console">{% include "partials/run_console.html" %}</div>{% endif %}
+<div data-panel="changes">{% include "partials/changes.html" %}</div>
+<div data-panel="sources">{% include "partials/sources.html" %}</div>
+<section data-panel="events" id="events">
 <details class="raw-events">
   <summary>Raw events (<span data-event-count>{{ events|length }}</span>)</summary>
   <div class="filterbar" data-filterbar>
@@ -34,11 +41,11 @@
       <tr><th>Time</th><th>Type</th><th>Agent</th><th>Payload</th></tr>
     </thead>
     <tbody id="event-log"
-           hx-ext="sse"
+           {% if not run_completed %}hx-ext="sse"
            sse-connect="/tasks/{{ summary.task_id }}/events/live?after={{ events|length - 1 }}"
            sse-swap="factory.event"
            sse-close="done"
-           hx-swap="beforeend">
+           hx-swap="beforeend"{% endif %}>
       {% for event in events %}
         {% include "partials/event_row.html" %}
       {% endfor %}
@@ -46,4 +53,6 @@
   </table>
   </div>
 </details>
+</section>
+<script src="/static/js/diff.js" defer></script>
 {% endblock %}

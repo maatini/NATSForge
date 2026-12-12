@@ -14,6 +14,7 @@ from orchestrator.changeset import (
     snapshot_baseline,
     snapshot_changes,
 )
+from orchestrator.evidence import intact_history
 from orchestrator.nats_client import publish_event, replay_task_events
 from orchestrator.outputs import write_output
 from orchestrator.pipeline_context import PipelineContextBase
@@ -39,7 +40,6 @@ FACTORY_ROOT = Path(__file__).resolve().parents[1]
 
 
 class PipelineSetupMixin(PipelineContextBase):
-
     async def _open_worktree(self) -> Path:
         self.paths = PipelinePaths.for_task(self.worktree_root, self.task_id)
         self.sidecar = self.paths.sidecar
@@ -61,6 +61,15 @@ class PipelineSetupMixin(PipelineContextBase):
             )
         ensure_strategy_matches(state, self.strategy_hint)
         ensure_checkpoint_matches(state, worktree)
+        history = await replay_task_events(self.js, self.task_id)
+        if not intact_history(
+            history,
+            require_seal=state.stage == "sealed"
+            and state.review in ("passed", "needs_human"),
+        ):
+            raise StateError(
+                "incomplete evidence: cannot resume without task origin and retained seal references"
+            )
         self.state = state
         return worktree
 
@@ -87,7 +96,9 @@ class PipelineSetupMixin(PipelineContextBase):
         events = await replay_task_events(self.js, self.task_id, include_legacy=False)
         if not _has_type(events, SUBJECTS["factory.task.created"]):
             await self._publish_task_created(worktree)
-        if self.repair_reason and not _has_type(events, SUBJECTS["factory.repair.started"]):
+        if self.repair_reason and not _has_type(
+            events, SUBJECTS["factory.repair.started"]
+        ):
             # A manual repair is evidence in its own right: the builder's
             # first attempt receives this reason instead of a gate reject.
             await publish_event(

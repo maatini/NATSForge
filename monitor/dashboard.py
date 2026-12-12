@@ -16,10 +16,12 @@ from urllib.parse import urlencode
 
 from monitor.flow import parse_timestamp
 from monitor.status import TaskSummary, progress_view
+from orchestrator.stream_config import positive_setting
 
 STATUS_LABELS = {
     "all": "all",
     "active": "running",
+    "queued": "queued",
     "human": "awaiting human",
     "failed": "failed",
     "done": "done",
@@ -52,6 +54,8 @@ class TaskQuery:
     since: str = "all"
     q: str = ""
     sort: str = "newest"
+    failure: str = ""
+    page: int = 1
 
     @classmethod
     def from_mapping(cls, values: Mapping[str, str]) -> "TaskQuery":
@@ -64,12 +68,17 @@ class TaskQuery:
         sort = str(values.get("sort") or "newest").strip().lower()
         if sort not in SORT_LABELS:
             sort = "newest"
+        page = str(values.get("page", "1"))
         return cls(
+            page=max(1, int(page))
+            if page.isascii() and page.isdigit() and len(page) <= 9
+            else 1,
             status=status,
             repo=str(values.get("repo") or "").strip(),
             since=since,
             q=str(values.get("q") or "").strip(),
             sort=sort,
+            failure=str(values.get("failure") or "") if status == "failed" else "",
         )
 
     def params(self, **overrides: str) -> dict[str, str]:
@@ -79,6 +88,7 @@ class TaskQuery:
             "since": self.since,
             "q": self.q,
             "sort": self.sort,
+            "failure": self.failure,
         }
         values.update(overrides)
         return {
@@ -89,10 +99,12 @@ class TaskQuery:
 
 
 def task_status(task: TaskSummary) -> str:
+    if task.incomplete:
+        return "failed"
     if task.cancelled:
         return "cancelled"
     if not task.completed:
-        return "active"
+        return "queued" if task.stage == "queued" else "active"
     if task.review == "needs_human" and task.human == "missing":
         return "human"
     # Triage reject is a failure even though no gate ever ran (spec §6).
@@ -109,6 +121,8 @@ def task_status(task: TaskSummary) -> str:
 
 
 def failure_label(task: TaskSummary) -> str:
+    if task.incomplete:
+        return "Incomplete evidence"
     if task.triage_reason_code:
         outcome = task.triage_outcome or "reject"
         return f"triage {outcome} {task.triage_reason_code}"
@@ -165,6 +179,7 @@ def dashboard_view(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     now = now or datetime.now(timezone.utc)
+    tasks = list(tasks)
     scoped = [
         task
         for task in tasks
@@ -196,13 +211,18 @@ def dashboard_view(
                 "label": label,
                 "count": counts.get(key, 0),
                 "active": key == query.status,
-                "href": "/?" + urlencode(query.params(status=key)),
+                "href": "/?" + urlencode(query.params(status=key, failure="")),
             }
         )
 
     selected = [
-        task for task in scoped if query.status == "all" or task_status(task) == query.status
+        task
+        for task in scoped
+        if query.status == "all" or task_status(task) == query.status
     ]
+
+    if query.failure:
+        selected = [task for task in selected if failure_label(task) == query.failure]
 
     grouped: dict[str, list[TaskSummary]] = {}
     for task in scoped:
@@ -214,18 +234,14 @@ def dashboard_view(
             "label": label,
             "count": len(items),
             "tasks": items,
-            "href": "/?" + urlencode(query.params(status="failed")),
+            "href": "/?" + urlencode(query.params(status="failed", failure=label)),
         }
-        for label, items in sorted(grouped.items(), key=lambda item: (-len(item[1]), item[0]))
+        for label, items in sorted(
+            grouped.items(), key=lambda item: (-len(item[1]), item[0])
+        )
     ]
 
-    repos = sorted(
-        {
-            name
-            for name in (_repo_name(task.repo) for task in tasks)
-            if name
-        }
-    )
+    repos = sorted({name for name in (_repo_name(task.repo) for task in tasks) if name})
     since_options = [
         {
             "key": key,
@@ -253,27 +269,44 @@ def dashboard_view(
             created = created.replace(tzinfo=timezone.utc)
         return (now - created).total_seconds()
 
-    inbox_human = [
-        task for task in scoped if task_status(task) == "human"
-    ][:5]
+    inbox_human = [task for task in scoped if task_status(task) == "human"][:5]
     inbox_long = [
         task
         for task in scoped
         if task_status(task) == "active"
-        and ((_age_s(task) or 0) >= LONG_RUNNING_S or (task.duration_s or 0) >= LONG_RUNNING_S)
+        and (
+            (_age_s(task) or 0) >= LONG_RUNNING_S
+            or (task.duration_s or 0) >= LONG_RUNNING_S
+        )
     ][:5]
-    inbox_failed = [
-        task for task in scoped if task_status(task) == "failed"
-    ][:5]
+    inbox_failed = [task for task in scoped if task_status(task) == "failed"][:5]
     inbox = {
         "human": inbox_human,
         "long_running": inbox_long,
         "failed": inbox_failed,
         "total": len(inbox_human) + len(inbox_long) + len(inbox_failed),
     }
+    active = [task for task in selected if not task.completed and not task.cancelled]
+    history = [task for task in selected if task.completed or task.cancelled]
+    size = positive_setting("FACTORY_MONITOR_HISTORY_PAGE_SIZE", 50, 1000)
+    pages = max(1, (len(history) + size - 1) // size)
+    page = min(query.page, pages)
+    visible = history[(page - 1) * size : page * size]
+    shown = active + visible if pages > 1 else selected
     return {
-        "tasks": selected,
-        "progress": {task.task_id: progress_view(task, now=now) for task in selected},
+        "tasks": shown,
+        "history_total": len(history),
+        "pages": pages,
+        "page": page,
+        "prev": "/?" + urlencode(query.params(page=str(page - 1))),
+        "next": "/?" + urlencode(query.params(page=str(page + 1))),
+        "active": active,
+        "history": visible,
+        "status": {task.task_id: task_status(task) for task in shown},
+        "failure_labels": {
+            t.task_id: failure_label(t) for t in shown if task_status(t) == "failed"
+        },
+        "progress": {task.task_id: progress_view(task, now=now) for task in shown},
         "query": query,
         "counts": dict(counts),
         "status_options": status_options,
@@ -283,5 +316,7 @@ def dashboard_view(
         "inbox": inbox,
         "repos": repos,
         "total": len(scoped),
-        "unfiltered": not (query.repo or query.q or query.since != "all" or query.status != "all"),
+        "unfiltered": not (
+            query.repo or query.q or query.since != "all" or query.status != "all"
+        ),
     }

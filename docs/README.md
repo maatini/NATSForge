@@ -1,0 +1,29 @@
+# Dokumentation · NATSForge
+
+Stand 12. Dezember 2026 · lokaler Einzelplatzbetrieb · Python 3.11 · Strategiekatalog v3 · Event-Schema v2
+
+| Aufgabe | Einstieg |
+|---|---|
+| Einrichten und ohne Modell ausprobieren | [Schnellstart](../README.md#schnellstart--ohne-ki-in-wenigen-minuten) · [vollständiger Fake-Aufruf](../README.md#3-testlauf-ohne-ki) |
+| Einen eigenen Auftrag vorbereiten | [Zielprojekt und Testvertrag](TARGET-CONTRACT.md) · [Beispielticket](../examples/sample_ticket.md) |
+| Strategie und Modell wählen | [Katalog](../README.md#strategiekatalog-v3) · [Routing-Beispiel](../models.example.toml) · [Umgebung](../.env.example) |
+| Lauf verfolgen und entscheiden | [Monitor und Events](MONITOR.md) · [Apply](../README.md#ergebnis-übernehmen) |
+| Bestand migrieren, Kapazität einschätzen | [JetStream](OPERATIONS.md#jetstream) · [Messverfahren](OPERATIONS.md#reproduzierbarer-lasttest) |
+| Abbruch beheben oder Platz schaffen | [Recovery](OPERATIONS.md#abgebrochenes-apply) · [Cleanup](OPERATIONS.md#alte-laufartefakte-aufräumen) |
+| Grenzen der lokalen Installation verstehen | [Threat Model (EN)](THREAT-MODEL.md) |
+| Am Projekt arbeiten | [Entwicklungsregeln](../AGENTS.md) · [Tests](../README.md#tests) · [Designarchiv](superpowers/README.md) |
+
+## Spickzettel
+
+| Je zwei Seiten A4 | Im Browser | Druckfassung |
+|---|---|---|
+| Monitor bedienen, Dienste starten, Limits prüfen | [Monitor & mise](cheatsheet.html) | [PDF](cheatsheet.pdf) |
+| Vom ersten Ticket bis zu Apply, Recovery und Folgeticket | [Projekt verwenden](cheatsheet-verwendung.html) | [PDF](cheatsheet-verwendung.pdf) |
+
+Die HTML-Dateien sind die Quellen und funktionieren offline. Nach Änderungen in Chromium als PDF speichern: A4, Hochformat, 100 %, CSS-Seitenränder, Hintergrundgrafiken an, Browser-Kopf- und Fußzeilen aus. Beide Seiten auf vollständige Befehle und Seitenzahlen prüfen. Die PDFs sind Momentaufnahmen; bei abweichenden Werten die installierte Version, `mise tasks` und **System health · FACTORY** prüfen.
+
+## Architektur auf einen Blick
+
+[Standardablauf](diagram-pipeline.svg) · [Prozessgrenzen](diagram-isolation.svg) · [Event-Kette](diagram-events.svg)
+
+CLI, UI-Subprozess und Queue-Worker verwenden denselben [RunSpec](../orchestrator/run_spec.py). Der [Eventvertrag](../events/schema.py) definiert Typen und Subjects. Der Monitor baut seine Ansicht daraus auf. Sidecars, Register und Worktree liefern Details, ersetzen aber kein fehlendes Event.

@@ -1,387 +1,131 @@
-<!DOCTYPE html>
-<html lang="de">
-<head>
+<!doctype html>
+<html lang="de"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>NATSForge Cheatsheet — Projekt verwenden: Init, Folgetickets, Monitoring</title>
+<title>NATSForge · Projekt verwenden</title>
 <style>
-  @page { size: A4 portrait; margin: 6mm; }
-  :root{
-    --ink:#16202e; --muted:#5b6678; --faint:#8a94a6;
-    --line:#d9dee8; --line2:#e8ecf3;
-    --ok:#12805c; --okbg:#e2f4ec; --run:#2563eb; --runbg:#e3ecfd;
-    --fail:#cf2e2e; --failbg:#fde8e8; --amber:#b54708; --amberbg:#fdf0e0;
-    --violet:#6d4ac8; --violetbg:#eee9fb; --dark:#101726; --dark2:#18233a; --code:#101726;
-    --radius:10px;
-  }
-  *{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
-  html,body{margin:0;padding:0;background:#e9edf3;color:var(--ink);
-    font:8.3pt/1.26 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;}
-  body{padding:8px;}
-  @media print{ body{background:#fff;padding:0;} .page{box-shadow:none!important;margin:0!important;} }
-  .page{background:#f7f9fc;border-radius:14px;box-shadow:0 8px 30px rgba(16,23,38,.18);
-    padding:9px 11px 7px;margin:0 auto 12px;max-width:196mm;min-height:282mm;display:flex;flex-direction:column;}
-  @media print{ .page{page-break-after:always;break-after:page;max-width:none;min-height:auto;} .page:last-child{page-break-after:auto;} html{zoom:.80;} }
-
-  header.hero{background:linear-gradient(118deg,var(--dark) 0%,var(--dark2) 62%,#1d3358 100%);
-    color:#fff;border-radius:12px;padding:9px 14px 8px;position:relative;overflow:hidden;}
-  header.hero::after{content:"";position:absolute;left:0;right:0;bottom:0;height:4px;
-    background:linear-gradient(90deg,#2fd48a 0%,#5ea2ff 45%,#ff6b6b 78%,#b18cff 100%);}
-  .hero-row{display:flex;align-items:center;gap:12px;}
-  .logo{flex:0 0 auto;width:38px;height:38px;border-radius:10px;background:#0b1120;border:1px solid #31415f;display:grid;place-items:center;}
-  .hero h1{margin:0;font-size:19pt;line-height:1.05;}
-  .hero h1 .thin{color:#9fc0ff;font-weight:600;}
-  .hero .sub{margin:2px 0 0;color:#b9c4d8;font-size:9pt;}
-  .hero .chips{margin-left:auto;display:flex;flex-direction:column;gap:4px;align-items:flex-end;}
-  .mchip{font:600 8pt/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:#dce7fa;background:rgba(255,255,255,.08);
-    border:1px solid rgba(255,255,255,.22);padding:4px 8px;border-radius:999px;white-space:nowrap;}
-  .mchip b{color:#5eeaa5;}
-
-  .sec-h{margin:0 0 5px;font-size:8pt;letter-spacing:.14em;text-transform:uppercase;color:var(--faint);}
-  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;}
-  .grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:8px;}
-  .card{background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:7px 10px 8px;}
-  .card>h3{margin:0 0 4px;font-size:10.5pt;display:flex;align-items:center;gap:7px;}
-  .num{display:inline-grid;place-items:center;width:19px;height:19px;border-radius:50%;background:var(--dark);
-    color:#fff;font:700 9pt/1 ui-sans-serif,system-ui;flex:0 0 auto;}
-  .num.g{background:var(--ok)} .num.b{background:var(--run)} .num.r{background:var(--fail)} .num.a{background:var(--amber)} .num.v{background:var(--violet)}
-  .tag{margin-left:auto;font:700 7.2pt/1 ui-monospace,Menlo,monospace;padding:3px 7px;border-radius:999px;border:1px solid var(--line);color:var(--muted);background:#f4f6fa;white-space:nowrap;}
-  .tag.easy{color:var(--ok);border-color:#9fd8c0;background:var(--okbg);}
-  .tag.warn{color:var(--amber);border-color:#f2cf9e;background:var(--amberbg);}
-
-  .term{background:var(--code);border-radius:8px;padding:6px 9px;color:#dbe4f5;
-    font:8.1pt/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;}
-  .term .p{color:#3dd68c;font-weight:700;} .term .c{color:#7d8aa3;} .term .u{color:#ffe08a;}
-  .term div{white-space:pre-wrap;overflow-wrap:anywhere;}
-
-  ul.tight{margin:0;padding-left:15px;} ul.tight li{margin:2.5px 0;} ul.tight li::marker{color:var(--run);}
-  table{border-collapse:collapse;width:100%;font-size:8.2pt;}
-  th{text-align:left;color:var(--faint);font-size:7.4pt;letter-spacing:.08em;text-transform:uppercase;padding:2px 5px 2px 0;border-bottom:1px solid var(--line);}
-  td{padding:2.7px 5px 2.7px 0;border-bottom:1px solid var(--line2);vertical-align:top;}
-  tr:last-child td{border-bottom:none;}
-  code.k{font:600 8pt ui-monospace,SFMono-Regular,Menlo,monospace;background:#eef2f8;color:#123a6e;padding:1px 5px;border-radius:5px;}
-  .muted{color:var(--muted);} .small{font-size:8.2pt;}
-  .note{border-radius:9px;padding:7px 10px;font-size:8.4pt;border:1px solid;}
-  .note.warn{background:var(--amberbg);border-color:#f2cf9e;color:#6d3a05;}
-  .note.safe{background:var(--okbg);border-color:#9fd8c0;color:#0b4a34;}
-  .note.info{background:var(--runbg);border-color:#a9c4f7;color:#173a75;}
-  .badge{display:inline-block;font:600 7.8pt ui-sans-serif,system-ui;padding:2px 8px;border-radius:999px;border:1px solid var(--line);background:#f4f6fa;color:var(--muted);white-space:nowrap;}
-  .b-ok{color:var(--ok);background:var(--okbg);border-color:#9fd8c0;}
-  .b-run{color:var(--run);background:var(--runbg);border-color:#a9c4f7;}
-  .b-fail{color:var(--fail);background:var(--failbg);border-color:#f3b3b3;}
-  .b-pend{color:var(--amber);background:var(--amberbg);border-color:#f2cf9e;}
-
-  /* Begriffslandkarte */
-  .map{display:flex;align-items:stretch;gap:0;margin-top:8px;background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:8px 10px 7px;}
-  .mapt{flex:1;text-align:center;padding:0 5px;}
-  .mapt .t{font-weight:800;font-size:9.3pt;}
-  .mapt .d{color:var(--muted);font-size:7.9pt;line-height:1.3;margin-top:1px;}
-  .map .arr{display:grid;place-items:center;color:var(--faint);font-weight:700;padding:0 1px;}
-
-  /* Ticket-Vorlage */
-  .ticket{background:#fffdf4;border:1px solid #eadf9e;border-radius:8px;padding:7px 10px;
-    font:8.2pt/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;color:#4a3f10;}
-  .ticket .h{font-weight:700;color:var(--ink);} .ticket .ph{color:#9a8a3d;}
-
-  /* Kette */
-  .chain{display:flex;align-items:center;gap:0;flex-wrap:nowrap;margin-top:2px;}
-  .chain .box{flex:0 0 auto;border-radius:8px;padding:5px 9px;border:1px solid var(--line);background:#fbfcfe;text-align:center;}
-  .chain .box .t{font-weight:800;font-size:8.8pt;} .chain .box .d{color:var(--muted);font-size:7.6pt;}
-  .chain .arr{color:var(--faint);font-weight:700;padding:0 4px;}
-  .chain .hl{border-color:#9fd8c0;background:var(--okbg);}
-
-  footer{margin-top:auto;padding-top:7px;display:flex;justify-content:space-between;gap:12px;color:var(--faint);font-size:7.8pt;border-top:1px solid var(--line);}
-  footer .mono{font-family:ui-monospace,Menlo,monospace;}
+@page {size:A4 portrait;margin:9mm}
+*{box-sizing:border-box;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+body{margin:0;color:#192941;background:#e6ebf3;font:10pt/1.3 'Liberation Sans',Arial,sans-serif}
+.page{background:#fff;margin:14px auto;max-width:192mm;min-height:273mm;display:flex;flex-direction:column;gap:9px;padding:14px}
+header{display:flex;align-items:center;justify-content:space-between;gap:10px;background:#102443;color:white;border-radius:12px;padding:16px 19px;border-bottom:4px solid #5366ef}
+.logo{font-size:9pt;letter-spacing:1.6px;color:#99e5dc;font-weight:bold;text-transform:uppercase}
+h1{font-size:21pt;line-height:1.16;margin:5px 0 0}.counter{font:bold 12pt monospace;color:#dbe5ff;white-space:nowrap}
+section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;flex:auto;align-content:space-between}
+article{border:1px solid #ccd7e6;border-radius:10px;padding:9px 12px;overflow-wrap:anywhere;break-inside:avoid}
+.wide{grid-column:1/-1}.note{border-color:#9cbeee;background:#f0f6ff}.warn{border-color:#edbd83;background:#fff8ed}
+h2{font-size:12pt;color:#1c396a;margin:0 0 7px;line-height:1.2}.warn h2{color:#8e4203}
+p{margin:5px 0}article>:last-child{margin-bottom:0}b{color:#132d57}pre,code{font:9pt/1.34 'Liberation Mono',monospace}
+pre{margin:7px 0;background:#142941;padding:8px 10px;color:#f1f8ff;border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere}
+code{color:#1c428b;font-weight:bold}table{border-collapse:collapse;width:100%;font-size:9.6pt;text-align:left}th,td{padding:3px 0;vertical-align:top}th{color:#27467a;width:23%;padding-right:10px}tr+tr{border-top:1px solid #dfe6f2}
+footer{display:flex;justify-content:space-between;gap:10px;color:#4f6381;font-size:8.5pt;border-top:1px solid #ccd6e5;padding:7px 1px 0}
+@media screen and (max-width:660px){section{display:flex;flex-direction:column}.page{margin:0;padding:9px}h1{font-size:17pt}footer{flex-wrap:wrap}}
+@media print{body{background:white}.page{padding:0;margin:0;break-after:page}.page:last-child{break-after:auto}}
 </style>
-</head>
-<body>
-
-<!-- ================= SEITE 1 : INIT + ERSTES TICKET ================= -->
-<section class="page">
-  <header class="hero">
-    <div class="hero-row">
-      <div class="logo" aria-hidden="true">
-        <svg width="24" height="24" viewBox="0 0 26 26" fill="none">
-          <path d="M5 21 V5 l8 9 8-9 v16" stroke="#5eeaa5" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-          <circle cx="20.5" cy="5.5" r="1.8" fill="#5ea2ff"/>
-        </svg>
-      </div>
-      <div>
-        <h1>NATSForge <span class="thin">Projekt verwenden</span></h1>
-        <p class="sub">Initialisieren → Tickets schreiben → Folgetickets → Fortschritt monitorieren → wissen, was zählt</p>
-      </div>
-      <div class="chips">
-        <span class="mchip">Fabrik <b>einmal</b> einrichten</span>
-        <span class="mchip">Projekt <b>pro Repo</b> vorbereiten</span>
-        <span class="mchip">Ticket = <b>ein Lauf</b></span>
-      </div>
-    </div>
-  </header>
-
-  <!-- Begriffe -->
-  <div class="map">
-    <div class="mapt"><div class="t">Fabrik</div><div class="d">dieses Repo: Orchestrator, Agenten, UI, mise — läuft auf deinem Host</div></div>
-    <div class="arr">＋</div>
-    <div class="mapt"><div class="t">Zielprojekt</div><div class="d">dein Repo/Verzeichnis (<code class="k">--repo</code>) — wird nie direkt beschrieben</div></div>
-    <div class="arr">＋</div>
-    <div class="mapt"><div class="t">Ticket</div><div class="d">Markdown-Auftrag: was gebaut &amp; wie geprüft wird</div></div>
-    <div class="arr">→</div>
-    <div class="mapt"><div class="t">Lauf / Task</div><div class="d">ein Durchlauf mit eigener <code class="k">taskId</code>, eigenem Worktree &amp; eigener Evidence-Kette</div></div>
-    <div class="arr">→</div>
-    <div class="mapt"><div class="t">Apply</div><div class="d">versiegelten Stand ins Zielprojekt kopieren — <b>kein Commit</b>, den machst du</div></div>
-  </div>
-
-  <!-- Q1 Initialisierung -->
-  <p class="sec-h" style="margin-top:4px">Q1 · Projekt initialisieren — Fabrik einmal, Zielprojekt pro Repo</p>
-  <div class="grid2" style="margin-top:0">
-    <div class="card">
-      <h3><span class="num b">A</span> Fabrik einrichten <span class="tag easy">einmalig</span></h3>
-      <div class="term">
-        <div><span class="p">$</span> mise trust &amp;&amp; mise install</div>
-        <div><span class="p">$</span> mise run install <span class="c"># Pakete in .venv</span></div>
-        <div><span class="p">$</span> cp .env.example .env <span class="c"># Key eintragen</span></div>
-        <div><span class="p">$</span> mise run doctor <span class="c"># python/git/docker?</span></div>
-        <div><span class="p">$</span> mise run nats <span class="c"># JetStream :4222</span></div>
-      </div>
-      <ul class="tight small" style="margin-top:4px">
-        <li><code class="k">ANTHROPIC_API_KEY</code> in <code class="k">.env</code> — heißt immer so, auch bei DeepSeek (<code class="k">FACTORY_MODEL=deepseek-flash</code>).</li>
-        <li><b>Ohne Key testen:</b> Fake-Agenten aus dem README („Testlauf ohne KI“) — gleiche Events &amp; Gate-Logik, kein Modell. <code class="k">mise run run</code> fährt das Sample dagegen mit echten Agenten.</li>
-      </ul>
-    </div>
-    <div class="card">
-      <h3><span class="num g">B</span> Zielprojekt vorbereiten <span class="tag easy">pro Repo</span></h3>
-      <ul class="tight small">
-        <li><b>Beliebiges Git-Repo oder Verzeichnis.</b> Kein Git nötig: Ordner ohne <code class="k">.git</code> wird pro Lauf kopiert (<code class="k">_sources/&lt;taskId&gt;</code>, Initial-Commit lokal) — das Original bleibt unberührt.</li>
-        <li><b>Testbefehl muss laufen:</b> Das Gate führt genau ihn aus. Python-Default ohne Datei: <code class="k">python -m pytest -q</code>, grün nur bei Exit <code class="k">0</code>. <b>Aber:</b> Wer einen Stack-Marker trägt (<code class="k">go.mod</code>, <code class="k">pom.xml</code>, <code class="k">package.json</code>, <code class="k">Cargo.toml</code> …), braucht eine <code class="k">factory.toml</code> — sonst bricht der <b>Preflight</b> vor dem Start ab (Exit 2).</li>
-        <li><b>Neues Ziel ohne Handarbeit:</b> Im New-Run-Formular <b>Create new target</b> ankreuzen und Namen geben — der Monitor erkennt den Stack aus dem Tickettext (Go/Java/Node/Rust, sonst Python) und legt unter <code class="k">examples/&lt;Name&gt;</code> das komplette Projekt an: <code class="k">factory.toml</code> (Gate-Testbefehl + Tester-Write-Roots), Marker-Datei, <code class="k">.gitignore</code>, Testgerüst. Vorhandene Dateien bleiben unverändert; nur fehlende Scaffold-Dateien werden ergänzt.</li>
-        <li>Für Go/Java/… lege <code class="k">factory.toml</code> in den <b>Repo-Root des Zielprojekts</b> (Beispiel: <code class="k">examples/invaders-go/factory.toml</code>):</li>
-      </ul>
-      <div class="term" style="margin-top:3px">
-        <div>[gate] <span class="u">command = ["go","test","./..."]</span></div>
-        <div>[gate] <span class="u">green_exit_codes = [0]</span></div>
-        <div>[tester] <span class="u">write_roots = ["."]  # Go: Tests neben dem Code</span></div>
-        <div>[tester] <span class="u">mutable_existing = ["internal/server/server_test.go"]  # Ausnahme: genau diese Datei darf der Tester umschreiben</span></div>
-      </div>
-      <p class="small muted" style="margin:5px 0 0"><code class="k">command</code> ist eine argv-Liste (keine Shell); Vertrag wird einmal pro Lauf aus <code class="k">--repo</code> eingefroren. Optional: <code class="k">ignored_allow = ["target/"]</code> für Build-Ausgaben (z.&nbsp;B. Spring).</p>
-    </div>
-  </div>
-
-  <!-- Erstes Ticket -->
-  <p class="sec-h" style="margin-top:4px">Q2 · Erstes Ticket schreiben &amp; starten</p>
-  <div class="grid2" style="margin-top:0">
-    <div class="card">
-      <h3><span class="num">T</span> Gutes Ticket = kurze Spezifikation</h3>
-      <div class="ticket">
-        <span class="h"># Ticket: &lt;kurzer Titel&gt;</span><br>
-        <span class="ph">&lt;Bestand: was es schon gibt, relevante Dateien/Schnittstellen&gt;</span><br>
-        <span class="ph">&lt;Neu: exakte Dateien, Funktionen/Signaturen, Verhalten&gt;</span><br>
-        <span class="ph">&lt;Akzeptanz: konkrete Testfälle mit erwarteten Werten&gt;</span><br>
-        <span class="ph">&lt;Grenzen: nur dieses Zielprojekt · bestehende Tests bleiben grün&gt;</span>
-      </div>
-      <ul class="tight small" style="margin-top:4px">
-        <li>Tester schreibt die Tests <b>zuerst</b> in <code class="k">write_roots</code> (Default <code class="k">tests/</code>) — deshalb konkrete Fälle statt Prosa.</li>
-        <li>Vorlagen: <code class="k">examples/go-invaders.md</code> (Go, läuft gegen <code class="k">examples/invaders-go/</code>) und <code class="k">examples/sample_ticket.md</code> (Python). Die alten Go-/Spring-/Reversi-Targets sind entfernt — ihre Ticketdateien liegen noch im Ordner, haben aber kein Zielprojekt mehr.</li>
-      </ul>
-    </div>
-    <div class="card">
-      <h3><span class="num b">▶</span> Lauf starten <span class="tag">UI oder CLI</span></h3>
-      <div class="term">
-        <div><span class="c"># UI (Subprozess-Modus)</span></div>
-        <div><span class="p">$</span> mise run ui <span class="c"># 127.0.0.1:8765 → New run</span></div>
-        <div><span class="c"># CLI — --apply kopiert nur bei review passed</span></div>
-        <div><span class="p">$</span> mise exec -- python -m orchestrator.main \</div>
-        <div>&nbsp;&nbsp;--ticket tickets/001.md --repo /pfad/zum/projekt --apply</div>
-      </div>
-      <ul class="tight small" style="margin-top:4px">
-        <li><b>UI-Repo-Allowlist:</b> nur <code class="k">examples/*</code> + <code class="k">FACTORY_UI_REPOS</code> — eigenes Projekt dort eintragen (pfadgetrennt).</li>
-        <li>Ergebnis am Ende: <code class="k">taskId · gate · review · repairs · worktree · Merge allowed</code>. Exit <code class="k">0</code> nur bei Gate <b>und</b> Review <b>passed</b> (und ohne Apply-Fehler). Ein <i>needs_human</i>-Stand lässt sich nur über die UI übernehmen.</li>
-      </ul>
-    </div>
-  </div>
-
-  <div class="grid2">
-    <div class="note info"><strong>Wo landet was?</strong> Jeder Lauf erzeugt einen isolierten <b>git worktree</b> <code class="k">.factory-worktrees/&lt;taskId&gt;</code> (Branch <code class="k">factory/&lt;taskId&gt;</code>); Plan/Research/Receipt/Checkpoint daneben unter <code class="k">_meta/&lt;taskId&gt;/</code> — <b>nicht</b> im Diff. Das Zielprojekt bleibt bis zum Apply unberührt.</div>
-    <div class="note warn"><strong>⚠ Wichtigster Merksatz:</strong> Die Fabrik <b>committet nie</b> — auch nicht nach einem erfolgreichen Lauf. Nach dem Apply steht alles <i>uncommitted</i> in deinem Repo. Committen (und pushen) ist deine Entscheidung.</div>
-  </div>
-
-  <div class="grid2">
-    <div class="card">
-      <h3><span class="num v">0</span> Erster Lauf ohne Risiko <span class="tag">Fake-Agenten</span></h3>
-      <ol style="margin:0;padding-left:18px" class="small">
-        <li><code class="k">mise run nats</code> starten, dann den Fake-Befehl aus dem README ausführen (6 Module unter <code class="k">tests/fakes/</code>; der optionale Researcher-Fake fehlt im Kommandobeispiel) — oder das Sample mit Modell: <code class="k">mise run run</code>.</li>
-        <li>Ausgabe prüfen: <code class="k">taskId · gate passed · review passed · Merge allowed: yes</code>.</li>
-        <li>In den Worktree schauen: dort liegt <code class="k">add()</code> + Test; der Plan liegt in <code class="k">_meta/&lt;taskId&gt;/plan.md</code>.</li>
-        <li><b>Auf Fehler gefunden?</b> Der Lauf ist billig und wegwerfbar — einfach neu starten. <code class="k">--cleanup</code> entfernt Worktree + Meta danach.</li>
-      </ol>
-    </div>
-    <div class="card">
-      <h3><span class="num">⌂</span> Dateikunde nach einem Lauf</h3>
-      <table>
-        <tr><td><code class="k">--repo</code></td><td>dein Zielprojekt — unverändert bis zum Apply</td></tr>
-        <tr><td><code class="k">.factory-worktrees/&lt;taskId&gt;/</code></td><td>isolierter Worktree (Branch <code class="k">factory/&lt;taskId&gt;</code>)</td></tr>
-        <tr><td><code class="k">_meta/&lt;taskId&gt;/</code></td><td>Plan, Research, Outputs, <code class="k">state.json</code>, <code class="k">receipt.json</code></td></tr>
-        <tr><td><code class="k">_tickets/ · _runs/</code></td><td>UI-Tickets, Prozesslog &amp; Register (Betrieb, keine Evidence)</td></tr>
-        <tr><td><b class="ui">JetStream <code class="k">FACTORY</code></b></td><td>die eigentliche Evidence-Kette zum Task</td></tr>
-      </table>
-    </div>
-  </div>
-
-  <footer>
-    <span>Detail-Command-Referenz &amp; UI-Bedienung: <span class="mono">cheatsheet.html</span> (UI + MISE).</span>
-    <span class="mono">Verwendung · 1 / 2</span>
-  </footer>
+</head><body>
+<div class="page">
+<header><div><div class="logo">NATSForge &nbsp; / &nbsp; Projekt verwenden</div><h1>Vom Ticket zum ersten Lauf</h1></div><div class="counter">01 / 02</div></header>
+<section>
+<article class="">
+<h2>01   Fabrik einrichten</h2>
+<pre>mise trust &amp;&amp; mise install
+mise run install
+mise run doctor
+mise run nats</pre>
+<p>Im Projektstamm. <code>.env.example</code> als <code>.env</code> kopieren, falls noch nicht vorhanden. Docker mit Compose oder separat <code>mise run nats:native</code>.</p>
+</article>
+<article class="">
+<h2>02   Ziel wählen</h2>
+<p><code>--repo</code> zeigt auf dein Ziel, nicht die Fabrik. Git-Ziele starten von HEAD. Ordner ohne eigenes Git werden intern kopiert.</p>
+<p>Jeder Lauf hat eine Task-ID und einen eigenen Worktree. <code>--cleanup</code> verwirft diesen samt Metadaten; für späteres Apply weglassen.</p>
+</article>
+<article class="wide note">
+<h2>03   Ohne Modell testen · echtes JetStream, simulierte Rollen</h2>
+<p>POSIX-Shell mit aktivem mise im Projektstamm. Sonst <code>mise exec --</code> vor den Python-Aufruf setzen. Das Beispiel braucht den unveränderten Ausgangsstand von <code>examples/target</code>.</p>
+<pre>python -m orchestrator.main \
+  --ticket examples/sample_ticket.md \
+  --repo examples/target \
+  --triage tests/fakes/fake_triage.py \
+  --planner tests/fakes/fake_planner.py \
+  --tester tests/fakes/fake_tester.py \
+  --builder tests/fakes/fake_builder.py \
+  --verifier tests/fakes/fake_verifier.py \
+  --reviewer tests/fakes/fake_reviewer.py</pre>
+<p>Die Ausgabe sollte <code>gate: passed</code> und <code>review: passed</code> enthalten. Task-ID notieren. <code>mise run ui</code> öffnen und in <b>Changes</b> die Funktion add und ihren Test prüfen. Demo nicht ins Beispielziel übernehmen.</p>
+</article>
+<article class="">
+<h2>04   Ein prüfbares Ticket</h2>
+<p><b>Auftrag:</b> „Erweitere search(query). Leere Eingaben und reine Leerzeichen liefern eine leere Liste.“</p>
+<p><b>Grenzen:</b> „Reihenfolge anderer Suchergebnisse und HTTP-API bleiben gleich. Ergänze Tests für beide Fälle.“</p>
+<p>Unter <b>New run</b> einfügen oder als Markdown-Datei ablegen. Keine Zugangsdaten ins Ticket schreiben.</p>
+</article>
+<article class="">
+<h2>05   Vertrag im Ziel · factory.toml</h2>
+<pre>[gate]
+command = [&quot;python&quot;, &quot;-m&quot;, &quot;pytest&quot;, &quot;-q&quot;]
+green_exit_codes = [0]
+[tester]
+write_roots = [&quot;tests&quot;]
+tester_red_exit_codes = [0, 5]</pre>
+<p>Python-Beispiel. Werkzeuge im Ziel bereitstellen. Exit 0 oder 5 belegt hier kein RED. Das Gate verlangt Exit 0.</p>
+</article>
+<article class="wide">
+<h2>06   Mit Modell arbeiten</h2>
+<p><code>ANTHROPIC_API_KEY</code> für den gewählten Endpunkt in <code>.env</code> setzen. Bei Routing über <code>models.toml</code> die dort benannten Provider-Variablen verwenden. Nur vertrauenswürdige lokale Umgebung nutzen; Agenten laufen auf dem Host.</p>
+<pre>mise exec -- python -m orchestrator.main --ticket ticket.md --repo ./mein-ziel</pre>
+<p>Datei und Ziel anpassen. <code>mise run run</code> nutzt das mitgelieferte Sample mit Live-Agenten. Review-Demo ist kein vollständiger Fake-Lauf.</p>
+</article>
 </section>
-
-<!-- ================= SEITE 2 : FOLGETICKETS + MONITORING + WISSEN ================= -->
-<section class="page">
-  <header class="hero">
-    <div class="hero-row">
-      <div class="logo" aria-hidden="true">
-        <svg width="24" height="24" viewBox="0 0 26 26" fill="none">
-          <path d="M5 21 V5 l8 9 8-9 v16" stroke="#5eeaa5" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-          <circle cx="20.5" cy="5.5" r="1.8" fill="#5ea2ff"/>
-        </svg>
-      </div>
-      <div>
-        <h1>Folgetickets <span class="thin">&amp; Fortschritt</span></h1>
-        <p class="sub">Jedes Ticket ist ein neuer Lauf — die Reihenfolge Apply → nächstes Ticket entscheidet, worauf aufgebaut wird</p>
-      </div>
-      <div class="chips">
-        <span class="mchip">Max. <b>3</b> Läufe parallel</span>
-        <span class="mchip">Queue max. <b>50</b> wartend</span>
-      </div>
-    </div>
-  </header>
-
-  <!-- Q2 Folgetickets -->
-  <p class="sec-h" style="margin-top:4px">Q2 · Folgetickets zum Projekt anlegen</p>
-  <div class="chain">
-    <div class="box"><div class="t">Ticket 1</div><div class="d">Lauf 1 · Worktree 1</div></div><div class="arr">→</div>
-    <div class="box hl"><div class="t">Apply 1</div><div class="d">Receipt → Zielprojekt</div></div><div class="arr">→</div>
-    <div class="box"><div class="t">Ticket 2</div><div class="d">neuer Lauf · neuer Worktree</div></div><div class="arr">→</div>
-    <div class="box hl"><div class="t">Apply 2</div><div class="d">… + du committest</div></div><div class="arr">→</div>
-    <div class="box"><div class="t">Ticket 3</div><div class="d">baut auf allem auf</div></div>
-  </div>
-  <div class="grid3">
-    <div class="card">
-      <h3 style="font-size:9.8pt"><span class="num g">＋</span> Normales Folgeticket</h3>
-      <p class="small" style="margin:0">Neue Anforderung. Gleiche <code class="k">--repo</code>, neue Ticket-Datei, neuer Lauf.</p>
-      <ul class="tight small">
-        <li>Im Ticket auf den <b>Bestand</b> verweisen: „Erweitere den bestehenden …; API X unverändert“.</li>
-        <li><b>Invarianten</b> nennen: „bestehende Tests unverändert grün“.</li>
-        <li>Neue Signaturen &amp; Testfälle konkret angeben (siehe <code class="k">examples/go-invaders.md</code>).</li>
-      </ul>
-    </div>
-    <div class="card">
-      <h3 style="font-size:9.8pt"><span class="num a">↺</span> Manueller Repair</h3>
-      <p class="small" style="margin:0">Gleicher Tickettext, neuer Lauf mit Begründung an den Builder:</p>
-      <div class="term" style="margin:4px 0"><div><span class="p">$</span> … --repair-of &lt;taskId&gt; \</div><div>&nbsp;&nbsp;--repair-reason <span class="u">"Tippfehler in …"</span></div></div>
-      <p class="small muted" style="margin:0">Oder in der UI: <b>Repair as new run</b>. Startet mit <code class="k">factory.repair.started (manual)</code>.</p>
-    </div>
-    <div class="card">
-      <h3 style="font-size:9.8pt"><span class="num b">⟳</span> Auto-Repair</h3>
-      <p class="small" style="margin:0">Passiert ohne dein Zutun — aber nur in engen Grenzen:</p>
-      <ul class="tight small">
-        <li><b>Nur</b> nach <b>Gate-Reject</b>, nur Builder+Gate (Tester läuft nicht erneut).</li>
-        <li>Max. <code class="k">2</code>× (<code class="k">--max-repairs</code>). Reviewer-Reject wird <b>nicht</b> auto-repariert.</li>
-      </ul>
-    </div>
-  </div>
-  <div class="note warn" style="margin-top:3px"><strong>⚠ Reihenfolge-Regel:</strong> Erst <b>Apply</b> des Vorlaufs ins Zielprojekt, dann das Folgeticket starten. Läuft Ticket 2 gegen den alten Stand, baut es auf dem falschen Fundament — der Worktree entsteht immer frisch aus <code class="k">--repo</code>. Parallelität begrenzt nur eine globale Obergrenze: <b>max. 3</b> aktive Läufe (Subprozess und Worker). Die Fabrik sperrt gleiche Repos nicht ab — zwei Läufe aufs selbe Repo parallel sind möglich und bauen auf demselben Fundament auf, also praktisch: sequenziell bleiben.</div>
-
-  <!-- Q3 Monitoring -->
-  <p class="sec-h" style="margin-top:4px">Q3 · Fortschritt monitorieren — drei Blickwinkel</p>
-  <div class="grid3" style="margin-top:0">
-    <div class="card">
-      <h3 style="font-size:9.8pt"><span class="num b">1</span> Dashboard <code class="k">/</code></h3>
-      <p class="small muted" style="margin:0 0 4px">„Wie steht das ganze Projekt?“ — Liste aller Läufe, 2-s-Takt.</p>
-      <ul class="tight small">
-        <li><b>Status-Chips</b> mit Zählern; <b>Failed runs × n</b> gruppiert Fehler.</li>
-        <li>Filter: <b>Status · Repo · Zeitraum · Freitext</b> (Task-ID, Ticket, Repo) plus <b>Sort</b>. „<b>Needs attention</b>“ zeigt Läufe, die auf den Menschen warten, ≥ 15 min laufen oder kürzlich fehlschlugen.</li>
-        <li>Spalten: Stage, Gate, Review, Human, Merge, Repairs, Events, Start — aktive Läufe mit <b>Fortschrittsbalken</b>.</li>
-        <li><b>Delete</b> in der Action-Spalte: nur abgeschlossene Läufe; löscht Evidence + Artefakte endgültig.</li>
-      </ul>
-    </div>
-    <div class="card">
-      <h3 style="font-size:9.8pt"><span class="num v">2</span> Task-Seite <code class="k">/tasks/{id}</code></h3>
-      <p class="small muted" style="margin:0 0 4px">„Was tut dieser Lauf gerade?“</p>
-      <ul class="tight small">
-        <li><b>Fortschritt:</b> Balken mit Prozent/„x/y stages“, Verweildauer und „last event …“; ab 2 min ohne Event Stale-Hinweis („may be thinking or stuck“).</li>
-        <li><b>Flow:</b> Stage-Karten (Order · Work · Artifacts · Result) — Nummernklick öffnet sie; <b>Stepper</b> oben, <b>Flow-Filter</b> + Suche grenzen ein. „<b>Nächste Aktion</b>“ sagt, was jetzt zu tun ist.</li>
-        <li><b>Run console:</b> Live-Log + Pause / Resume / Cancel / Repair (Grundfelder optional) + <b>Delete</b> für abgeschlossene Läufe.</li>
-        <li><b>Changes:</b> Diff je Datei mit <b>Checkliste</b> der Apply-Voraussetzungen, <i>Dry run</i> → <i>Apply</i>. Bei <code class="k">needs_human</code>: Entscheidung mit Pflicht-Begründung, Hash + Dateizahl + Ziel-Repo sichtbar.</li>
-      </ul>
-    </div>
-    <div class="card">
-      <h3 style="font-size:9.8pt"><span class="num">3</span> CLI &amp; Benachrichtigung</h3>
-      <div class="term">
-        <div><span class="p">$</span> mise run monitor -- --task-id &lt;id&gt;</div>
-        <div><span class="p">$</span> mise run monitor -- --task-id &lt;id&gt; --live</div>
-        <div><span class="p">$</span> mise run notify <span class="c"># Gate/Review/Human</span></div>
-      </div>
-      <p class="small muted" style="margin:5px 0 0">Dateien: <code class="k">_meta/&lt;taskId&gt;/state.json</code> (Checkpoint), <code class="k">receipt.json</code>, <code class="k">_runs/&lt;taskId&gt;.log</code>.</p>
-    </div>
-  </div>
-  <table style="margin-top:4px">
-    <tr><th style="width:26%">Ablesen</th><th>Bedeutung</th></tr>
-    <tr><td><span class="badge b-run">running</span> <span class="badge b-pend">needs_human</span></td><td>Läuft noch · oder wartet im Flow-Fallback auf deine Entscheidung (Exit 1, Stand versiegelt)</td></tr>
-    <tr><td><span class="badge b-ok">gate passed</span> + <span class="badge b-ok">review passed</span> → <span class="badge b-ok">Merge yes</span></td><td>Erfolgreich: Diff prüfen, <b>Apply</b>, selbst testen, committen. <i>passed (demo)</i> ist nur Demo. Auch <i>needs_human</i> + menschliches <i>approved</i> ergibt „Merge yes“ in der UI.</td></tr>
-    <tr><td><span class="badge b-fail">gate rejected</span> · <span class="badge b-fail">review rejected / unavailable</span></td><td>Gescheitert — Grund im Flow-Result / Completion reason; dann Repair oder neues Ticket.</td></tr>
-  </table>
-
-  <!-- Q4 Wissen -->
-  <p class="sec-h" style="margin-top:4px">Q4 · Was man wissen muss</p>
-  <div class="grid2" style="margin-top:0">
-    <div class="card">
-      <h3 style="font-size:9.8pt">Harte Regeln <span class="tag easy">gelten immer</span></h3>
-      <ul class="tight small">
-        <li><b>Evidence = nur JetStream</b> (<code class="k">FACTORY</code>, Subjects <code class="k">factory.&lt;taskId&gt;.&lt;typ&gt;</code>). UI, Run-Register und Logs sind Projektionen/Betriebszustand — keine zweite Wahrheit.</li>
-        <li><b>Exit 0</b> nur bei letztem Gate <i>passed</i> + <code class="k">review.passed</code>. Review-Default <b>strict</b> (fail-closed); <b>demo</b> ist Opt-in und gelabelt.</li>
-        <li><b>Tester zuerst, dann Lock:</b> Der Tester-Lauf muss „rot“ sein — Exit-Codes <code class="k">0</code> (grün) und <code class="k">5</code> (keine Tests) zählen als „schon grün“ und stoppen den Builder, bevor er startet.</li>
-        <li><b>Ignorierte Dateien</b> im Worktree ⇒ Gate-Reject (außer <code class="k">ignored_allow</code>). <b>Apply</b> ist receipt-/hashgebunden und kopiert nur den versiegelten Stand.</li>
-      </ul>
-    </div>
-    <div class="card">
-      <h3 style="font-size:9.8pt">Grenzen &amp; ehrliche Risiken <span class="tag warn">kein Produktivsystem</span></h3>
-      <ul class="tight small">
-        <li>Agenten laufen als <b>Host-Prozesse</b> — Prozess-Policy, <b>keine OS-Sandbox</b>. Bash-Guard ist Heuristik; nur UI ist localhost (<code class="k">127.0.0.1</code>, kein Login, CSRF ≠ Auth).</li>
-        <li><b>Keine NATS-Auth/Signaturen:</b> lokaler Client kann Events fälschen; Prompt-Injection bleibt möglich (Fencing mildert nur). Nur lokal &amp; vertrauenswürdig betreiben.</li>
-        <li>Stream begrenzt: <b>10.000 Messages / 7 Tage</b> (Discard old), Duplikat-Fenster <b>120 s</b>. <code class="k">nats:reset</code> und der <b>Delete</b>-Button löschen die Evidence endgültig.</li>
-        <li><b>Resume ist fail-closed:</b> <code class="k">state.json</code> vergleicht Stage + Hash — Worktree von Hand ändern kann den Lauf blockieren. Limits: <code class="k">max-turns 20</code> (Untergrenze je Stufe: researcher 30 · planner/tester 20 · reviewer 12, Builder exakt der Wert), <code class="k">timeout 600 s/Stufe</code>, <code class="k">repairs 2</code>.</li>
-      </ul>
-    </div>
-  </div>
-
-  <div class="grid3">
-    <div class="card"><h3 style="font-size:9.8pt">✓ Checkliste: ein Ticket</h3>
-      <ul class="tight small">
-        <li><b>Vorher:</b> Repo-Stand klar, Testbefehl grün, Ticket mit Akzeptanzfällen.</li>
-        <li><b>Während:</b> Flow &amp; Console beobachten, Worktree in Ruhe lassen, <code class="k">needs_human</code> entscheiden.</li>
-        <li><b>Nachher:</b> Diff lesen → Dry run → Apply → Tests im Ziel grün → selbst committen.</li>
-      </ul></div>
-    <div class="card"><h3 style="font-size:9.8pt">Häufige Stolpersteine</h3>
-      <ul class="tight small">
-        <li><b>„NATS disconnected“</b> ⇒ <code class="k">mise run nats</code> fehlt/active prüfen.</li>
-        <li><b>„Queued“ hängt</b> ⇒ Worker läuft nicht (<code class="k">mise run worker</code>). In der Queue warten max. 50 Commands.</li>
-        <li><b>„No new events“ / Stale</b> ⇒ Agent denkt nach oder hängt — Flow + Console prüfen, nicht nervös Pause drücken.</li>
-        <li><b>Merge bleibt no</b> ⇒ Gate/Review/Begründung im Flow-Result lesen.</li>
-        <li><b>Repo nicht wählbar</b> ⇒ <code class="k">FACTORY_UI_REPOS</code> ergänzen.</li>
-        <li><b>Start scheitert sofort (Exit 2)</b> ⇒ Preflight: <code class="k">factory.toml</code> fehlt/ungültig oder Gate-Binary nicht gefunden — Meldung in der Run-Console.</li>
-      </ul></div>
-    <div class="card"><h3 style="font-size:9.8pt">Glossar (30 s)</h3>
-      <ul class="tight small">
-        <li><b>Worktree:</b> isolierte Projektkopie pro Lauf; Original unberührt.</li>
-        <li><b>Sidecar:</b> Plan/Research unter <code class="k">_meta/&lt;taskId&gt;/</code>, nicht im Diff.</li>
-        <li><b>Receipt:</b> Hashversiegelter Freigabe-Zettel für Apply.</li>
-        <li><b>Evidence:</b> Events auf JetStream — der einzige Beweis.</li>
-      </ul></div>
-  </div>
-
-  <footer>
-    <span>Vertiefung: README („101“, Isolation, Ergebnis übernehmen) · <span class="mono">docs/THREAT-MODEL.md</span> · UI/MISE: <span class="mono">cheatsheet.html</span></span>
-    <span class="mono">Verwendung · 2 / 2</span>
-  </footer>
+<footer><span>NATSForge · 12.12.2026 · Projekt verwenden · 1 / 2</span><span>Lokaler Betrieb &nbsp; / &nbsp; docs/README.md</span></footer>
+</div>
+<div class="page">
+<header><div><div class="logo">NATSForge &nbsp; / &nbsp; Projekt verwenden</div><h1>Prüfen, übernehmen, fortsetzen</h1></div><div class="counter">02 / 02</div></header>
+<section>
+<article class="wide">
+<h2>01   Was liefert die Strategie?</h2>
+<table>
+<tr><th scope="row">implement</th><td>Triage → ggf. Research → Plan → Tester (RED) → Builder → Gate → Review.</td></tr>
+<tr><th scope="row">docs</th><td>Plan, Builder, Vertragstest und Review; kein eigener Tester-Schritt.</td></tr>
+<tr><th scope="row">refactor</th><td>Grüne Bestandssuite vor dem Builder, anschließend Gate und Review.</td></tr>
+<tr><th scope="row">research-only</th><td>Research und Plan als Ergebnis. Kein Apply.</td></tr>
+<tr><th scope="row">test-only</th><td>Erfolg ist bestätigtes RED. Tests im Worktree prüfen. Kein Apply.</td></tr>
+<tr><th scope="row">reject</th><td>Kein ausführbarer Ablauf. Ticket und Voraussetzungen prüfen.</td></tr>
+</table>
+</article>
+<article class="">
+<h2>02   Tester und Gate unterscheiden</h2>
+<p><b>Tester:</b> Der fehlende Funktionsumfang soll sich durch fehlschlagende Tests zeigen. Keine Tests gesammelt ist kein Gate-Pass.</p>
+<p><b>Gate:</b> Testvertrag, Änderungen, Hash und ggf. Tester-Lock prüfen. Bei Reject nach dem Build nur Builder und Gate wiederholen. Standardbudgets: 1 / 2 / 3 Reparaturen.</p>
+</article>
+<article class="">
+<h2>03   Review auswerten</h2>
+<p><b>passed:</b> Diff und Ziel prüfen. <b>rejected:</b> Begründung lesen, kein automatischer Repair. <b>unavailable:</b> keine Freigabe.</p>
+<p><b>needs_human:</b> Review-Grund und Änderungen im Monitor prüfen. Entscheidung mit Begründung abgeben. Bei Approval separat im Monitor anwenden.</p>
+</article>
+<article class="wide note">
+<h2>04   Versiegelte Änderungen prüfen · noch nicht schreiben</h2>
+<p>Im Monitor: <b>Changes → Dry run</b>. Per CLI für regulär bestandene Reviews: ID und Ziel einsetzen. Standardverzeichnis vorausgesetzt.</p>
+<pre>mise exec -- python -m orchestrator.apply \
+  --worktree .factory-worktrees/ID --task-id ID --repo ./mein-ziel --dry-run</pre>
+<p>Erst nach Prüfung Apply bestätigen oder <code>--dry-run</code> entfernen. Das kopiert auch geprüfte Löschungen. Kein automatischer Commit. Receipt und Worktree gemeinsam aufbewahren.</p>
+</article>
+<article class="">
+<h2>05   Folgeticket oder Repair?</h2>
+<p><b>Folgeticket:</b> Zielstand prüfen und in Git selbst als neue Basis festhalten. Gleicher Repo-Pfad, neues Ticket, neue Task-ID.</p>
+<p><b>Repair as new run:</b> ursprünglicher Auftrag mit begründetem Korrekturwunsch. Neuer Worktree, kein impliziter Transfer der alten Änderungen.</p>
+</article>
+<article class="warn">
+<h2>06   Übernahme unterbrochen?</h2>
+<p>Keine weiteren Schreibvorgänge am Ziel. Staging und Backups erhalten. Erst nach Prozessende, mit geprüfter ID und Ziel:</p>
+<pre>mise exec -- python -m orchestrator.apply \
+  --recover ID --repo ./mein-ziel</pre>
+<p>Ziel kontrollieren. Bei Konflikten stoppen. Anleitung: <code>docs/OPERATIONS.md</code>.</p>
+</article>
+<article class="wide">
+<h2>Ablage unter .factory-worktrees/</h2>
+<p><code>ID/</code> Arbeitsdateien · <code>_meta/ID/</code> Plan, Checkpoint und ggf. Receipt · <code>_runs/</code> Register und Logs · <code>_tickets/</code> UI-Tickets. <code>mise run cleanup</code> zeigt die lokale Vorschau. Der Stream FACTORY hat eine unabhängige Aufbewahrung. Ein Receipt enthält nicht die zu kopierenden Dateien.</p>
+</article>
 </section>
-
-</body>
-</html>
+<footer><span>NATSForge · 12.12.2026 · Projekt verwenden · 2 / 2</span><span>Lokaler Betrieb &nbsp; / &nbsp; docs/README.md</span></footer>
+</div>
+</body></html>

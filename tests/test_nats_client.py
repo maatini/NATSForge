@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 
 import nats
+import pytest
 from nats.js.api import RetentionPolicy
 
 from events.schema import (
@@ -27,14 +28,20 @@ from orchestrator.nats_client import (
 )
 
 
-async def test_ensure_stream_creates_factory_with_limits(nats_url: str):
+@pytest.mark.parametrize("limit", [None, 200_000])
+async def test_ensure_stream_creates_factory_with_limits(nats_url: str, monkeypatch, limit):
+    monkeypatch.delenv("FACTORY_STREAM_MAX_AGE_DAYS", raising=False)
+    if limit is None:
+        monkeypatch.delenv("FACTORY_STREAM_MAX_MSGS", raising=False)
+    else:
+        monkeypatch.setenv("FACTORY_STREAM_MAX_MSGS", str(limit))
     nc = await nats.connect(nats_url)
     try:
         js = nc.jetstream()
         await ensure_stream(js)
         info = await js.stream_info(STREAM_NAME)
         assert info.config.retention == RetentionPolicy.LIMITS
-        assert info.config.max_msgs == STREAM_MAX_MSGS
+        assert info.config.max_msgs == (STREAM_MAX_MSGS if limit is None else limit)
         assert info.config.max_age == STREAM_MAX_AGE_SECONDS
         assert "factory.>" in (info.config.subjects or [])
         # Second call must be a no-op, not an error.

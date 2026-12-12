@@ -17,8 +17,9 @@ from typing import Any
 
 STREAM_NAME = "FACTORY"
 STREAM_SUBJECTS = ["factory.>"]
-STREAM_MAX_MSGS = 10_000
-STREAM_MAX_AGE_SECONDS = 7 * 24 * 60 * 60  # 7 days; nats.py max_age is seconds
+STREAM_MAX_MSGS = 500_000
+STREAM_MAX_BYTES = 2 * 1024**3
+STREAM_MAX_AGE_SECONDS = 30 * 24 * 60 * 60  # 30 days; nats.py max_age is seconds
 STREAM_DUPLICATE_WINDOW_SECONDS = 120
 SCHEMA_VERSION = 2
 

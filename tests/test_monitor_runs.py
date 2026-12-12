@@ -496,7 +496,8 @@ def test_form_offers_create_new_target_option(tmp_path: Path):
     assert "Create new target" in page
     assert 'name="new_repo"' in page
     assert 'id="run-new-repo"' in page
-    assert "updateCreateRepo" in page
+    assert 'src="/static/js/new-run.js"' in page
+    assert "updateCreateRepo" in client.get("/static/js/new-run.js").text
 
 
 def test_post_create_repo_scaffolds_target_and_redirects(tmp_path: Path):

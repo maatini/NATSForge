@@ -1,12 +1,12 @@
 <section class="run-console" id="run-console" data-task-id="{{ run.task_id }}"
          {% if run.active and not run.completed %}hx-get="/tasks/{{ run.task_id }}/console"
-         hx-trigger="every 2s [document.visibilityState==='visible']"
+         hx-trigger="refresh, every 6s [document.visibilityState==='visible']" hx-sync="this:queue last"
          hx-swap="outerHTML"{% endif %}>
   <div class="console-head">
     <h2>Run console</h2>
     <span class="muted updated" data-updated>updated {{ now_clock }}</span>
     <span class="badge tone-{{ 'run' if run.active else ('ok' if run.exit_code == 0 else 'fail') }}">{{ run.status }}</span>
-    {% if run.repair_of %}<span class="badge">repair of {{ run.repair_of[:8] }}</span>{% endif %}
+    {% if run.repair_of %}<span class="badge">repair of <a href="/tasks/{{ run.repair_of }}">{{ run.repair_of[:8] }}</a></span>{% endif %}
     <span class="muted">{{ run.started }} · repo <code>{{ run.repo }}</code>{% if run.pid %} · PID {{ run.pid }}{% endif %}</span>
   </div>
   {% if run.notice %}
@@ -49,14 +49,18 @@
     </form>
     {% endif %}
     {% if run.can_repair %}
+    <details class="repair-box" id="repair-box"><summary>Repair as new run</summary>
+      <p>Reuse this ticket in <code>{{ run.repo }}</code>. The original run stays unchanged.</p>
     <form class="inline-form run-repair" hx-post="/tasks/{{ run.task_id }}/repair"
           hx-target="#run-console" hx-swap="outerHTML">
       <input type="hidden" name="token" value="{{ control_token }}">
-      <input type="text" name="reason" placeholder="Repair reason (optional)" autocomplete="off">
-      <button class="button" type="submit" title="Start a new run with this reason as builder input">Repair as new run</button>
+      <label>Additional instructions <input type="text" name="reason" placeholder="Repair reason (optional)" autocomplete="off"></label>
+      <button class="button" type="submit" title="Start a new run with this reason as builder input">Start repair</button>
     </form>
+    </details>
     {% endif %}
   </div>
   {% endif %}
+  <label class="log-search">Filter log <input type="search" data-console-filter placeholder="Search recent output"></label>
   <pre class="console-tail">{{ run.tail or "No output yet." }}</pre>
 </section>

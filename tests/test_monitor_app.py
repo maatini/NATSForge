@@ -222,7 +222,7 @@ def test_summary_partial_tracks_events_and_stops_after_completion(tmp_path: Path
 
     running = client.get(f"/tasks/{task_id}/summary").text
     assert f'hx-get="/tasks/{task_id}/summary"' in running
-    assert "every 2s [document.visibilityState" in running
+    assert "refresh, every 8s [document.visibilityState" in running
     assert "1 events" in running
 
     index.ingest(make_event(task_id, AGENT_PLANNER, SUBJECTS["factory.agent.started"], {"role": "planner"}))
@@ -259,9 +259,11 @@ def test_detail_syncs_raw_event_count():
     index = EventIndex()
     task_id = "raw-count"
     index.ingest(make_event(task_id, AGENT_ORCHESTRATOR, SUBJECTS["factory.task.created"], {}))
-    page = _client(index).get(f"/tasks/{task_id}").text
+    client = _client(index)
+    page = client.get(f"/tasks/{task_id}").text
     assert '<span data-event-count>1</span>' in page
-    assert "htmx:sseMessage" in page
+    assert 'src="/static/js/live.js"' in page
+    assert "htmx:sseMessage" in client.get("/static/js/live.js").text
 
 
 def test_sources_partial_reloads_plan_after_publish(tmp_path: Path):
@@ -319,7 +321,7 @@ def test_sources_stop_polling_after_completion(tmp_path: Path):
     client = TestClient(create_app(index=index, worktree_root=tmp_path))
     running = client.get(f"/tasks/{task_id}/sources").text
     assert f'hx-get="/tasks/{task_id}/sources"' in running
-    assert "every 2s [document.visibilityState" in running
+    assert "refresh, every 60s [document.visibilityState" in running
 
     index.ingest(make_event(task_id, AGENT_ORCHESTRATOR, SUBJECTS["factory.task.completed"], {}))
     done = client.get(f"/tasks/{task_id}/sources").text
@@ -588,7 +590,7 @@ def test_detail_shows_stage_cards(tmp_path: Path):
     assert "Changed src/app.py · diff 412 B · sha 9f2c1a44" in page
     assert "Gate rejected · pytest failed: 3 failed" in page
     assert "attempt 2" in page
-    assert "Merge allowed: <strong>YES</strong>" in page
+    assert "<strong>Checks passed</strong>" in page
     assert '<details class="raw-events">' in page
 
 
@@ -700,12 +702,12 @@ def test_running_flow_polls_and_completed_flow_stops(tmp_path: Path):
     client = TestClient(create_app(index=index, worktree_root=tmp_path))
     running = client.get(f"/tasks/{task_id}").text
     assert f'hx-get="/tasks/{task_id}/flow"' in running
-    assert "every 2s [document.visibilityState" in running
+    assert "refresh, every 30s [document.visibilityState" in running
 
     index.ingest(make_event(task_id, AGENT_ORCHESTRATOR, SUBJECTS["factory.task.completed"], {}))
     done = client.get(f"/tasks/{task_id}").text
     assert f'hx-get="/tasks/{task_id}/flow"' not in done
-    assert "every 2s" not in done
+    assert "every 30s" not in done
 
 
 def test_flow_unknown_404():
@@ -732,7 +734,7 @@ def test_flow_escapes_gate_reason(tmp_path: Path):
     assert "<script>alert(1)</script>" not in page
 
 
-def test_task_list_shows_ticket_merge_and_attempt(tmp_path: Path):
+def test_task_list_shows_ticket_gate_and_attempt(tmp_path: Path):
     index = EventIndex()
     task_id = "list-flow"
     ticket = tmp_path / "slugify.md"
@@ -755,8 +757,8 @@ def test_task_list_shows_ticket_merge_and_attempt(tmp_path: Path):
         )
     )
     home = TestClient(create_app(index=index, worktree_root=tmp_path)).get("/").text
-    assert ">Ticket<" in home
-    assert ">Merge<" in home
+    assert 'class="ticket-link"' in home
+    assert 'class="mini-flow"' in home
     assert "slugify.md" in home
     assert "attempt 2" in home
-    assert "gate-rejected" in home
+    assert "Gate" in home and "View run" in home

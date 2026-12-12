@@ -242,9 +242,11 @@ async def test_prime_from_stream_collects_created_and_cancelled(tmp_path, monkey
     ]
 
     async def fake_replay(js):
-        return events
+        yield 1, None
+        for seq, row in enumerate(events, 2):
+            yield seq, row
 
-    monkeypatch.setattr(worker_mod, "replay_all_events", fake_replay)
+    monkeypatch.setattr(worker_mod, "snapshot_rows", fake_replay)
     await worker._prime_from_stream(object())
     assert worker.created_tasks == {"t1", "t2"}
     assert worker.cancelled_tasks == {"t3"}
@@ -265,10 +267,10 @@ async def test_run_once_with_empty_fetch_returns_zero(tmp_path, monkeypatch):
         return FakeNC(), FakeJS()
 
     async def fake_replay(js):
-        return []
+        yield 1, None
 
     monkeypatch.setattr(worker_mod, "connect_js", fake_connect)
-    monkeypatch.setattr(worker_mod, "replay_all_events", fake_replay)
+    monkeypatch.setattr(worker_mod, "snapshot_rows", fake_replay)
     assert await worker.run(once=True) == 0
 
 

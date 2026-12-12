@@ -570,8 +570,11 @@ def _flow_progress(
     finished = sum(1 for step in core if step["tone"] in {"ok", "fail"})
     awaiting = flow.outcome.review == "needs_human" and flow.outcome.human == "missing"
     settled = flow.outcome.completed and not awaiting
-    percent = 100 if settled else (round(100 * finished / total) if total else 0)
-    if settled:
+    success = settled and not flow.outcome.cancelled and (
+        flow.outcome.merge_allowed or _output_terminal(flow)
+    )
+    percent = 100 if success else (round(100 * finished / total) if total else 0)
+    if success:
         # The bar reads 100%; the step count must not contradict it.
         finished = total
     running = next((step for step in core if step["tone"] == "run"), None)

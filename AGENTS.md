@@ -8,7 +8,7 @@ Entry points: `orchestrator/` (pipeline, worker, gate, apply), `agents/`
 guards), `events/schema.py` (closed event schema), `monitor/` (FastAPI +
 Jinja2 + HTMX UI, read-only projection of the stream).
 
-Read `README.md` for operator docs, `docs/THREAT-MODEL.md` for the security
+Read `README.md` for setup, `docs/README.md` for the operator guides and printable sheets, `docs/THREAT-MODEL.md` for the security
 model, and `docs/superpowers/specs/` for design specs. `HANDOFF.md` is a
 local, gitignored session log — it may not exist in your clone and is never
 committed; do not rely on it.
@@ -23,8 +23,9 @@ mise run install     # uv pip install -r requirements.txt
 mise run test        # fast suite, no NATS needed (~20 s)
 mise run lint        # ruff check .
 mise run typecheck   # mypy (agents, events, orchestrator, monitor)
-mise run coverage    # fast suite with the 70 % floor
-mise run test:all    # + integration tests against a live NATS (~5 min)
+mise run coverage    # fast suite with the 85 % floor
+mise run test:all    # + integration tests against an isolated live NATS
+mise run bench:stream # optional, separate load matrix (up to 1M messages)
 ```
 
 `requirements.txt` is the single dependency source (exact `==` pins).
@@ -49,17 +50,17 @@ mise run test:all    # + integration tests against a live NATS (~5 min)
   `unavailable`; pytest exit 5 never passes the gate; unknown strategy ids
   raise instead of falling back (`orchestrator/strategies.py`).
 - **Evidence rules:** new event types need a closed-schema entry in
-  `events/schema.py`; scoped subjects are `factory.<taskId>.<type>` with the
+  `events/schema.py`; `event_subject()` inserts the task ID after `factory.` with the
   payload `type` authoritative. Monitor code is a pure projection — no new
   store, no new evidence source, no schema invention there.
 - **No git writes from agents.** Builder bash must never run
   `git commit/push/merge`; the factory itself never commits. Apply copies a
-  sealed receipt into the target repo — it is not a merge.
+  sealed changeset into the target repo — it is not a merge.
 - **Monitor UI:** HTMX served locally, no SPA/build step/npm/CDN. Polling
   partials (`hx-swap="outerHTML"`) must have exactly one root element
   matching the swap target, or siblings accumulate on every poll.
-- **Big files:** `orchestrator/pipeline.py`, `monitor/app.py`,
-  `monitor/render.py`, `monitor/runs.py` are each 1,000+ lines. Prefer
+- **Size budgets:** `scripts/check_ratchets.py` checks 900 lines per module
+  and 180 per function, including subdirectories. Prefer
   extracting pure helpers (as in `monitor/status.py`, `monitor/flow.py`)
   over growing them further.
 - Do not commit `examples/target` leftovers, `.factory-worktrees/`,

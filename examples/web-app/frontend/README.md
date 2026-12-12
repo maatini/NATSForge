@@ -1,7 +1,7 @@
 # Frontend (Angular)
 
 Angular-Frontend der Aufgaben-App. Start, Tests und Build sind in der
-`README.md` im Projektstammverzeichnis beschrieben:
+[Anleitung der Web-App](../README.md) beschrieben. Die folgenden Befehle im Verzeichnis `examples/web-app/` ausführen:
 
 ```sh
 npm --prefix frontend start

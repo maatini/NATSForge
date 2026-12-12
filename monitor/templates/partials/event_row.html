@@ -1,4 +1,5 @@
-<tr data-event-type="{{ event.type }}" data-agent="{{ event.agentId }}">
+{% set failed = event.type.split('.')[-1] in ['rejected','failed','cancelled','timeout','error','unavailable'] or event.payload.status in ['crash','error','timeout','failed','rejected','cancelled'] or event.payload.decision == 'rejected' %}
+<tr data-failure="{{ 'true' if failed else 'false' }}" data-event-type="{{ event.type }}" data-agent="{{ event.agentId }}">
   <td>{{ event.timestamp }}</td>
   <td>{{ event.type }}</td>
   <td>{{ event.agentId }}</td>

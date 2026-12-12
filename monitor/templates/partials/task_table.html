@@ -1,100 +1,107 @@
-{% set tasks = dashboard.tasks %}
-{% include "partials/inbox.html" %}
-<div class="dashboard-bar">
-  <span class="chips">
-    {% for option in dashboard.status_options %}
-    <a class="chip dashboard-count {% if option.active %}active{% endif %}"
-       href="{{ option.href }}">{{ option.label }} · {{ option.count }}</a>
-    {% endfor %}
-  </span>
-  {% if dashboard.failures and dashboard.query.status in ["all", "failed"] %}
-  <div class="failure-groups">
-    <span class="muted">Failed runs:</span>
-    {% for group in dashboard.failures %}
-    <a class="chip failure-group" href="{{ group.href }}" title="show all failed runs">{{ group.label }} × {{ group.count }}</a>
-    {% endfor %}
-  </div>
+{% from 'partials/icons.html' import icon %}
+{% macro task_link(task) %}
+  <a class="ticket-link" href="/tasks/{{ task.task_id }}">{{ task.ticket_name or ('Task ' ~ task.task_id[:8]) }}</a>
+  <span class="ticket-meta">{{ task.repo.rstrip('/').split('/')[-1] ~ ' · ' if task.repo else '' }}<code>{{ task.task_id[:8] }}</code> · {{ task.strategy_id or 'auto' }}</span>
+{% endmacro %}
+{% macro controls(task) %}
+  {% if repair_ids and repair_ids.get(task.task_id) %}
+  <form class="inline-form" hx-post="/tasks/{{ task.task_id }}/repair" hx-confirm="Start a repair run for this ticket?">
+    <input type="hidden" name="token" value="{{ control_token }}">
+    <button class="button" type="submit" title="Start a new run with this ticket and a repair reason">Repair</button>
+  </form>
   {% endif %}
+  {% if delete_ids and delete_ids.get(task.task_id) %}
+    {% with task_id=task.task_id, can_delete=true %}{% include 'partials/task_delete.html' %}{% endwith %}
+  {% endif %}
+{% endmacro %}
+{% set tasks = dashboard.tasks %}
+<div class="metrics" data-human-count="{{ dashboard.counts.get('human', 0) }}">
+  {% for option in dashboard.status_options %}
+    {% if option.key in ['active','done','failed','human'] %}
+    <a class="metric" data-metric="{{ option.key }}" href="{{ option.href }}" aria-label="{{ option.label }} · {{ option.count }}" {% if option.active %}aria-current="true"{% endif %}>
+      <span>{{ {'active':'Running','done':'Completed','failed':'Failed','human':'Decisions'}[option.key] }}</span>
+      <strong>{{ option.count }}</strong><i>{{ icon(option.key,21) }}</i>
+    </a>
+    {% endif %}
+    <span hidden data-total="{{ option.key }}" data-number="{{ option.count }}" data-href="{{ option.href }}"></span>
+  {% endfor %}
+</div>
+{% include 'partials/inbox.html' %}
+{% if dashboard.failures and dashboard.query.status in ['all','failed'] %}
+<div class="failure-groups"><span class="muted">Failed runs:</span>
+  {% for group in dashboard.failures %}
+    <a class="chip failure-group{% if dashboard.query.failure == group.label %} active{% endif %}" href="{{ group.href }}">{{ group.label }} × {{ group.count }}</a>
+  {% endfor %}
+  {% if dashboard.query.failure %}<a href="{{ (dashboard.status_options | selectattr('key','eq','failed') | first).href }}">Clear group</a>{% endif %}
+</div>
+{% endif %}
+<div class="section-title">
+  <h2>{{ 'Active runs' if dashboard.active else 'Run history' }} <small>{{ dashboard.active|length if dashboard.active else dashboard.history_total }}</small></h2>
   <span class="muted updated" data-updated>updated {{ now_clock }}</span>
 </div>
-
 {% if not tasks %}
-{% if dashboard.unfiltered %}
-<p>No factory tasks yet.</p>
-<p><a class="button primary" href="#new-run" data-example-cta>Start an example run (no API key needed)</a></p>
-{% else %}
-<p>No tasks match these filters.</p>
+<div class="empty panel">
+  {{ icon('branch',32) }}
+  {% if dashboard.unfiltered %}
+    <h2>No factory tasks yet.</h2>
+    <p>Start with a ticket or load an example to explore the workflow.</p>
+    <a class="button primary" href="#new-run" data-example-cta>Load example ticket</a>
+  {% else %}
+    <h2>No tasks match these filters.</h2><a href="/">Clear filters</a>
+  {% endif %}
+</div>
 {% endif %}
-{% else %}
+{% if dashboard.active %}
+<div class="active-grid">
+  {% for task in dashboard.active %}
+  {% set prog = dashboard.progress[task.task_id] %}
+  <article class="run-tile panel">
+    <div class="tile-title"><div>{{ task_link(task) }}</div>
+      <span class="badge stage-{{ task.stage }}">{{ 'Paused' if task.paused else task.stage }}{% if task.attempt > 1 %} · attempt {{ task.attempt }}{% endif %}</span>
+    </div>
+    <div class="mini-flow">
+      {% for role in task.roles %}<span class="role-{{ role.state }}">{{ icon({'ok':'check','running':'active','failed':'cross','waiting':'queued'}.get(role.state,'pending'),14) }} {{ role.name | capitalize }}</span>{% endfor %}
+    </div>
+    <span class="progress-track progress-mini" role="progressbar" aria-label="Stages completed" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ prog.percent }}"><span class="progress-fill tone-{{ prog.tone }}" style="width: {{ prog.percent }}%"></span></span>
+    {% if prog.activity %}<p class="activity activity-compact" title="{{ prog.activity.detail }}">{{ prog.activity.text }}{% if prog.activity.model_short %} · {{ prog.activity.model_short }}{% endif %}</p>{% endif %}
+    <div class="tile-foot"><span class="muted">{{ prog.finished_steps }}/{{ prog.total_steps }} stages · {{ prog.percent }}%{% if prog.elapsed %} · {{ prog.elapsed }} in stage{% endif %}{% if prog.stale %} · <strong class="warn">No events for {{ prog.idle_duration }}</strong>{% endif %}</span>
+      <a href="/tasks/{{ task.task_id }}">View run {{ icon('arrow',15) }}</a>
+    </div>
+    {{ controls(task) }}
+  </article>
+  {% endfor %}
+</div>
+{% endif %}
+{% if dashboard.history %}
+{% if dashboard.active %}<div class="section-title"><h2>Run history <small>{{ dashboard.history_total }}</small></h2></div>{% endif %}
+<div class="panel history">
 <table class="task-table">
-  <thead>
-    <tr>
-      <th>Task</th>
-      <th>Ticket</th>
-      <th>Repo</th>
-      <th>Stage</th>
-      <th>Gate</th>
-      <th>Review</th>
-      <th>Human</th>
-      <th>Merge</th>
-      <th>Repairs</th>
-      <th>Events</th>
-      <th>Started</th>
-      <th>Action</th>
-    </tr>
-  </thead>
+  <thead><tr><th>Ticket</th><th>Result</th><th>Duration</th><th>Started</th><th>Actions</th></tr></thead>
   <tbody>
-    {% for task in tasks %}
-    {% set attention = task.review == "needs_human" and task.human == "missing" %}
-    <tr{% if attention %} class="needs-attention"{% endif %}>
-      <td><a href="/tasks/{{ task.task_id }}">{{ task.task_id[:8] }}</a></td>
-      <td>{{ task.ticket_name or "" }}</td>
-      <td>{% if task.repo %}{{ task.repo.rstrip("/").split("/")[-1] }}{% endif %}</td>
-      <td>
-        <span class="badge stage-{{ task.stage }}">{{ task.stage }}</span>
-        {% if task.strategy_id and task.strategy_id != 'implement' %}<span class="chip" title="strategy">{{ task.strategy_id }}</span>{% endif %}
-        {% if task.triage_reason_code %}<span class="chip tone-fail" title="triage reason">{{ task.triage_reason_code }}</span>{% endif %}
-        {% if task.attempt > 1 %}<span class="chip">attempt {{ task.attempt }}</span>{% endif %}
-        {% set prog = dashboard.progress.get(task.task_id) if dashboard.progress else None %}
-        {% if prog and prog.active %}
-        <span class="progress-track progress-mini" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ prog.percent }}" aria-label="Progress: {{ prog.current_label }}, {{ prog.percent }} percent"><span class="progress-fill tone-{{ prog.tone }}" style="width: {{ prog.percent }}%"></span></span>
-        <span class="muted">{{ prog.percent }}%{% if prog.elapsed %} · {{ prog.elapsed }} in stage{% endif %}</span>
-        {% endif %}
-        {% if prog and prog.activity %}
-        <span class="activity activity-compact" title="{{ prog.activity.text }}{% if prog.activity.model_text %} · {{ prog.activity.model_text }}{% endif %}">{{ prog.activity.text }}{% if prog.activity.model_short %} · {{ prog.activity.model_short }}{% endif %}</span>
-        {% endif %}
+  {% for task in dashboard.history %}
+    {% set status = dashboard.status[task.task_id] %}
+    <tr{% if status == 'human' %} class="needs-attention"{% endif %}>
+      <td>{{ task_link(task) }}</td>
+      <td><span class="badge result-{{ status }}">{{ icon(status,15) }}
+        {% if status == 'failed' %}{{ dashboard.failure_labels[task.task_id] }}
+        {% elif status == 'human' %}Needs decision{% elif task.output_terminal %}Output ready
+        {% elif status == 'done' %}Checks passed{% else %}{{ status|capitalize }}{% endif %}</span>
+        {% if task.repairs %}<small> · {{ task.repairs }} repairs</small>{% endif %}
       </td>
-      <td><span class="badge gate-{{ task.gate }}">{{ task.gate }}</span></td>
-      <td><span class="badge review-{{ task.review }}">{{ task.review }}</span></td>
-      <td>
-        {% if task.review == "needs_human" %}<span class="badge decision-{{ task.human }}">{{ task.human }}</span>
-        {% else %}<span class="muted">—</span>{% endif %}
-      </td>
-      <td>
-        {% if task.merge_allowed %}<span class="badge gate-passed">yes</span>
-        {% else %}<span class="badge gate-rejected">no</span>{% endif %}
-      </td>
-      <td>{{ task.repairs }}</td>
-      <td>{{ task.event_count }}</td>
-      <td>
-        {% if task.duration_s is not none %}{{ format_duration(task.duration_s) }}{% endif %}
-        {% if task.created_at %}<span class="muted">{{ task.created_at[:19] }}</span>{% set rel = relative_time(task.created_at) %}{% if rel %} <span class="muted">({{ rel }})</span>{% endif %}{% endif %}
-      </td>
-      <td>
-        {% if repair_ids and repair_ids.get(task.task_id) %}
-        <form class="inline-form" hx-post="/tasks/{{ task.task_id }}/repair" hx-confirm="Start a repair run for this ticket?">
-          <input type="hidden" name="token" value="{{ control_token }}">
-          <button class="button" type="submit" title="Start a new run with this ticket and a repair reason">Repair</button>
-        </form>
-        {% endif %}
-        {% if delete_ids and delete_ids.get(task.task_id) %}
-        {% with task_id=task.task_id, can_delete=true %}
-        {% include "partials/task_delete.html" %}
-        {% endwith %}
-        {% endif %}
-      </td>
+      <td data-label="Duration">{{ format_duration(task.duration_s) if task.duration_s is not none else '—' }}</td>
+      <td data-label="Started"><time title="{{ task.created_at or '' }}">{{ relative_time(task.created_at) or task.created_at or '—' }}</time></td>
+      <td>{{ controls(task) }} <a class="open-run" href="/tasks/{{ task.task_id }}" aria-label="Open {{ task.ticket_name or task.task_id }}">{{ icon('arrow',17) }}</a></td>
     </tr>
-    {% endfor %}
+  {% endfor %}
   </tbody>
 </table>
+</div>
 {% endif %}
+{% if dashboard.pages > 1 %}
+<nav class="section-title" aria-label="Run history pages">
+  {% if dashboard.page > 1 %}<a href="{{ dashboard.prev }}">Previous</a>{% endif %}
+  <span>Page {{ dashboard.page }} of {{ dashboard.pages }}</span>
+  {% if dashboard.page < dashboard.pages %}<a href="{{ dashboard.next }}">Next</a>{% endif %}
+</nav>
+{% endif %}
+{% include 'partials/health.html' %}

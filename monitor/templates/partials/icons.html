@@ -1,0 +1,17 @@
+{% macro icon(name, size=18) -%}
+{% set paths = {
+ 'check':'M4 13l5 5L20 6', 'cross':'M6 6l12 12M18 6L6 18', 'pending':'M12 5a7 7 0 1 0 .01 0',
+ 'all':'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+ 'active':'M2 12h5l3-9 4 18 3-9h5',
+ 'queued':'M12 7v5l3 2 M12 3a9 9 0 1 0 .01 0',
+ 'human':'M16 20v-1a5 5 0 0 0-5-5H8a5 5 0 0 0-5 5v1 M9.5 4a3.5 3.5 0 1 0 .01 0 M16 9l2 2 4-5',
+ 'done':'M21 12a9 9 0 1 1-5-8 M8 11l4 4 9-10',
+ 'failed':'M12 3a9 9 0 1 0 .01 0 M12 8v5 M12 16v.2',
+ 'cancelled':'M12 3a9 9 0 1 0 .01 0 M6 6l12 12',
+ 'repo':'M5 19V5a2 2 0 0 1 2-2h12v14H7a2 2 0 0 0 0 4h12v-4 M9 7h6',
+ 'menu':'M3 5h18v14H3z M9 5v14', 'plus':'M5 12h14 M12 5v14',
+ 'search':'M10 3a7 7 0 1 0 .01 0 M15 15l6 6', 'back':'M19 12H5 M11 6l-6 6 6 6',
+ 'arrow':'M5 12h14 M13 6l6 6-6 6', 'branch':'M6 3v12 M6 15a3 3 0 1 0 .01 0 M18 3a3 3 0 1 0 .01 0 M18 9c0 6-9 3-9 9'
+} %}
+<svg aria-hidden="true" width="{{ size }}" height="{{ size }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="{{ paths[name] }}"/></svg>
+{%- endmacro %}

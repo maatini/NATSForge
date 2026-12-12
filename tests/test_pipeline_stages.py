@@ -105,6 +105,7 @@ async def test_empty_pytest_baseline_never_resumes_as_green(
 async def test_review_and_seal_binding(pipeline, review):
     p = pipeline
     p.state.gate = "passed"
+    p.js.append({"type":"factory.task.created"})
     digest = changeset_hash(())
     p.js.append(
         {

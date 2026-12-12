@@ -9,7 +9,7 @@
   <div class="apply-result tone-{{ human_notice_tone }}"><strong>{{ human_notice }}</strong></div>
   {% endif %}
   {% if human.summary_human == "invalid" %}
-  <div class="apply-result tone-fail"><strong>This decision is not bound to the sealed review and changeset. Merge stays blocked.</strong></div>
+  <div class="apply-result tone-fail"><strong>This decision is not bound to the sealed review and changeset. Apply stays blocked.</strong></div>
   {% endif %}
 
   <p>
@@ -37,7 +37,7 @@
     and changeset <code>{{ human.decision.changeset_hash[:12] }}</code>.
   </p>
   {% elif human.can_decide %}
-  <form class="decision-form"
+  <form class="decision-form" data-request="{{ human.request.event_id }}"
         hx-post="/tasks/{{ task_id }}/decision"
         hx-target="#human-decision"
         hx-swap="outerHTML">

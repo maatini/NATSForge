@@ -33,8 +33,9 @@ from monitor.files import (
     receipt_path,
     task_repo,
     task_worktree,
+    worktree_entries,
 )
-from monitor.flow import build_flow, format_duration
+from monitor.flow import build_flow
 from monitor.human import (
     decision_for,
     latest_decision,
@@ -44,7 +45,14 @@ from monitor.index import EventIndex
 from monitor.render import flow_view
 from monitor.runs import RunManager
 from monitor.sidecars import read_sidecar
-from orchestrator.apply import ApplyError, HumanApproval, apply_changes, load_receipt
+from orchestrator.apply import (
+    ApplyError,
+    HumanApproval,
+    apply_changes,
+    incomplete_apply_tasks,
+    load_receipt,
+)
+from orchestrator.changeset import changeset_hash
 from orchestrator.nats_client import connect_js, publish_event
 
 FACTORY_ROOT = Path(__file__).resolve().parent.parent
@@ -77,7 +85,9 @@ async def publish_run_event(deps: AppDeps, task_id: str, subject: str, payload: 
         agent = AGENT_ORCHESTRATOR
     nc, js = await connect_js(deps.nats_url)
     try:
+        start = time.monotonic()
         await publish_event(js, make_event(task_id, agent, subject, payload))
+        deps.index.metrics.publish.append(time.monotonic()-start)
     finally:
         await nc.close()
 
@@ -145,7 +155,7 @@ def flow(deps: AppDeps, task_id: str) -> dict:
 
 
 def completed(deps: AppDeps, events: list[dict]) -> bool:
-    return any(event.get("type") == "factory.task.completed" for event in events)
+    return any(event.get("type") in {"factory.task.completed", "factory.task.cancelled"} for event in events)
 
 
 def sidecars(deps: AppDeps, events: list[dict]) -> dict:
@@ -168,6 +178,8 @@ def apply_block_reason(deps: AppDeps,
 ) -> str:
     if summary is None:
         return "No task summary available."
+    if summary.incomplete:
+        return "Incomplete evidence: apply blocked."
     if not summary.completed:
         return "Apply is available after the run completes."
     if summary.review == "needs_human":
@@ -201,12 +213,13 @@ def human_view(deps: AppDeps,
         return {"human": None, "human_notice": notice, "human_notice_tone": notice_tone}
     can_decide = bool(
         summary is not None
+        and not summary.incomplete
         and summary.review == "needs_human"
         and decision is None
     )
     worktree = task_worktree(deps.root, events)
     repo = task_repo(events)
-    file_count = len(changed_file_views(worktree)) if worktree is not None else 0
+    file_count = len(worktree_entries(worktree) or ()) if worktree is not None else 0
     changeset_short = ""
     try:
         changeset_short = str(
@@ -231,14 +244,16 @@ def human_view(deps: AppDeps,
     }
 
 
-def changes_view(deps: AppDeps, task_id: str) -> dict:
+def changes_view(deps: AppDeps, task_id: str, *, include_diff: bool = True) -> dict:
     events = deps.index.events(task_id)
     summary = deps.index.summary(task_id)
     worktree = task_worktree(deps.root, events)
     repo = task_repo(events)
     receipt_file = receipt_path(deps.root, task_id)
     receipt_exists = receipt_file.is_file()
-    files = changed_file_views(worktree) if worktree is not None else []
+    entries = worktree_entries(worktree) if worktree is not None else None
+    files = (changed_file_views(worktree, entries)
+             if include_diff and worktree is not None and entries is not None else [])
     binding_error = ""
     if (
         summary is not None
@@ -266,19 +281,38 @@ def changes_view(deps: AppDeps, task_id: str) -> dict:
         repo=repo,
         receipt_exists=receipt_exists,
     )
-    available = summary is not None and summary.merge_allowed and reason == ""
     changeset_short = ""
     receipt_target_ok = False
+    matches = False
+    recovery = False
     if receipt_exists:
         try:
             loaded = load_receipt(receipt_file)
             changeset_short = str(loaded.changeset_hash or "")[:12]
+            matches = entries is not None and changeset_hash(entries) == loaded.changeset_hash
             receipt_target_ok = bool(
                 repo is not None
                 and Path(loaded.target).resolve() == Path(repo).resolve()
             )
         except (ApplyError, OSError, ValueError):
             changeset_short = ""
+    if receipt_target_ok and repo is not None:
+        try:
+            recovery = task_id in incomplete_apply_tasks(repo)
+        except OSError:
+            reason = reason or "Unable to read the apply journal."
+    if recovery:
+        reason = "Recovery required. Check the target and use orchestrator.apply --recover before retrying."
+    elif not reason:
+        if not receipt_target_ok:
+            reason = "Cannot verify the sealed receipt and target."
+        elif entries is None:
+            reason = "Unable to read worktree changes."
+        elif not matches:
+            reason = "Worktree differs from the sealed changeset."
+    if summary and summary.incomplete:
+        reason = "Incomplete evidence: approval and apply are blocked."
+    available = summary is not None and summary.merge_allowed and not reason
     gate_v = summary.gate if summary else "pending"
     review_v = summary.review if summary else "missing"
     human_v = summary.human if summary else "missing"
@@ -291,13 +325,18 @@ def changes_view(deps: AppDeps, task_id: str) -> dict:
         },
         {
             "label": "Receipt sealed",
-            "ok": receipt_exists,
-            "detail": f"changeset {changeset_short}" if changeset_short else ("sealed" if receipt_exists else "missing"),
+            "ok": bool(changeset_short),
+            "detail": f"changeset {changeset_short}" if changeset_short else ("unreadable" if receipt_exists else "missing"),
         },
         {
             "label": "Worktree available",
             "ok": worktree is not None,
             "detail": str(worktree) if worktree else "not recorded",
+        },
+        {
+            "label": "Worktree matches sealed changeset",
+            "ok": matches,
+            "detail": "verified" if matches else "not verified",
         },
         {
             "label": "Target repo matches receipt",
@@ -310,7 +349,7 @@ def changes_view(deps: AppDeps, task_id: str) -> dict:
             2,
             {
                 "label": "Human decision bound to receipt",
-                "ok": human_v == "approved" and not binding_error,
+                "ok": human_v == "approved" and bool(changeset_short) and not binding_error,
                 "detail": binding_error or human_v,
             },
         )
@@ -329,6 +368,8 @@ def changes_view(deps: AppDeps, task_id: str) -> dict:
         "additions": sum(int(f.get("additions") or 0) for f in files),
         "deletions": sum(int(f.get("deletions") or 0) for f in files),
         "available": available,
+        "recovery_required": recovery,
+        "output_terminal": bool(summary and summary.output_terminal),
         "reason": reason,
         "files": files,
         "file_count": len(files),
@@ -437,6 +478,8 @@ def next_action(deps: AppDeps, task_id: str, changes: dict) -> dict | None:
     if summary is None:
         return None
     run = run_view(deps, task_id, completed=completed(deps, deps.index.events(task_id))).get("run")
+    if summary.incomplete:
+        return {"tone":"fail","text":"Incomplete evidence. Approval and apply are blocked.","links":[]}
     if summary.awaiting_human:
         return {
             "tone": "run",
@@ -449,14 +492,13 @@ def next_action(deps: AppDeps, task_id: str, changes: dict) -> dict | None:
             "text": "Run paused — resume or cancel it in the console.",
             "links": [{"href": "#run-console", "label": "Open console", "primary": True}],
         }
-    if run and run.get("active"):
-        if run.get("queued"):
+    if not summary.completed and (run is None or run.get("active")):
+        if run and run.get("queued"):
             text = "Queued — waiting for the worker to pick up the run."
+        elif summary.stage == "queued":
+            text = "Waiting for the next stage."
         else:
             text = f"Running in stage {summary.stage}"
-            duration_label = format_duration(summary.duration_s)
-            if duration_label:
-                text += f" · {duration_label} elapsed"
             progress = summary.progress
             if progress.get("stale"):
                 text += (
@@ -464,24 +506,23 @@ def next_action(deps: AppDeps, task_id: str, changes: dict) -> dict | None:
                     " — agent may be thinking or stuck"
                 )
             text += "."
-        return {
-            "tone": "run",
-            "text": text,
-            "links": [
-                {"href": "#flow", "label": "View flow", "primary": True},
-                {"href": "#run-console", "label": "Console", "primary": False},
-            ],
-        }
+        actions = [{"href": "#flow", "label": "View flow", "primary": True}]
+        if run:
+            actions.append({"href": "#run-console", "label": "Console", "primary": False})
+        return {"tone": "run", "text": text, "links": actions}
+    if summary.output_terminal:
+        return {"tone": "ok", "text": "Output ready. This strategy does not apply changes.",
+                "links": [{"href": "#sources", "label": "View sources", "primary": True}]}
     if summary.merge_allowed and changes.get("available"):
         return {
             "tone": "ok",
-            "text": "Ready to apply — gate and review passed and the receipt is sealed.",
+            "text": "Checks passed. Review the sealed changes and run a dry run before applying.",
             "links": [{"href": "#changes", "label": "Review & apply", "primary": True}],
         }
     if summary.merge_allowed:
         return {
             "tone": "run",
-            "text": f"Merge allowed, but apply is not available yet: {changes.get('reason') or 'see Changes & apply'}.",
+            "text": f"Checks passed, but apply is not available: {changes.get('reason') or 'see Changes & apply'}.",
             "links": [{"href": "#changes", "label": "Open Changes & apply", "primary": True}],
         }
     if summary.completed or summary.cancelled:
@@ -551,7 +592,12 @@ def run_form(deps: AppDeps, form) -> dict:
 
 def dashboard_data(deps: AppDeps, request: Request) -> dict:
     query = TaskQuery.from_mapping(request.query_params)
-    return dashboard_view(deps.index.tasks(), query)
+    start = time.monotonic()
+    tasks = deps.index.tasks()
+    data = dashboard_view(tasks,query)
+    deps.index.metrics.dashboard.append(time.monotonic()-start)
+    data['health'] = deps.index.health(tasks)
+    return data
 
 
 def _sse_message(index: int, html: str) -> str:

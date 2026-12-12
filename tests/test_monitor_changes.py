@@ -156,3 +156,35 @@ def test_apply_copies_sealed_changes(tmp_path: Path):
     assert (target / "keep.txt").read_text() == "new\n"
     assert not (target / "gone.txt").exists()
     assert (target / "added.txt").read_text() == "added content\n"
+
+
+def test_workspace_diff_navigation_and_seal_binding(tmp_path):
+    root, _, worktree, index = _sealed_task(tmp_path)
+    client = TestClient(create_app(index=index, worktree_root=root))
+    initial = client.get(f'/tasks/{TASK_ID}/changes').text
+    assert 'data-file-search' in initial and 'data-diff-mode' in initial
+    assert 'data-old="1"' in initial and 'data-new="1"' in initial
+    assert 'data-action="added"' in initial and 'data-action="modified"' in initial
+    (worktree / 'keep.txt').write_text('after review\n')
+    changed = client.get(f'/tasks/{TASK_ID}/changes').text
+    assert 'Worktree differs from the sealed changeset' in changed
+    assert 'hx-post=' not in changed
+
+
+def test_changes_calls_out_incomplete_journal_without_recovering(tmp_path):
+    root, target, _, index = _sealed_task(tmp_path)
+    incomplete = target / '.factory-apply-staging' / TASK_ID
+    incomplete.mkdir(parents=True)
+    client = TestClient(create_app(index=index, worktree_root=root))
+    html = client.get(f'/tasks/{TASK_ID}/changes').text
+    assert 'Recovery required' in html and 'hx-post=' not in html
+    assert incomplete.exists()
+
+
+def test_diff_numbers_track_hunks_and_header_like_content():
+    from monitor.files import diff_line_views
+
+    rows, added, deleted = diff_line_views('@@ -2,2 +4,2 @@\n---foo\n+++bar\n ctx\n@@ -12,0 +9 @@\n+more')
+    assert (added, deleted) == (2, 1)
+    assert [(row['old'], row['new']) for row in rows] == [
+        ('', ''), ('2', ''), ('', '4'), ('3', '5'), ('', ''), ('', '9')]

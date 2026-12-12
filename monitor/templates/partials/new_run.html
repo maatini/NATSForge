@@ -1,7 +1,7 @@
 {% set form = run_form or {} %}
 <details class="new-run" id="new-run" {% if run_error %}open{% endif %}>
   <summary>
-    <strong>New run</strong>
+    <strong>Configure run</strong>
     <span class="muted">ticket → isolated worktree → gate → review</span>
   </summary>
 
@@ -9,7 +9,7 @@
   <div class="apply-result tone-fail"><strong>{{ run_error }}</strong></div>
   {% endif %}
 
-  <form class="run-form" method="post" action="/tasks" id="run-form">
+  <form class="run-form" method="post" action="/tasks" id="run-form" data-invalid="{{ 1 if run_error else 0 }}">
     <input type="hidden" name="token" value="{{ command_token }}">
     {% if examples %}
     <label class="wide">
@@ -59,9 +59,12 @@
       <span>Review mode</span>
       <select name="review_mode" id="run-review-mode">
         <option value="strict" {% if form.get('review_mode', 'strict') != 'demo' %}selected{% endif %}>strict (live review)</option>
-        <option value="demo" {% if form.get('review_mode', 'strict') == 'demo' %}selected{% endif %}>demo (no key needed)</option>
+        <option value="demo" {% if form.get('review_mode', 'strict') == 'demo' %}selected{% endif %}>demo (simulated review only)</option>
       </select>
     </label>
+    <details class="advanced" {% if run_error %}open{% endif %}>
+      <summary>Advanced options <span class="muted" id="option-summary"></span></summary>
+      <div class="run-form">
     <label>
       <span>Strategy override</span>
       <select name="strategy" id="run-strategy">
@@ -78,8 +81,8 @@
       <span>Research</span>
       <select name="research_mode" id="run-research-mode">
         <option value="auto" {% if form.get('research_mode', 'auto') == 'auto' %}selected{% endif %}>Auto (from classification)</option>
-        <option value="on" {% if form.get('research_mode', 'auto') == 'on' %}selected{% endif %}>Immer</option>
-        <option value="off" {% if form.get('research_mode', 'auto') == 'off' %}selected{% endif %}>Nie</option>
+        <option value="on" {% if form.get('research_mode', 'auto') == 'on' %}selected{% endif %}>Always</option>
+        <option value="off" {% if form.get('research_mode', 'auto') == 'off' %}selected{% endif %}>Never</option>
       </select>
     </label>
     <label>
@@ -90,13 +93,11 @@
       <span>Timeout (s)</span>
       <input name="timeout" id="run-timeout" type="number" min="10" max="86400" placeholder="auto" value="{{ form.get('timeout', '') }}">
     </label>
-    <label class="check">
-      <input type="checkbox" name="researcher" id="run-researcher" value="on" {% if form.get('researcher') %}checked{% endif %}>
-      <span>Researcher first</span>
-    </label>
+      </div>
+    </details>
     <div class="wide run-form-actions">
       <button class="button primary" type="submit">Start run</button>
-      <span class="hint">Starts a separate orchestrator process. Every step appears as a FACTORY event.</span>
+      <span class="hint">Runs in an isolated worktree. Demo review does not disable other live agents.</span>
     </div>
   </form>
 </details>
@@ -106,114 +107,4 @@
   window.__examples = {{ examples | tojson }};
 </script>
 {% endif %}
-<script>
-  (function () {
-    var examples = window.__examples || [];
-    function loadExample(index) {
-      var ex = examples[Number(index)];
-      if (!ex) return;
-      var ticket = document.getElementById('ticket');
-      var name = document.getElementById('ticket-name');
-      if (name && !name.value) name.value = ex.name;
-      if (!ticket) return;
-      fetch('/examples/' + encodeURIComponent(ex.name))
-        .then(function (res) { return res.text(); })
-        .then(function (text) { ticket.value = text; })
-        .catch(function () {});
-    }
-    var select = document.getElementById('example-select');
-    if (select) {
-      select.addEventListener('change', function () { loadExample(this.value); });
-    }
-    window.__loadExample = loadExample;
-
-    var file = document.getElementById('ticket-file');
-    if (file) {
-      file.addEventListener('change', function () {
-        var chosen = this.files && this.files[0];
-        if (!chosen) return;
-        var reader = new FileReader();
-        reader.onload = function () {
-          document.getElementById('ticket').value = reader.result;
-          var name = document.getElementById('ticket-name');
-          if (name && !name.value) name.value = chosen.name;
-        };
-        reader.readAsText(chosen);
-      });
-    }
-
-    var repoSelect = document.getElementById('run-repo');
-    var hint = document.getElementById('repo-hint');
-    function updateHint() {
-      if (!repoSelect || !hint) return;
-      var opt = repoSelect.options[repoSelect.selectedIndex];
-      var value = opt ? (opt.getAttribute('data-hint') || '') : '';
-      hint.textContent = value ? 'likely test command: ' + value : '';
-    }
-    if (repoSelect) {
-      repoSelect.addEventListener('change', updateHint);
-      updateHint();
-    }
-
-    var createRepo = document.getElementById('run-create-repo');
-    var newRepoWrap = document.getElementById('run-new-repo-wrap');
-    var newRepoInput = document.getElementById('run-new-repo');
-    function updateCreateRepo() {
-      if (!createRepo) return;
-      var on = createRepo.checked;
-      if (newRepoWrap) newRepoWrap.hidden = !on;
-      if (newRepoInput) newRepoInput.required = on;
-      if (repoSelect) {
-        repoSelect.disabled = on;
-        repoSelect.required = !on;
-      }
-      if (hint) hint.textContent = on
-        ? 'a new examples/ folder will be scaffolded from the ticket stack (factory.toml included) and used as the target'
-        : (repoSelect && repoSelect.options[repoSelect.selectedIndex]
-            && repoSelect.options[repoSelect.selectedIndex].getAttribute('data-hint')
-            ? 'likely test command: ' + repoSelect.options[repoSelect.selectedIndex].getAttribute('data-hint')
-            : '');
-    }
-    if (createRepo) {
-      createRepo.addEventListener('change', updateCreateRepo);
-      updateCreateRepo();
-    }
-
-    var form = document.getElementById('run-form');
-    var KEY = 'natsforge-new-run';
-    function saved() {
-      try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { return {}; }
-    }
-    if (form) {
-      var state = saved();
-      if (!{{ 'true' if run_error else 'false' }}) {
-        if (state.repo && repoSelect) repoSelect.value = state.repo;
-        if (state.review_mode) document.getElementById('run-review-mode').value = state.review_mode;
-        if (state.strategy) document.getElementById('run-strategy').value = state.strategy;
-        if (state.research_mode) document.getElementById('run-research-mode').value = state.research_mode;
-        if (state.max_turns) document.getElementById('run-max-turns').value = state.max_turns;
-        if (state.timeout) document.getElementById('run-timeout').value = state.timeout;
-        if (state.researcher) document.getElementById('run-researcher').checked = true;
-        if (state.create_repo && createRepo) createRepo.checked = true;
-        if (state.new_repo && newRepoInput) newRepoInput.value = state.new_repo;
-        updateHint();
-        updateCreateRepo();
-      }
-      form.addEventListener('submit', function () {
-        try {
-          localStorage.setItem(KEY, JSON.stringify({
-            repo: repoSelect ? repoSelect.value : '',
-            review_mode: document.getElementById('run-review-mode').value,
-            strategy: document.getElementById('run-strategy').value,
-            research_mode: document.getElementById('run-research-mode').value,
-            max_turns: document.getElementById('run-max-turns').value,
-            timeout: document.getElementById('run-timeout').value,
-            researcher: document.getElementById('run-researcher').checked,
-            create_repo: createRepo ? createRepo.checked : false,
-            new_repo: newRepoInput ? newRepoInput.value : ''
-          }));
-        } catch (e) {}
-      });
-    }
-  })();
-</script>
+<script src="/static/js/new-run.js" defer></script>

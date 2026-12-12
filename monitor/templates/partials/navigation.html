@@ -1,0 +1,18 @@
+{% from 'partials/icons.html' import icon %}
+<nav id="workspace-nav" aria-label="Workspace">
+  <h2>Workspace</h2>
+  {% for key, label in [('all','Overview'),('active','Active'),('queued','Queue'),('human','Decisions'),('done','Completed'),('failed','Failed'),('cancelled','Cancelled')] %}
+    <a data-status="{{ key }}" href="/{{ '?status=' ~ key if key != 'all' else '' }}"
+       {% if dashboard and dashboard.query.status == key %}aria-current="page"{% endif %}>
+      {{ icon(key) }} {{ label }}<span data-count="{{ key }}">{% if dashboard %}{{ dashboard.counts.get(key, 0) }}{% endif %}</span>
+    </a>
+  {% endfor %}
+  {% set names = ((repos | map(attribute='name') | list) + (dashboard.repos if dashboard else [])) | unique | list %}
+  {% if names %}<h2>Repositories</h2>
+    {% for name in names %}
+    <a data-repo="{{ name }}" href="/?repo={{ name | urlencode }}" {% if dashboard and dashboard.query.repo == name %}aria-current="true"{% endif %}>
+      {{ icon('repo',16) }} <span class="repo-name" title="{{ name }}">{{ name }}</span>
+    </a>
+    {% endfor %}
+  {% endif %}
+</nav>

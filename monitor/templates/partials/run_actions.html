@@ -1,0 +1,4 @@
+<div id="run-actions" data-task-id="{{ task_id }}" hx-get="/tasks/{{ task_id }}/actions" hx-trigger="refresh" hx-sync="this:queue last" hx-swap="outerHTML">
+  {% include "partials/next_action.html" %}
+  {% include "partials/human_decision.html" %}
+</div>

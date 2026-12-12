@@ -1,42 +1,28 @@
 <div id="flow"
      data-task-id="{{ task_id }}"
      {% if not view.completed %}hx-get="/tasks/{{ task_id }}/flow"
-     hx-trigger="every 2s [document.visibilityState==='visible']"
+     hx-trigger="refresh, every 30s [document.visibilityState==='visible']" hx-sync="this:queue last"
      hx-swap="outerHTML"{% endif %}>
-  <div class="flow-head">
-    <h2>Flow</h2>
-    <span class="muted">derived from factory events · {{ view.event_count }} events{% if view.duration %} · {{ view.duration }}{% endif %}</span>
-    {% if not view.completed %}<span class="muted updated" data-updated>updated {{ now_clock }}</span>{% endif %}
-  </div>
-
-  {% set progress = view.progress %}
-  {% include "partials/progress_bar.html" %}
-
-  {% include "partials/stepper.html" %}
-
-  {% if view.cards %}
-  <div class="filterbar" data-filterbar>
-    <label>
-      <span>Show</span>
-      <select data-filter-mode>
-        <option value="all">all lines</option>
-        <option value="failures">failures only</option>
-        <option value="tool">tool calls</option>
-        <option value="file">file changes</option>
-        <option value="verdict">gate / review</option>
-      </select>
-    </label>
-    <label>
-      <span>Search</span>
-      <input type="search" data-filter-text placeholder="text in lines">
-    </label>
-    <span class="muted" data-filter-count></span>
-  </div>
+  <div data-panel="overview" id="overview">
+    {% include 'partials/stepper.html' %}
+    {% if view.outcome.completed and view.outcome.tone == 'fail' and view.outcome.review != 'needs_human' %}
+      <section class="diagnosis panel">
+      {% set failed = view.cards|selectattr('tone','eq','fail')|list|last %}
+      <h2>{% if view.outcome.cancelled %}Run cancelled{% elif failed %}{{ failed.role }} · {{ failed.status }}{% else %}Checks not passed{% endif %}</h2>
+      <p>{{ view.outcome.reason or (failed.result if failed else '') or 'No completion reason recorded.' }}</p>
+      {% if failed %}<a href="#stage-{{ failed.number }}">Inspect {{ failed.role }}</a> · {% endif %}<a href="#tests">Check test results</a>
+      </section>
+    {% endif %}
+    <div class="overview-grid">
+    <section class="timeline panel">
+    <div class="flow-head"><h2>Stage timeline</h2><span class="muted">{{ view.event_count }} events{% if view.duration %} · {{ view.duration }}{% endif %}</span>
+    {% if not view.completed %}<span class="muted updated" data-updated>updated {{ now_clock }}</span>{% endif %}</div>
+    {% if view.cards %}
   <ol class="flow-list">
     {% for card in view.cards %}
     <li class="flow-row tone-{{ card.tone }}">
       <a class="flow-num" href="#stage-{{ card.number }}">{{ card.number }}</a>
-      <span class="flow-role">{{ card.role }}</span>
+      <a class="flow-role" href="#stage-{{ card.number }}">{{ card.role }}</a>
       <span class="badge tone-{{ card.tone }}">{{ card.status }}</span>
       <span class="flow-dur">{{ card.elapsed or card.duration }}</span>
       {% if card.duration_pct %}
@@ -44,26 +30,18 @@
         <span class="waterfall-bar tone-{{ card.tone }}" style="left:{{ card.offset_pct }}%;width:{{ card.duration_pct }}%"></span>
       </span>
       {% endif %}
-      <span class="flow-sum">{{ card.summary }}</span>
+      {% if card.summary != card.status %}<span class="flow-sum">{{ card.summary }}</span>{% endif %}
       {% if card.attempt > 1 %}<span class="chip">attempt {{ card.attempt }}</span>{% endif %}
     </li>
     {% endfor %}
   </ol>
 
-  <div class="stages">
-    {% for card in view.cards %}
-      {% include "partials/stage_card.html" %}
-    {% endfor %}
-  </div>
-  {% else %}
-  <p class="muted">No stage events yet.</p>
-  {% endif %}
-
+    {% else %}<p class="muted">No stage events yet.</p>{% endif %}
   <p class="outcome tone-{{ view.outcome.tone }}">
     <strong>Run {{ view.outcome.status }}</strong>
-    · Merge allowed: <strong>{{ view.outcome.merge_label }}</strong>
-    · gate {{ view.outcome.gate }}
-    · review {{ view.outcome.review }}
+    {% if view.outcome.merge_allowed %}· <strong>Checks passed</strong>
+    {% elif view.outcome.completed and view.outcome.tone == 'ok' %}· Output ready
+    {% elif view.outcome.completed %}· No apply clearance{% endif %}
     {% if view.orphans %}<span class="chip">{{ view.orphans }} events without a stage</span>{% endif %}
   </p>
   {% if view.outcome.reason %}
@@ -72,4 +50,29 @@
     <pre>{{ view.outcome.reason_detail or view.outcome.reason }}</pre>
   </details>
   {% endif %}
+    </section>
+    <aside class="panel info-panel">
+      {% include 'partials/run_context.html' %}
+    </aside>
+    </div>
+  </div>
+  <section class="stages" data-panel="activity" aria-label="Agent details">
+    {% for card in view.cards %}
+      {% include "partials/stage_card.html" %}
+    {% else %}<p class="muted">No stage events yet.</p>{% endfor %}
+  </section>
+  <section data-panel="tests" id="tests" class="panel test-results">
+    <h2>Test results</h2>
+    {% for card in view.cards if card.role in ['Tester','Gate'] %}
+      <article>
+        <a href="#stage-{{ card.number }}">{{ card.role }} · attempt {{ card.attempt }}</a>
+        <span class="badge tone-{{ card.tone }}">{{ card.status }}</span>
+        <span class="muted">{{ card.duration }}</span>
+        {% if card.result or card.result_detail %}<pre>{{ card.result_detail or card.result }}</pre>{% endif %}
+        {% for out in card.output_files %}
+          <a class="output-link" href="#stage-{{ card.number }}-output-{{ loop.index }}">{{ out.label }}{% if out.timed_out %} · timeout{% elif out.exit_code is not none %} · exit {{ out.exit_code }}{% endif %}</a>
+        {% endfor %}
+      </article>
+    {% else %}<p class="muted">No tester or gate results recorded.</p>{% endfor %}
+  </section>
 </div>

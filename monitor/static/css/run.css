@@ -1,0 +1,118 @@
+.breadcrumb,.flow-role,.run-tabs a,.file-nav a {text-decoration: none}
+.breadcrumb {font-weight: 580}
+.run-title {margin: 13px 0 16px}
+.badges {padding: 15px 18px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 12px}
+.badges>.badge {margin-block: 2px}
+.progress {margin-top: 12px}
+.progress-track,.waterfall {background: var(--line); height: 6px}
+.progress-meta {margin-top: 8px}
+.progress-stale,.tone-warn,.review-unavailable {color: var(--warn)}
+.activity {font-size: 13px; overflow-wrap: anywhere; color: var(--fg); margin-top: 7px}
+.activity .chip {color: var(--purple)}
+.next-action {position: static; background: var(--panel); border-radius: 9px; font-size: 13px}
+.next-action-text {color: var(--fg)}
+.next-action-text strong {margin-right: 5px}
+.run-tabs {display: flex; gap: clamp(14px,2.4vw,36px); border-bottom: 1px solid var(--line); overflow-x: auto; margin: 14px 0 20px; scrollbar-width: thin}
+.run-tabs a {display: flex; align-items: center; gap: 7px; color: var(--muted); font-weight: 560; white-space: nowrap; padding: 12px 0; border-bottom: 2px solid transparent}
+.run-tabs a:hover,.flow-role:hover {color: var(--run)}
+.run-tabs [aria-current] {color: var(--run); border-color: currentColor}
+.run-tabs a:focus-visible {outline-offset: -2px}
+[data-change-count] {border-radius: 5px; background: var(--raised); padding: 1px 5px; font-size: 11px}
+.overview-grid {display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(250px, 1fr); gap: 18px; align-items: start}
+.stepper {margin-bottom: 20px; padding: 3px; overflow: auto; scrollbar-width: thin}
+.step {flex: 1; position: relative; min-width: 90px}
+.step+.step::before {position: absolute; top: 26px; right: calc(50% + 17px); width: calc(100% - 34px); padding: 0; content: ''; height: 2px; background: var(--line)}
+.step.tone-ok+.step.tone-ok::before {background: var(--ok)}
+.step .step-link {flex: 1; padding: 8px; border: 0; border-radius: 9px; gap: 4px; min-width: 0}
+.step a:hover {background: var(--raised)}
+.step-symbol {display: grid; place-items: center; width: 36px; height: 36px; font-weight: bold; border-radius: 50%; border: 1px solid currentColor; margin-bottom: 3px; background: color-mix(in srgb,currentColor 10%,var(--panel))}
+.step.tone-run .step-symbol {box-shadow: 0 0 0 4px color-mix(in srgb,var(--run) 14%,transparent)}
+.step-label {font-size: 13px}
+.step-status,.step-dur {font-size: 12px}
+.timeline,.info-panel,.test-results,.diagnosis {padding: 19px}
+.diagnosis {border-left: 3px solid var(--fail); margin-bottom: 16px}
+.diagnosis h2 {margin-top: 0; color: var(--fail)}
+.flow-head {justify-content: space-between}
+.flow-head h2, .run-context h2,.test-results h2,.sidecars h2 {margin: 0; font-size: 16px}
+.flow-list {border: none; margin: 10px 0 0}
+.flow-row {display: grid; grid-template-columns: 26px minmax(85px,1fr) auto minmax(38px, 1fr) 60px; align-items: center; padding: 14px 0; gap: 4px 10px}
+.flow-row .flow-dur {grid-column: 5; grid-row: 1; font-size: 12px; text-align: right; color: var(--muted)}
+.flow-row .waterfall {grid-column: 4; grid-row: 1; min-width: 0}
+.flow-role {color: var(--fg); min-width: 0; width: fit-content}
+.flow-row .flow-sum {grid-column: 2/-1; font-size: 12px}
+.flow-row .chip {grid-column: 2/-1; justify-self: start}
+.flow-num {padding: 3px; color: var(--muted); font-size: 12px}
+.outcome {font-size: 13px; padding-top: 12px; border-top: 1px solid var(--line)}
+.run-context dl {display: grid; gap: 14px; margin-bottom: 10px}
+.run-context dl>div {display: block}
+.run-context dt {font-size: 12px; color: var(--muted); margin-bottom: 4px}
+.run-context dd {margin: 0; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; overflow-wrap: anywhere}
+.run-context .muted, .changes .muted {font-size: 12px}
+.stage,.run-console,.sidecars,.changes,.raw-events,.human-decision {border: 1px solid var(--line); background: var(--panel); border-radius: var(--radius); padding: 18px; margin: 0}
+.human-decision {border-left: 3px solid var(--warn); margin: 10px 0}
+.human-decision .reason-text,.decision-context {color: var(--fg)}
+.test-results article {padding: 14px 0; border-bottom: 1px solid var(--line)}
+.test-results article:last-child {border: none}
+.test-results pre {max-height: 300px; overflow: auto}
+.output-link {display: block; margin-top: 7px}
+.stage-grid {grid-template-columns: minmax(0,1fr) minmax(0,1.5fr)}
+.stage {border-left-width: 3px}
+.stage-meta,.stage-dur,.stage .line,.stage h4 {font-size: 12px}
+.line {border-bottom-color: var(--line)}
+.stage .stage-grid>section {background: var(--code); padding: 14px; border-radius: 8px}
+.source,.sidecars>details {margin-top: 16px}
+summary {cursor: pointer}
+#events table {font-size: 13px}
+#events td {max-width: 460px}
+#events .table-scroll {max-height: 67vh}
+#events th {position: sticky; top: 0; background: var(--raised)}
+#events [data-failure=true] td:nth-child(2) {color: var(--fail)}
+.repair-box {width: 100%; padding: 12px; border-radius: 8px; background: var(--raised)}
+.log-search {color: var(--muted); font-size: 13px}
+.log-search input {border: 1px solid var(--line); background: var(--code); color: var(--fg); padding: 8px; border-radius: 6px}
+.run-actions form,.console-head code {max-width: 100%; overflow-wrap: anywhere}
+.console-tail {max-height: 54vh}
+.apply-result.tone-ok,.apply-result.tone-warn,.apply-result.tone-fail {background: var(--raised)}
+.apply-result.tone-warn {color: var(--warn)}
+.checklist {margin: 14px 0; padding: 12px; background: var(--code); border-radius: 8px; gap: 6px}
+.checklist .muted {overflow-wrap: anywhere}
+.diff-tools {margin-block: 18px}
+.diff-tools label {font-size: 12px; color: var(--muted)}
+.diff-layout {display: grid; grid-template-columns: minmax(140px, 22%) minmax(0,1fr); gap: 12px; align-items: start}
+.file-nav {display: grid; gap: 10px; position: sticky; top: 80px; max-height: 65vh; overflow: auto; font-size: 13px; overflow-wrap: anywhere}
+.file-nav strong {display: block; margin: 5px; font-weight: 550; color: var(--muted)}
+.file-nav a {display: block; margin-left: 6px; padding: 5px; border-radius: 5px; color: var(--fg)}
+.file-nav a:hover,.file-nav a:focus {background: var(--raised); color: var(--run)}
+.file-list {margin: 0; gap: 8px}
+.file-diff {padding: 12px; scroll-margin-top: 80px}
+.diff {background: var(--code); max-height: 55vh; font-size: 12px; line-height: 1.65; tab-size: 4; padding: 8px 0}
+.diff-line {display: flex; border-radius: 0; align-items: baseline; min-width: 0; padding: 0 6px}
+.diff-line::before {content: attr(data-old) '  ' attr(data-new); flex: 0 0 10ch; color: var(--muted); font-size: 11px; user-select: none; white-space: pre; margin-right: 6px; text-align: right}
+.split .diff {display: grid; grid-template-columns: repeat(2,minmax(0,1fr))}
+.split .kind-del::before {content: attr(data-old); flex-basis: 5ch}
+.split .kind-add::before {content: attr(data-new); flex-basis: 5ch}
+.split.nowrap .diff {grid-template-columns: repeat(2,minmax(50%,max-content))}
+@media (max-width: 1100px) {
+  .overview-grid {grid-template-columns: 1fr}
+  .run-context dl {grid-template-columns: repeat(auto-fit,minmax(min(180px,100%),1fr))}
+}
+@media (max-width: 780px) {
+  .stepper {display: grid; grid-template-columns: repeat(auto-fit,minmax(80px,1fr))}
+  .step {min-width: 0}
+  .step+.step::before {display: none}
+  .step .step-link {padding: 5px; font-size: 11px}
+  .step-symbol {width: 30px; height: 30px}
+  .step-label,.step-status {font-size: 11px; overflow-wrap: anywhere}
+  .stage-grid,.diff-layout {grid-template-columns: minmax(0,1fr)}
+  .file-nav {position: static; max-height: 135px}
+  .stage,.timeline,.info-panel,.run-console,.sidecars,.changes,.raw-events,.human-decision {padding: 12px}
+  .flow-row {grid-template-columns: 24px minmax(62px,1fr) auto 48px; gap: 5px}
+  .flow-row .flow-dur {grid-column: 4; min-width: 0; font-size: 11px}
+  .flow-row .waterfall {display: none}
+  .flow-role {font-size: 12px}
+  .stage .facts>div {grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr)}
+  .stepper,.run-tabs {font-size: 13px}
+  .diff-line::before {flex-basis: 6ch}
+  .diff-tools {gap: 8px}
+  .checklist {padding: 9px}
+}

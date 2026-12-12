@@ -1,0 +1,65 @@
+# Monitor und Events
+
+[Dokumentation](README.md) · [Monitor & mise als PDF](cheatsheet.pdf)
+
+## Start und Auftrag
+
+NATS mit JetStream muss erreichbar sein. Im Projektstamm **eine** Betriebsart wählen:
+
+| Modus | Prozesse | Wann sinnvoll? |
+|---|---|---|
+| Subprocess | `mise run ui` | Standard: Die UI startet den Orchestrator lokal. |
+| Queue | `mise run worker` und separat `mise run ui:queue` | Der Worker verarbeitet die Aufträge unabhängig vom Browser. Ohne Worker bleiben sie zunächst in der Queue. |
+
+Öffne [127.0.0.1:8765](http://127.0.0.1:8765/). Mit `MONITOR_PORT` lässt sich der Port ändern. Keine Anmeldung: nur auf einem vertrauenswürdigen Einzelplatz verwenden. Die Seite **New run** ist kein Offline-Simulator. Für einen Versuch ohne API-Key zuerst den [Fake-Lauf](../README.md#3-testlauf-ohne-ki) im Terminal starten.
+
+1. Unter **New run → Configure run** Markdown eingeben, Datei laden oder Beispielticket auswählen.
+2. **Repository** und Testhinweis prüfen. **Create new target** schreibt ein Gerüst unter `examples/`; [Testvertrag prüfen](TARGET-CONTRACT.md).
+3. **strict** für echtes Review wählen. **demo** ersetzt nur den Reviewer. Unter **Advanced options** bei Bedarf Strategie, Research, Turns und Timeout anpassen.
+4. Lauf starten und Task-ID notieren. Bei Queue-Betrieb müssen Worker und Monitor dieselben Verzeichnisse, erlaubten Repos und `NATS_URL` verwenden.
+
+## Die richtige Ansicht finden
+
+- **Run overview:** Filter in Sidebar und Karten wählen den Status. Die Suche findet Ticket, Repo oder Task-ID. Zeitraum und Sortierung einschränken, Fehlergruppe auswählen oder mit **Reset** zurücksetzen. Die Seitenzählung gilt für die Historie, nicht für die aktiven Karten. Die Übersicht enthält nur noch verfügbare Läufe.
+- **Needs attention:** Offene Entscheidung oder fehlgeschlagenen Lauf direkt öffnen. Eine längere Zeit ohne Events ist ein Hinweis, kein Beweis für einen Absturz.
+- **Overview:** Jede Pipeline-Stufe führt zu ihrer Agentenkarte. Der Fortschritt zählt abgeschlossene Stufen, keine Arbeitsminuten. Fehlende Stufen können zur gewählten Strategie passen. Ein weiterer Builder-Versuch im selben Lauf ist ein automatischer Repair.
+- **Activity:** Lesbare Zusammenfassung nach Stufe und Versuch. Unter **Show** zwischen Fehlern, Werkzeugaufrufen, Dateiänderungen und Gate/Review wechseln. Der Suchtext schränkt die angezeigten Zeilen weiter ein.
+- **Test results:** Bei einem Fehler den ersten betroffenen Versuch öffnen und den Testbefehl sowie die abgelegte Ausgabe prüfen. Ein `gate.rejected` kann auch vom Orchestrator stammen, etwa bei einem ungültigen Plan. Auf `agentId` achten.
+- **Changes:** Datei auswählen, nach Pfad oder Änderungsart filtern. **Unified** zeigt Änderungen untereinander, **Split** nebeneinander. Ziel, Löschungen und Checkliste vor Apply prüfen.
+- **Sources:** Verfügbare Ticket-, Plan- und Research-Dateien. Fehlt ein Sidecar, kann sein Event trotzdem noch vorhanden sein.
+- **Console:** Nur bei registrierten Läufen. Durchsucht einen Logauszug, nicht die gesamte Eventhistorie. Pause/Resume brauchen POSIX-Signale. **Cancel** beendet den Prozess, macht aber keine Übernahme rückgängig.
+
+## Events nachvollziehen
+
+Im Tab **Events** den Bereich **Raw events** öffnen. **Filter events** sucht nach Typ oder Agent. Die Tabelle zeigt die aufgezeichneten Nachrichten, nicht die vollständige Prozessausgabe. Erst den Fehlerfilter verwenden, dann wieder alle Events einblenden und die vorherige Stufe vergleichen. Für einen Export im Projektstamm:
+
+```bash
+TASK_ID='ID-aus-dem-Monitor'
+mise run monitor -- --task-id "$TASK_ID" --json > "${TASK_ID}.jsonl"
+mise run monitor -- --task-id "$TASK_ID" --live
+```
+
+`--json` liefert ein Objekt je Zeile, `--live` folgt bis `factory.task.completed`. Für spätere Entscheidungen erneut ohne `--live` abrufen. Lokale Exporte enthalten ggf. Projektpfade und Ausgaben. Sie sind kein Ersatz für das Stream-Original. Der CLI-Replay bevorzugt Task-Subjects; der globale Queue-Auftrag muss deshalb nicht im Export erscheinen.
+
+| Feld | Beispiel | Interpretation |
+|---|---|---|
+| `taskId` | `demo-42` | Zusammengehörige Nachrichten dieses Laufs |
+| `type` | `factory.gate.passed` | Maßgeblicher Typ; Subject hier `factory.demo-42.gate.passed` |
+| `agentId` | `verifier` | Meldende Rolle, keine signierte Identität |
+| `eventId` | UUID | Referenz für Receipt oder Entscheidung, nicht die Stream-Sequenz |
+| `timestamp`, `payload` | ISO-Zeit, JSON-Objekt | Zeitpunkt und typspezifische Details wie Grund oder Hash |
+
+SSE meldet Änderungen; HTMX lädt betroffene Bereiche nach. Bei einer Unterbrechung zuerst **System health · FACTORY** prüfen. Ein großer Erstbestand kann den Indexaufbau verzögern. Bei **Disconnected** sind angezeigte Zahlen der letzte bekannte Stand. [Messwerte und Grenzen](OPERATIONS.md#betrieb-und-diagnose).
+
+## Entscheidung und Folgelauf
+
+| Befund | Nächster Schritt |
+|---|---|
+| `needs_human` im Review | Diff und Begründung prüfen, **Approve** oder **Reject** mit Begründung. Die Entscheidung gilt nur für den passenden versiegelten Stand. Approve schreibt noch keine Dateien. |
+| `Checks passed` | **Changes → Dry run**, anschließend bei passendem Ziel bewusst **Apply** bestätigen. Änderungen im Ziel selbst prüfen. |
+| `Output ready` | Ergebnis von `research-only` bzw. `test-only` prüfen. Kein Apply. |
+| `rejected` / `unavailable` | Ursache und Testausgabe prüfen. Bei Bedarf **Repair as new run** mit konkreter Begründung; neue ID, keine automatische Übernahme des alten Diffs. |
+| `Incomplete evidence` | Fehlende Freigaben nicht aus Logs ableiten. Verbindung, [Retention](OPERATIONS.md#jetstream) und Lauf prüfen; bei Verlust neu starten. |
+| `Recovery required` | Weitere Schreibvorgänge stoppen und [Journal wiederherstellen](OPERATIONS.md#abgebrochenes-apply). |
+
+**Delete** entfernt für zulässige abgeschlossene Läufe lokale Artefakte und Stream-Evidence. Das ist weder ein Filter noch ein Rollback. Für routinemäßige Platzpflege die [Cleanup-Vorschau](OPERATIONS.md#alte-laufartefakte-aufräumen) verwenden.

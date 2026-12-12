@@ -21,6 +21,7 @@ from orchestrator.changeset import (
     changeset_hash,
     snapshot_changes,
 )
+from orchestrator.evidence import intact_history
 from orchestrator.nats_client import publish_event, replay_task_events
 from orchestrator.pipeline_context import PipelineContextBase
 from orchestrator.pipeline_events import (
@@ -42,16 +43,20 @@ logger = logging.getLogger(__name__)
 
 
 class ReviewStageMixin(PipelineContextBase):
-
     async def _review(self) -> bool:
         if self.state.gate != "passed":
             return True
-        cmd = _command(self.reviewer) + self.common + [
-            "--max-turns",
-            str(self._role_turns("reviewer")),
-            "--output-dir",
-            str(self._paths().outputs),
-        ] + self._effort_flag("reviewer")
+        cmd = (
+            _command(self.reviewer)
+            + self.common
+            + [
+                "--max-turns",
+                str(self._role_turns("reviewer")),
+                "--output-dir",
+                str(self._paths().outputs),
+            ]
+            + self._effort_flag("reviewer")
+        )
         summary = self._classification_dict()
         if summary:
             cmd += ["--architecture", str(summary.get("architectureShape") or "")]
@@ -78,7 +83,8 @@ class ReviewStageMixin(PipelineContextBase):
         self.state.review_hash = _latest_review_hash(events)
         self.state.review_mode = _latest_review_mode(events)
         if review in {"passed", "needs_human"} and (
-            not self.state.review_hash or self.state.review_hash != gate_approved_hash(events)
+            not self.state.review_hash
+            or self.state.review_hash != gate_approved_hash(events)
         ):
             self.state.reason = "review changeset does not match gate"
             await publish_event(
@@ -118,6 +124,15 @@ class ReviewStageMixin(PipelineContextBase):
         }:
             return True
         events = await replay_task_events(self.js, self.task_id)
+        if not (
+            intact_history(events)
+            and _latest_event_id(events, SUBJECTS["factory.gate.passed"])
+            and _review_event_id(events, self.state.review)
+        ):
+            self.state.reason = (
+                "incomplete evidence: missing task origin, gate or review"
+            )
+            return False
         if not _has_type(events, SUBJECTS["factory.run.sealed"]):
             entries = snapshot_changes(self.worktree_path)
             digest = changeset_hash(entries)

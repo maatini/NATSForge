@@ -9,10 +9,12 @@ through the receipt-bound ``orchestrator.apply`` path.
 from __future__ import annotations
 
 import os
+import re
+import subprocess
 from pathlib import Path
 from typing import Any
 
-from orchestrator.changeset import snapshot_changes
+from orchestrator.changeset import FileEntry, snapshot_changes
 from orchestrator.worktree import git_diff
 
 DIFF_CAP = 256 * 1024
@@ -112,39 +114,65 @@ def diff_text(worktree: Path, rel: str, cap: int = DIFF_CAP) -> str | None:
 def diff_line_views(text: str) -> tuple[list[dict[str, str]], int, int]:
     """Split a unified diff into classified lines plus +/- counts.
 
-    Classification is purely lexical (leading marker); the text itself is
-    passed through unchanged for the template to escape.
+    Only hunk content advances line numbers. Untracked files use the
+    factory's synthetic header with no hunk and start at new line 1.
     """
     lines: list[dict[str, str]] = []
     additions = 0
     deletions = 0
+    old = new = 0
+    synthetic = False
     for raw in text.splitlines():
-        if raw.startswith("@@"):
+        left = right = ""
+        hunk = re.match(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@", raw)
+        if hunk:
+            old, new = map(int, hunk.groups())
             kind = "hunk"
-        elif raw.startswith(("---", "+++")):
+        elif raw.startswith("diff --git "):
             kind = "meta"
+            old = new = 0
+            synthetic = False
+        elif not (old or new) and raw.startswith(("---", "+++", "new file")):
+            kind = "meta"
+            if raw == "new file":
+                synthetic = True
+            elif synthetic and raw.startswith("+++"):
+                new = 1
         elif raw.startswith("+"):
             kind = "add"
             additions += 1
+            if new:
+                right, new = str(new), new + 1
         elif raw.startswith("-"):
             kind = "del"
             deletions += 1
-        elif raw.startswith("\\"):
-            kind = "meta"
-        else:
+            if old:
+                left, old = str(old), old + 1
+        elif raw.startswith(" ") and (old or new):
             kind = "ctx"
-        lines.append({"text": raw, "kind": kind})
+            left, right = str(old), str(new)
+            old, new = old + 1, new + 1
+        else:
+            kind = "meta"
+        lines.append({"text": raw, "kind": kind, "old": left, "new": right})
     return lines, additions, deletions
 
 
-def changed_file_views(worktree: Path) -> list[dict[str, Any]]:
+def worktree_entries(worktree: Path) -> tuple[FileEntry, ...] | None:
+    try:
+        return snapshot_changes(worktree)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def changed_file_views(
+    worktree: Path, entries: tuple[FileEntry, ...] | None = None
+) -> list[dict[str, Any]]:
     """Return template-ready views for the worktree delta."""
     views: list[dict[str, Any]] = []
-    try:
-        entries = snapshot_changes(worktree)
-    except Exception:
-        return views
-    for entry in entries:
+    if entries is None:
+        entries = worktree_entries(worktree)
+    for entry in entries or ():
         rel = _safe_rel_path(entry.path)
         if rel is None:
             continue
@@ -162,6 +190,10 @@ def changed_file_views(worktree: Path) -> list[dict[str, Any]]:
             {
                 "path": rel,
                 "action": entry.action,
+                "category": ("added" if "\n--- /dev/null\n" in text.split("@@", 1)[0]
+                             else "modified") if entry.action == "write" else entry.action,
+                "directory": rel.rpartition("/")[0],
+                "name": rel.rpartition("/")[2],
                 "diff": text,
                 "diff_lines": line_views,
                 "additions": additions,

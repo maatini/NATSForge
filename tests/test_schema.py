@@ -45,8 +45,8 @@ REQUIRED_SUBJECTS = [
 def test_stream_is_factory_with_limits_retention():
     assert STREAM_NAME == "FACTORY"
     assert STREAM_SUBJECTS == ["factory.>"]
-    assert STREAM_MAX_MSGS == 10_000
-    assert STREAM_MAX_AGE_SECONDS == 7 * 24 * 60 * 60
+    assert STREAM_MAX_MSGS == 500_000
+    assert STREAM_MAX_AGE_SECONDS == 30 * 24 * 60 * 60
 
 
 def test_all_required_subjects_are_defined():

@@ -59,6 +59,7 @@ class TaskSummary:
     triage_outcome: str = ""
     triage_reason_code: str = ""
     activity: Activity | None = None
+    incomplete: bool = False
 
     @property
     def progress(self) -> dict[str, Any]:
@@ -67,11 +68,11 @@ class TaskSummary:
 
     @property
     def merge_allowed(self) -> bool:
-        return merge_allowed(self.gate, self.review, self.human)
+        return not self.incomplete and merge_allowed(self.gate, self.review, self.human)
 
     @property
     def awaiting_human(self) -> bool:
-        return self.review == "needs_human" and self.human == "missing"
+        return not self.incomplete and self.review == "needs_human" and self.human == "missing"
 
     @property
     def triage_rejected(self) -> bool:
@@ -148,6 +149,10 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:  # noq
             has_researcher = True
             role_state.setdefault("researcher", "pending")
 
+        if event_type == "factory.command.requested":
+            repo = repo or payload.get("repo")
+            created_at = created_at or event.get("timestamp")
+            ticket_path = ticket_path or payload.get("ticketPath")
         if event_type == "factory.task.created":
             created_at = event.get("timestamp")
             ticket_path = payload.get("ticketPath")
@@ -304,7 +309,7 @@ def progress_view(
     """Progress-bar derivation for one task (pure; ``now`` is injectable).
 
     ``percent`` counts roles that reached a terminal state (ok/failed) of
-    all roles; a settled run (completed and not waiting for a human) reads
+    all roles; a successful run reads
     100. ``active`` keeps the (striped) bar moving while the run can still
     publish events. ``stale`` flags a running stage that has published
     nothing for ``STALE_AFTER_S`` — agent thinking is normal between tool
@@ -321,14 +326,15 @@ def progress_view(
     finished = sum(1 for role in summary.roles if role.state in {"ok", "failed"})
     awaiting = summary.awaiting_human
     settled = summary.completed and not awaiting
-    if settled:
+    successful = settled and not summary.cancelled and (summary.output_terminal or summary.merge_allowed)
+    if successful:
         percent = 100
     elif total:
         percent = round(100 * finished / total)
     else:
         percent = 0
     active = not settled
-    if settled:
+    if successful:
         # The bar reads 100%; the step count must not contradict it.
         finished = total
 

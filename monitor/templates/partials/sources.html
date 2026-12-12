@@ -1,7 +1,7 @@
 <section class="sidecars" id="sources"
          data-task-id="{{ task_id }}"
          {% if not run_completed %}hx-get="/tasks/{{ task_id }}/sources"
-         hx-trigger="every 2s [document.visibilityState==='visible']"
+         hx-trigger="refresh, every 60s [document.visibilityState==='visible']" hx-sync="this:queue last"
          hx-swap="outerHTML"{% endif %}>
   <h2>Sources</h2>
   <details id="ticket-text">

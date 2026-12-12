@@ -18,9 +18,10 @@ from functools import partial
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from nats.errors import Error as NATSError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from monitor.deps import AppDeps, publish_run_event
@@ -36,6 +37,7 @@ from monitor.routes.decision import build_decision_router
 from monitor.routes.tasks import build_tasks_router
 from monitor.runs import RunManager
 from orchestrator.nats_client import connect_js
+from orchestrator.stream_reader import IncompleteReplay
 
 logger = logging.getLogger(__name__)
 
@@ -86,7 +88,7 @@ async def _lifespan(app: FastAPI):
                 nc = None
                 try:
                     nc, js = await connect_js(app.state.nats_url)
-                    await idx.rebuild(js)
+                    await idx.synchronize(js)
                     idx.nats_ok = True
                     await idx.follow(js)
                 except asyncio.CancelledError:
@@ -112,6 +114,26 @@ async def _lifespan(app: FastAPI):
                 await task
             except asyncio.CancelledError:
                 pass
+
+
+async def _load_detail(request: Request):
+    task = request.path_params.get("task_id")
+    if not task:
+        yield
+        return
+    idx = request.app.state.index
+    guarded = request.method == "POST" and request.url.path.endswith(
+        ("/decision", "/apply", "/apply/dry-run")
+    )
+    try:
+        if guarded:
+            await idx.refresh_for_action()
+        async with idx.details(task):
+            if guarded and (row := idx.summary(task)) and row.incomplete:
+                raise HTTPException(409, "Incomplete evidence")
+            yield
+    except (NATSError, TimeoutError, IncompleteReplay) as exc:
+        raise HTTPException(503, "JetStream history unavailable") from exc
 
 
 def create_app(  # noqa: C901 -- baseline; split in plan Phase 3B
@@ -158,7 +180,9 @@ def create_app(  # noqa: C901 -- baseline; split in plan Phase 3B
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
     examples_dir = FACTORY_ROOT / "examples"
     if examples_dir.is_dir():
-        app.mount("/examples", StaticFiles(directory=str(examples_dir)), name="examples")
+        app.mount(
+            "/examples", StaticFiles(directory=str(examples_dir)), name="examples"
+        )
     app.state.index = idx
     app.state.injected_index = injected
     app.state.worktree_root = root
@@ -199,7 +223,7 @@ def create_app(  # noqa: C901 -- baseline; split in plan Phase 3B
         build_decision_router(deps),
         build_apply_router(deps),
     ):
-        app.include_router(router)
+        app.include_router(router, dependencies=[Depends(_load_detail)])
     return app
 
 

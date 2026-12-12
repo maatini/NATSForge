@@ -42,7 +42,6 @@ from orchestrator.nats_client import (
     connect_js,
     follow_task_events,
     publish_event,
-    replay_all_events,
 )
 from orchestrator.policy import (
     allowed_repo_roots,
@@ -53,6 +52,7 @@ from orchestrator.policy import (
 from orchestrator.run_register import read_register, register_path, update_register
 from orchestrator.run_spec import RunSpec
 from orchestrator.strategies import HINT_IDS, RESEARCH_MODES, is_valid_hint
+from orchestrator.stream_reader import snapshot_rows
 
 logger = logging.getLogger("orchestrator.worker")
 
@@ -357,7 +357,9 @@ class Worker:
         )
 
     async def _prime_from_stream(self, js) -> None:
-        for event in await replay_all_events(js):
+        async for _, event in snapshot_rows(js):
+            if event is None:
+                continue
             task_id = str(event.get("taskId") or "")
             if not task_id:
                 continue

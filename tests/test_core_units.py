@@ -345,6 +345,14 @@ class _Msg:
 class _FakeSub:
     def __init__(self, batches: list[list]) -> None:
         self._batches = list(batches)
+        self.count = 0
+        for batch in batches:
+            for msg in batch:
+                self.count += 1
+                msg.metadata = SimpleNamespace(sequence=SimpleNamespace(stream=self.count))
+
+    async def unsubscribe(self):
+        pass
 
     async def fetch(self, batch, timeout=None):
         if not self._batches:
@@ -355,6 +363,10 @@ class _FakeSub:
 class _FakePullJS:
     def __init__(self, subs: dict[str, _FakeSub]) -> None:
         self._subs = subs
+
+    async def stream_info(self, name, subjects_filter):
+        n = self._subs[subjects_filter].count
+        return SimpleNamespace(state=SimpleNamespace(last_seq=n, subjects={subjects_filter: n}))
 
     async def pull_subscribe(self, subject, **kwargs):
         return self._subs[subject]
@@ -381,7 +393,7 @@ async def test_replay_task_events_scoped_filters_and_skips_junk():
             "factory.task-1.>": _FakeSub(
                 [[_Msg(event_json(mine)), _Msg(b"junk"), _Msg(event_json(other))]]
             ),
-            "factory.>": _FakeSub([]),
+            "factory.*.*": _FakeSub([]),
         }
     )
     events = await replay_task_events(js, "task-1", idle_timeout=0)
@@ -396,7 +408,7 @@ async def test_replay_task_events_legacy_fallback_when_scoped_empty():
     js = _FakePullJS(
         {
             "factory.task-1.>": _FakeSub([]),
-            "factory.>": _FakeSub([[_Msg(event_json(legacy))]]),
+            "factory.*.*": _FakeSub([[_Msg(event_json(legacy))]]),
         }
     )
     events = await replay_task_events(js, "task-1", idle_timeout=0)
