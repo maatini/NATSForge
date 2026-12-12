@@ -23,6 +23,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from monitor.projection import role_of as _role_of  # noqa: F401 (compatibility)
+
 ROLE_ORDER = ("triage", "researcher", "planner", "tester", "builder", "gate", "reviewer")
 
 
@@ -302,12 +304,6 @@ def shrink_in_text(value: str, *, worktree: str | None, sidecar_dir: str | None)
             continue
         text = text.replace(str(root), replacement)
     return text
-
-
-def _role_of(event: dict[str, Any]) -> str:
-    payload = event.get("payload") or {}
-    role = str(payload.get("role") or event.get("agentId") or "")
-    return "gate" if role == "verifier" else role
 
 
 def _duration(started: str | None, finished: str | None) -> float | None:

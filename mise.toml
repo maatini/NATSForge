@@ -40,7 +40,7 @@ description = "Type-check agents, events, orchestrator, and monitor with mypy"
 run = "mypy"
 
 [tasks.coverage]
-description = "Fast suite with coverage; fails below the 70 % floor"
+description = "Fast suite with coverage; fails below the 85 % floor"
 run = "python -m pytest tests/ -q -m \"not integration\" --cov --cov-report=term-missing"
 
 [tasks.nats]

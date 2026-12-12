@@ -125,3 +125,67 @@ def test_cli_defaults_to_dry_run(tmp_path: Path, capsys):
         ["--worktree-root", str(root), "--older-than-days", "30", "--execute"]
     ) == 0
     assert not (root / "old-task").exists()
+
+
+def test_cleanup_with_registered_repo_matches_dry_run(tmp_path):
+    root = tmp_path / 'wt'
+    repo = tmp_path / 'repo'
+    repo.mkdir()
+    _settled_task(root)
+    _age(_write_register(root, 'old-task', 'exited', repo), 40)
+    meta = root / '_meta/old-task'
+    before = {p for p in root.rglob('*') if p.is_file()}
+    planned = cleanup(root, 30)
+    cleanup(root, 30, execute=True)
+    assert (meta / 'receipt.json').exists()
+    assert (meta / 'state.json').exists()
+    assert all(not c.path.exists() for c in planned)
+    assert all(p.exists() or any(p == c.path or c.path in p.parents for c in planned)
+               for p in before)
+
+
+def test_pending_apply_keeps_worktree_until_explicit_cleanup(tmp_path):
+    root = tmp_path / 'wt'
+    _settled_task(root)
+    meta = root / '_meta/old-task'
+    (meta / 'state.json').write_text(json.dumps({
+        'stage': 'done', 'review': 'needs_human', 'applied': []
+    }))
+    cleanup(root, 30, execute=True)
+    assert (root / 'old-task/file.txt').is_file()
+    assert (meta / 'receipt.json').is_file()
+    cleanup(root, 30, execute=True, include_receipts=True)
+    assert not (root / 'old-task').exists()
+    assert not meta.exists()
+
+
+def test_cleanup_cli_checkpoints_without_registers(tmp_path):
+    root = tmp_path / 'wt'
+    for task, state in [('bad', '{'), ('open', '{"stage":"sealed"}'), ('finished', '{"stage":"done"}')]:
+        meta = root / '_meta' / task
+        meta.mkdir(parents=True)
+        (meta / 'state.json').write_text(state)
+        (root / task).mkdir()
+        _age(root / task, 40)
+    assert [c.task_id for c in cleanup(root, 30)] == ['finished']
+    assert cleanup(root / 'absent', 30) == []
+
+
+def test_corrupt_register_or_receipt_never_proves_safe_to_discard(tmp_path):
+    root = tmp_path / 'wt'
+    _settled_task(root)
+    (root / '_runs/old-task.json').write_text('{')
+    assert cleanup(root, 30) == []
+    _write_register(root, 'old-task', 'exited')
+    for contents in ('{', '[]'):
+        (root / '_meta/old-task/receipt.json').write_text(contents)
+        assert cleanup(root, 30) == []
+
+
+def test_explicit_cleanup_never_removes_active_ticket_with_shared_prefix(tmp_path):
+    root = tmp_path / 'wt'
+    _settled_task(root, task_id='task')
+    _settled_task(root, task_id='task-2')
+    _write_register(root, 'task-2', 'paused')
+    cleanup(root, 30, execute=True, include_receipts=True)
+    assert (root / '_tickets/task-2-ticket.md').is_file()

@@ -18,24 +18,33 @@ import json
 import logging
 import os
 import re
-import shlex
 import shutil
 import signal
 import sys
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from events.schema import SUBJECTS, utc_now_iso
-from orchestrator.policy import allowed_repo_roots, bounded_int, is_valid_task_id
+from monitor.repositories import RepoOption, discover_repos, repo_test_hint
+from monitor.run_launcher import spawn_orchestrator
+from monitor.run_restore import restore_handle, state_payload
+from monitor.run_types import RunHandle, RunRequestError
+from monitor.scaffolding import (
+    detect_target_stack,
+    scaffold_target_repo,
+    validate_repo_name,
+)
+from monitor.scaffolding import factory_toml_text as factory_toml_text
+from orchestrator.policy import bounded_int, is_valid_task_id
 from orchestrator.run_register import read_register, write_register
 from orchestrator.run_spec import RunSpec
 from orchestrator.strategies import HINT_IDS, RESEARCH_MODES
 from orchestrator.target_contract import preflight
-from orchestrator.worktree import remove_worktree, worktree_path
+from orchestrator.worktree import remove_task_metadata, remove_worktree, worktree_path
 
 logger = logging.getLogger(__name__)
 
@@ -55,408 +64,9 @@ _SIGCONT = getattr(signal, "SIGCONT", None)
 Publisher = Callable[[str, str, dict], Awaitable[None]]
 
 
-class RunRequestError(ValueError):
-    """The form asked for something the UI refuses to start or control."""
-
-
-@dataclass(frozen=True)
-class RepoOption:
-    name: str
-    path: Path
-    test_hint: str = ""
-
-
-def repo_test_hint(path: Path) -> str:
-    """Best-effort test command guess from marker files (display only)."""
-    try:
-        if (path / "go.mod").is_file():
-            return "go test ./..."
-        if (path / "pom.xml").is_file() or (path / "build.gradle").is_file() or (
-            path / "build.gradle.kts"
-        ).is_file():
-            return "./mvnw test or mvn test"
-        if (path / "package.json").is_file():
-            return "npm test"
-        if (path / "pyproject.toml").is_file() or (path / "pytest.ini").is_file():
-            return "pytest"
-        if (path / "Cargo.toml").is_file():
-            return "cargo test"
-    except OSError:
-        return ""
-    return ""
-
-
-@dataclass
-class RunHandle:
-    task_id: str
-    ticket_path: Path
-    ticket_name: str
-    repo: Path
-    log_path: Path
-    started_at: float
-    process: asyncio.subprocess.Process | None = None
-    error: str | None = None
-    extra: dict = field(default_factory=dict)
-    pid: int | None = None
-    # starting | running | paused | exited | cancelled | lost
-    state: str = "starting"
-    exit_code_value: int | None = None
-    cancel_reason: str = ""
-    repair_of: str | None = None
-    # subprocess: this monitor spawns the run; queue: the worker does.
-    launcher: str = "subprocess"
-
-    def _pid_alive(self) -> bool:
-        if self.pid is None or self.pid <= 0:
-            return False
-        if os.name != "nt":
-            # A terminated child stays a zombie (and kill(pid, 0) succeeds)
-            # until it is reaped. Detached runs are not our children, so
-            # ECHILD simply falls through to the signal probe.
-            try:
-                waited, _status = os.waitpid(self.pid, os.WNOHANG)
-            except ChildProcessError:
-                pass
-            except OSError:
-                return False
-            else:
-                if waited == self.pid:
-                    return False
-        try:
-            os.kill(self.pid, 0)
-        except OSError:
-            return False
-        return True
-
-    @property
-    def active(self) -> bool:
-        if self.error is not None:
-            return False
-        if self.state == "queued":
-            return True
-        if self.process is not None:
-            return self.process.returncode is None
-        return self.state in {"running", "paused"} and self._pid_alive()
-
-    @property
-    def paused(self) -> bool:
-        return self.state == "paused"
-
-    @property
-    def exit_code(self) -> int | None:
-        if self.process is not None and self.process.returncode is not None:
-            return self.process.returncode
-        return self.exit_code_value
-
-    def status(self) -> str:
-        if self.error:
-            return f"start failed: {self.error}"
-        if self.state == "cancelled":
-            return "cancelled"
-        if self.state == "lost":
-            return "lost (process gone)"
-        if self.state == "queued":
-            return "queued (waiting for the worker)"
-        detached = (
-            self.launcher == "subprocess"
-            and self.process is None
-            and self.state in {"running", "paused"}
-        )
-        if self.state == "paused":
-            return "paused (detached)" if detached else "paused"
-        code = (
-            self.process.returncode
-            if self.process is not None
-            else self.exit_code_value
-        )
-        if code is None:
-            return "running (detached)" if detached else "running"
-        return "exited 0" if code == 0 else f"exited {code}"
-
-
 def slugify(value: str, fallback: str = "ticket") -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", str(value or "").lower()).strip("-")
     return slug[:48] or fallback
-
-
-_REPO_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
-
-PYTEST_INI_TEXT = "[pytest]\npythonpath = .\ntestpaths = tests\n"
-GITIGNORE_TEXT = "__pycache__/\n*.py[cod]\n.pytest_cache/\n.venv/\n"
-
-# Stacks a "Create new target" scaffold can lay down. The stack is
-# detected from the ticket text (see detect_target_stack); Python is the
-# fallback so a ticket naming no stack keeps today's behaviour.
-TARGET_STACKS = ("python", "go", "java", "node", "rust")
-
-_STACK_PATTERNS: dict[str, re.Pattern[str]] = {
-    "go": re.compile(
-        r"\bgolang\b|\bgo\.mod\b|\bgo\s+test\b|(?<![A-Za-z0-9_])Go(?![A-Za-z0-9_])"
-    ),
-    "java": re.compile(
-        r"\bjava\b|\bmaven\b|\bgradle\b|\bspring\s+boot\b|\bpom\.xml\b|junit",
-        re.IGNORECASE,
-    ),
-    "node": re.compile(
-        r"\bnode\.?js\b|\bnpm\b|\btypescript\b|\bpackage\.json\b", re.IGNORECASE
-    ),
-    "rust": re.compile(r"\brand\b|\bcargo\b|\bCargo\.toml\b", re.IGNORECASE),
-    "python": re.compile(
-        r"\bpython\b|\bpytest\b|\bfastapi\b|__main__\.py|\bpyproject\.toml\b"
-        r"|\brequirements\.txt\b",
-        re.IGNORECASE,
-    ),
-}
-# Strong file-name signals outrank prose mentions: a ticket naming
-# pom.xml means Java even when the prose also says "Go" elsewhere.
-_STACK_FILE_SIGNALS: tuple[tuple[str, str], ...] = (
-    ("go.mod", "go"),
-    ("pom.xml", "java"),
-    ("build.gradle", "java"),
-    ("build.gradle.kts", "java"),
-    ("package.json", "node"),
-    ("Cargo.toml", "rust"),
-    ("pyproject.toml", "python"),
-    ("requirements.txt", "python"),
-    ("pytest.ini", "python"),
-)
-# Marker file present in an existing folder -> the stack that folder
-# already declares. None means the folder declares no stack yet.
-_MARKER_STACKS: tuple[tuple[str, str], ...] = (
-    ("go.mod", "go"),
-    ("pom.xml", "java"),
-    ("build.gradle", "java"),
-    ("build.gradle.kts", "java"),
-    ("package.json", "node"),
-    ("Cargo.toml", "rust"),
-    ("pyproject.toml", "python"),
-    ("pytest.ini", "python"),
-)
-
-
-def detect_target_stack(ticket_text: str) -> str:
-    """Stack a new target should declare, named by the ticket text.
-
-    Deterministic regex scan, first strong file-name signal wins, then
-    prose mentions in go/java/node/rust/python order; no signal falls
-    back to ``python`` (the factory default). This steers only
-    *scaffolded* targets — for existing repos the ``factory.toml``
-    contract, not the ticket, stays authoritative.
-    """
-    text = str(ticket_text or "")
-    lowered = text.lower()
-    for marker, stack in _STACK_FILE_SIGNALS:
-        if marker.lower() in lowered:
-            return stack
-    for stack in ("go", "java", "node", "rust", "python"):
-        if _STACK_PATTERNS[stack].search(text):
-            return stack
-    return "python"
-
-
-def _existing_marker_stack(target: Path) -> str | None:
-    for marker, stack in _MARKER_STACKS:
-        if (target / marker).is_file():
-            return stack
-    return None
-
-
-def factory_toml_text(stack: str, name: str = "") -> str:
-    """Explicit gate/tester contract for a scaffolded target.
-
-    Mirrors the semantics ``load_contract`` would otherwise derive:
-    Python keeps green ``0`` plus tester-red ``0``/``5`` (the pytest
-    default); every other stack gates on its native test command with
-    green ``0`` only. ``name`` is currently informational only.
-    """
-    if stack not in TARGET_STACKS:
-        raise RunRequestError(f"Unknown target stack: {stack}.")
-    # The deterministic gate rejects ignored worktree files fail-closed.
-    # Stacks whose test command writes a gitignored build directory must
-    # therefore allow exactly that directory, or the gate would reject
-    # its own build byproducts ("ignored file in changeset: target/").
-    ignored_allow = ""
-    if stack == "python":
-        command = 'command = ["python3", "-m", "pytest", "-q"]'
-        reds = "tester_red_exit_codes = [0, 5]\n"
-        roots = 'write_roots = ["tests"]'
-    elif stack == "go":
-        command = 'command = ["go", "test", "./..."]'
-        reds = ""
-        roots = 'write_roots = ["."]'
-    elif stack == "java":
-        command = 'command = ["mvn", "test"]'
-        reds = ""
-        roots = 'write_roots = ["src/test"]'
-        ignored_allow = 'ignored_allow = ["target/"]\n'
-    elif stack == "node":
-        command = 'command = ["npm", "test"]'
-        reds = ""
-        roots = 'write_roots = ["tests"]'
-        ignored_allow = 'ignored_allow = ["node_modules/", "dist/"]\n'
-    else:  # rust
-        command = 'command = ["cargo", "test"]'
-        reds = ""
-        roots = 'write_roots = ["tests"]'
-        ignored_allow = 'ignored_allow = ["target/"]\n'
-    return (
-        "# Written by \"Create new target\" in the monitor; edit freely.\n"
-        f"# Stack: {stack}\n"
-        "[gate]\n"
-        f"{command}\n"
-        "green_exit_codes = [0]\n"
-        f"{ignored_allow}"
-        "\n"
-        "[tester]\n"
-        f"{roots}\n"
-        f"{reds}"
-    )
-
-
-def _scaffold_files(stack: str, name: str) -> list[tuple[str, str]]:
-    """(relative path, text) the scaffold adds when the file is missing."""
-    files: list[tuple[str, str]] = [("factory.toml", factory_toml_text(stack, name))]
-    if stack == "python":
-        files += [
-            ("pytest.ini", PYTEST_INI_TEXT),
-            (".gitignore", GITIGNORE_TEXT),
-            ("tests/__init__.py", ""),
-        ]
-    elif stack == "go":
-        files += [
-            ("go.mod", f"module {name}\n\ngo 1.22\n"),
-            (".gitignore", ".DS_Store\n*.test\n"),
-        ]
-    elif stack == "java":
-        files += [
-            (
-                "pom.xml",
-                '<?xml version="1.0" encoding="UTF-8"?>\n'
-                "<project><modelVersion>4.0.0</modelVersion>"
-                f"<groupId>factory</groupId><artifactId>{name}</artifactId>"
-                "<version>0.1.0</version>"
-                "<properties><maven.compiler.release>17</maven.compiler.release>"
-                "<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>"
-                "</properties></project>\n",
-            ),
-            (".gitignore", "target/\n.classpath\n.project\n.settings/\n"),
-            ("src/test/.gitkeep", ""),
-        ]
-    elif stack == "node":
-        files += [
-            (
-                "package.json",
-                "{\n"
-                f'  "name": "{name}",\n'
-                '  "private": true,\n'
-                '  "version": "0.1.0",\n'
-                '  "scripts": { "test": "node --test tests/" }\n'
-                "}\n",
-            ),
-            (".gitignore", "node_modules/\ndist/\n.DS_Store\n"),
-            ("tests/.gitkeep", ""),
-        ]
-    else:  # rust
-        files += [
-            (
-                "Cargo.toml",
-                "[package]\n"
-                f'name = "{name}"\n'
-                'version = "0.1.0"\n'
-                'edition = "2021"\n',
-            ),
-            (".gitignore", "/target\nCargo.lock\n"),
-            ("tests/.gitkeep", ""),
-        ]
-    return files
-
-
-def validate_repo_name(value: str) -> str:
-    """One directory segment under ``examples/``; nothing path-shaped.
-
-    Rejects path separators, ``..``, hidden names, and empty input so the
-    scaffold can never escape the examples root.
-    """
-    name = str(value or "").strip()
-    if not name or name in {".", ".."} or "/" in name or "\\" in name:
-        raise RunRequestError(
-            "New target name must be a single folder name, e.g. target-pomodoro."
-        )
-    if name.startswith("."):
-        raise RunRequestError("New target name must not start with a dot.")
-    if not _REPO_NAME_RE.fullmatch(name) or len(name) > 64:
-        raise RunRequestError(
-            "New target name may use only lowercase letters, digits, '-' "
-            "and '_', and must start with a letter or digit (max 64 chars)."
-        )
-    return name
-
-
-def scaffold_target_repo(
-    factory_root: Path, name: str, stack: str = "python"
-) -> Path:
-    """Create ``examples/<name>`` as a complete target project.
-
-    Writes the stack scaffold (``factory.toml`` gate/tester contract,
-    the stack's marker file, ``.gitignore``, test-folder skeleton).
-    Idempotent and additive: an existing directory keeps its files;
-    only missing scaffold files are written and existing content is
-    never overwritten. When the folder already declares a different
-    stack via a marker file and has no ``factory.toml`` yet, the call
-    refuses instead of silently contracting the wrong stack.
-    """
-    validated = validate_repo_name(name)
-    if stack not in TARGET_STACKS:
-        raise RunRequestError(f"Unknown target stack: {stack}.")
-    examples_dir = Path(factory_root).resolve() / "examples"
-    target = examples_dir / validated
-    try:
-        resolved = target.resolve()
-        resolved.relative_to(examples_dir.resolve())
-    except (OSError, ValueError) as exc:
-        raise RunRequestError(
-            "New target name must stay inside the examples folder."
-        ) from exc
-    if target.exists() and not target.is_dir():
-        raise RunRequestError(f"Cannot create target {validated}: path is a file.")
-    if target.is_dir() and not (target / "factory.toml").exists():
-        declared = _existing_marker_stack(target)
-        if declared is not None and declared != stack:
-            raise RunRequestError(
-                f"Target {validated} already declares a {declared} stack "
-                f"(marker file present) but the ticket names {stack}; "
-                "write a factory.toml for the declared stack or pick "
-                "another target name."
-            )
-    for rel, text in _scaffold_files(stack, validated):
-        path = target / rel
-        if path.exists():
-            continue
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
-        except OSError as exc:
-            raise RunRequestError(
-                f"Could not create target {validated}: {exc}"
-            ) from exc
-    return target
-
-
-def discover_repos(factory_root: Path, extra: str | None = None) -> list[RepoOption]:
-    """Repos the UI may start. Only directories under known roots qualify."""
-    candidates = allowed_repo_roots(Path(factory_root), extra)
-    options: list[RepoOption] = []
-    seen: set[str] = set()
-    for candidate in candidates:
-        try:
-            resolved = candidate.resolve()
-        except OSError:
-            continue
-        if not resolved.is_dir() or resolved.name in seen:
-            continue
-        seen.add(resolved.name)
-        options.append(RepoOption(resolved.name, resolved, repo_test_hint(resolved)))
-    return options
 
 
 def _bounded_int(raw: object, *, field: str, default: int, low: int, high: int) -> int:
@@ -527,78 +137,23 @@ class RunManager:
                 data = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
+            if not isinstance(data, dict):
+                continue
             task_id = str(data.get("taskId") or "")
             if not is_valid_task_id(task_id) or task_id in self._runs:
                 continue
-            state = str(data.get("state") or "lost")
-            try:
-                started_at = float(data.get("startedAt") or 0.0)
-            except (TypeError, ValueError):
-                started_at = 0.0
-            pid = data.get("pid")
-            exit_code = data.get("exitCode")
-            ticket_path = Path(str(data.get("ticketPath") or ""))
-            handle = RunHandle(
-                task_id=task_id,
-                ticket_path=ticket_path,
-                ticket_name=str(data.get("ticketName") or ticket_path.name),
-                repo=Path(str(data.get("repo") or "")),
-                log_path=Path(str(data.get("logPath") or "")),
-                started_at=started_at,
-                pid=pid if isinstance(pid, int) else None,
-                state=state,
-                exit_code_value=exit_code if isinstance(exit_code, int) else None,
-                cancel_reason=str(data.get("cancelReason") or ""),
-                repair_of=str(data.get("repairOf") or "") or None,
-                launcher=str(data.get("launcher") or "subprocess"),
-                extra={
-                    "reviewMode": str(data.get("reviewMode") or "strict"),
-                    "strategy": str(data.get("strategy") or "auto"),
-                    "researchMode": str(data.get("researchMode") or "auto")
-                    if str(data.get("researchMode") or "auto") in RESEARCH_MODES
-                    else "auto",
-                    "researcher": bool(data.get("researcher")),
-                    "maxTurns": data.get("maxTurns") if isinstance(data.get("maxTurns"), int) else None,
-                    "timeout": data.get("timeout") if isinstance(data.get("timeout"), int) else None,
-                    "preflightWarnings": data.get("preflightWarnings") or [],
-                    "restored": True,
-                },
-            )
-            if state in {"running", "paused"} and not handle._pid_alive():
+            handle = restore_handle(task_id, data)
+            if handle.state in {"running", "paused"} and not handle._pid_alive():
                 handle.state = "lost"
                 self._write_state(handle)
             self._runs[task_id] = handle
             restored.append(task_id)
         return restored
 
-    def _state_payload(self, handle: RunHandle) -> dict:
-        return {
-            "taskId": handle.task_id,
-            "state": handle.state,
-            "pid": handle.pid,
-            "ticketPath": str(handle.ticket_path),
-            "ticketName": handle.ticket_name,
-            "repo": str(handle.repo),
-            "logPath": str(handle.log_path),
-            "startedAt": handle.started_at,
-            "updatedAt": time.time(),
-            "exitCode": handle.exit_code,
-            "cancelReason": handle.cancel_reason,
-            "repairOf": handle.repair_of,
-            "reviewMode": handle.extra.get("reviewMode"),
-            "strategy": handle.extra.get("strategy") or "auto",
-            "researchMode": handle.extra.get("researchMode") or "auto",
-            "researcher": bool(handle.extra.get("researcher")),
-            "maxTurns": handle.extra.get("maxTurns"),
-            "timeout": handle.extra.get("timeout"),
-            "preflightWarnings": handle.extra.get("preflightWarnings") or [],
-            "launcher": handle.launcher,
-        }
-
     def _write_state(self, handle: RunHandle) -> None:
         """Best effort: the register is operational state, not evidence."""
         try:
-            write_register(self.worktree_root, self._state_payload(handle))
+            write_register(self.worktree_root, state_payload(handle))
         except OSError:
             pass
 
@@ -897,6 +452,7 @@ class RunManager:
         worktree = worktree_path(self.worktree_root, task_id)
         try:
             remove_worktree(repo, worktree, task_id)
+            remove_task_metadata(self.worktree_root, task_id)
         except OSError:
             pass
         if worktree.exists():
@@ -933,7 +489,21 @@ class RunManager:
 
     # -- start ----------------------------------------------------------
 
-    async def start(  # noqa: C901 -- baseline; shrinks with RunSpec (plan Phase 2)
+    def _check_capacity(self) -> None:
+        if self.launcher == "queue":
+            # The worker caps concurrent execution; the UI only caps the
+            # number of pending commands so a stray click loop cannot
+            # grow the queue without bound.
+            if self.queued_count() >= MAX_QUEUED_RUNS:
+                raise RunRequestError(
+                    f"Already {self.queued_count()} runs queued; wait for the worker."
+                )
+        elif self.active_count() >= self.max_parallel:
+            raise RunRequestError(
+                f"Already {self.active_count()} runs active; wait for one to finish."
+            )
+
+    async def start(
         self,
         *,
         ticket: str,
@@ -989,18 +559,7 @@ class RunManager:
             raise RunRequestError(f"The repair reason is too long (limit {REASON_CAP:,} chars).")
         if repair_of is not None and not is_valid_task_id(repair_of):
             raise RunRequestError("Invalid repair source task id.")
-        if self.launcher == "queue":
-            # The worker caps concurrent execution; the UI only caps the
-            # number of pending commands so a stray click loop cannot
-            # grow the queue without bound.
-            if self.queued_count() >= MAX_QUEUED_RUNS:
-                raise RunRequestError(
-                    f"Already {self.queued_count()} runs queued; wait for the worker."
-                )
-        elif self.active_count() >= self.max_parallel:
-            raise RunRequestError(
-                f"Already {self.active_count()} runs active; wait for one to finish."
-            )
+        self._check_capacity()
 
         task_id = str(uuid.uuid4())
         slug = slugify(Path(str(ticket_name or "")).stem)
@@ -1094,6 +653,10 @@ class RunManager:
             state="queued" if self.launcher == "queue" else "starting",
         )
 
+        return await self._launch(handle, requested)
+
+    async def _launch(self, handle: RunHandle, requested: dict[str, Any]) -> RunHandle:
+        task_id = handle.task_id
         if self.launcher == "queue":
             # Queue mode: the worker owns the process. The register is
             # written before the command so the worker can always merge
@@ -1129,39 +692,8 @@ class RunManager:
         except Exception as exc:
             raise RunRequestError(f"Could not publish the request: {exc}") from exc
 
-        env = os.environ.copy()
-        env["PYTHONPATH"] = (
-            str(self.factory_root) + os.pathsep + env.get("PYTHONPATH", "")
-        )
-        env["NATS_URL"] = self.nats_url
-        env["PYTHONUNBUFFERED"] = "1"
-
-        kwargs: dict = {}
-        if os.name != "nt":
-            kwargs["start_new_session"] = True
-        log = log_path.open("ab")
         try:
-            log.write((f"$ {shlex.join(cmd)}\n\n").encode("utf-8"))
-            if repo_created:
-                log.write(
-                    (
-                        f"created target repo: examples/{target.name}"
-                        f" (stack: {repo_stack or 'existing'})\n\n"
-                    ).encode("utf-8")
-                )
-            for warning in pf_warnings:
-                log.write(f"preflight warning: {warning}\n".encode("utf-8"))
-            if pf_warnings:
-                log.write(b"\n")
-            log.flush()
-            handle.process = await asyncio.create_subprocess_exec(
-                *cmd,
-                cwd=str(self.factory_root),
-                env=env,
-                stdout=log,
-                stderr=asyncio.subprocess.STDOUT,
-                **kwargs,
-            )
+            handle.process = await spawn_orchestrator(handle, self.factory_root, self.nats_url)
         except Exception as exc:
             handle.error = str(exc)
             handle.state = "lost"
@@ -1174,8 +706,6 @@ class RunManager:
             except Exception:
                 pass
             raise RunRequestError(f"Could not start the orchestrator: {exc}") from exc
-        finally:
-            log.close()
         handle.pid = handle.process.pid
         handle.state = "running"
         self._runs[task_id] = handle

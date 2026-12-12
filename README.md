@@ -25,6 +25,7 @@ Eine kleine Software-Fabrik. Du schreibst, was gebaut werden soll. Getrennte Age
 git clone https://github.com/maatini/NATSForge.git
 cd NATSForge
 mise trust && mise install
+mise run install
 cp .env.example .env
 mise run nats     # NATS JetStream lokal auf 127.0.0.1:4222
 mise run ui       # http://127.0.0.1:8765/ — Fortschritt live verfolgen
@@ -42,6 +43,7 @@ mise run ui       # http://127.0.0.1:8765/ — Fortschritt live verfolgen
 | meinen ersten echten Lauf fahren | [Dein erster Lauf](#dein-erster-lauf) |
 | die Monitor-UI bedienen und Läufe steuern | [Monitor-UI](#monitor-ui) |
 | ein Ergebnis in mein Repo übernehmen (`--apply`) | [Ergebnis übernehmen](#ergebnis-übernehmen) |
+| abgebrochenes Apply zurückrollen oder alte Läufe aufräumen | [Betriebsanleitung](docs/OPERATIONS.md) |
 | alle Flags und Umgebungsvariablen nachschlagen | [Flags](#flags) · [Konfiguration](#konfiguration-sandbox-review-apply) |
 | wissen, was (noch) nicht geht | [Grenzen & Hinweise](#grenzen--hinweise) · [Isolation im Detail](#isolation-im-detail) |
 | Tests fahren, Plattformen und `mise`-Tasks prüfen | [Tests](#tests) · [Plattformen](#plattformen) · [mise-Tasks](#mise-tasks) |
@@ -51,7 +53,7 @@ mise run ui       # http://127.0.0.1:8765/ — Fortschritt live verfolgen
 
 NATSForge nimmt eine Aufgabe und lässt sie automatisch bearbeiten. Die Aufgabe steht in einem **Ticket** (eine Markdown-Datei).
 
-Fünf Programme arbeiten nacheinander, in getrennten Prozessen. Ein sechstes (Researcher) ist optional davor:
+Die Triage klassifiziert das Ticket und bestimmt den Ablauf. Beim Standardablauf `implement` folgen optional der Researcher und dann fünf Stufen in getrennten Prozessen:
 
 1. Der **Planner** schreibt einen Plan als Sidecar mit festen Abschnitten (**Task type**, **Architecture**, **Layers**, **Simplicity**, **Steps** — fehlt einer, bricht der Lauf vor dem Tester ab). Kein Code.
 2. Der **Tester** schreibt zuerst die Tests. Nur unter den `write_roots` aus `factory.toml` (Default `tests/`).
@@ -103,7 +105,7 @@ Du brauchst:
 - `git` (Worktrees und Diffs)
 - Docker mit Compose v2 (`docker compose`; `--wait` braucht v2.17 oder neuer) **oder** `nats-server` mit JetStream
 
-Das Projekt läuft auf Linux, macOS und Windows. Pfade, venv und Tasks kommen aus `mise.toml`; es gibt keine Homebrew- oder macOS-Pflicht.
+Linux ist die CI-Referenzplattform. Für macOS und Windows gibt es separate Prüfungen mit unterschiedlichem Umfang, siehe [Plattformen](#plattformen).
 
 ### 1. Projekt einrichten
 
@@ -145,7 +147,7 @@ JetStream muss an sein. Fehlt der Stream `FACTORY`, legt der Orchestrator ihn an
 
 Das Zielprojekt ist `examples/target`. Dort fehlt `add()`. Das Sample-Ticket verlangt `add(a, b)` plus einen Test.
 
-Wie die Fabrik ein Ziel testet, steht in `factory.toml` **im Zielprojekt** (gelesen aus `--repo`): `[gate].command` ist eine argv-Liste (ohne Shell), `[tester].write_roots` sind die erlaubten Schreibpfade. Optional: `[tester].mutable_existing` listet einzelne, bereits vorhandene Testdateien, die der Tester ausnahmsweise umschreiben darf (Ticket ersetzt das Protokoll, das sie assertieren) — ihre neue Fassung sperrt danach der Tester-Lock wie jede andere Testdatei; alle übrigen bestehenden Tests bleiben eingefroren und ein Rewrite wird mit `tester modified existing tests` abgelehnt. Fehlt die Datei, gilt der Python-Default: `python -m pytest -q`, Gate grün nur bei Exit `0`, Tester-RED behandelt `0` und `5` (keine Tests gesammelt) als schon grün, Writes nur unter `tests/`. **Ausnahme (Preflight):** Trägt ein Repo einen Nicht-Python-Stack-Marker (`go.mod`, `pom.xml`, `build.gradle*`, `package.json`, `Cargo.toml`), braucht es eine `factory.toml` — sonst bricht der Lauf vor dem Start mit Exit `2` ab; dasselbe gilt für eine ungültige `factory.toml` oder eine fehlende Gate-Binary. Warnungen (leeres Repo, Ticket nennt einen fremden Stack) erscheinen auf stderr bzw. in der Run-Console. Ein neues Zielper „Create new target“ in der New-Run-Maske braucht keine Handarbeit: Der Monitor erkennt den Stack aus dem Tickettext (Go/Java/Node/Rust, sonst Python) und legt unter `examples/<name>` das vollständige Projekt an — `factory.toml` (Gate-Testbefehl, Tester-Write-Roots des Stacks und `[gate].ignored_allow` für dessen Build-Verzeichnis, z. B. `target/` bei Maven) — sonst würde das Gate die eigenen Build-Artefakte als `ignored file in changeset` ablehnen, Stack-Marker (`go.mod`, `pom.xml`, `package.json`, `Cargo.toml` bzw. `pytest.ini`), `.gitignore` und Testgerüst. Existierende Dateien bleiben unverändert; nur fehlende Scaffold-Dateien werden ergänzt, und ein Ordner, der bereits einen anderen Stack marker zeigt, wird mit klarer Fehlermeldung abgelehnt statt falsch kontrahiert. Weiteres Beispielprojekt — gleiche Pipeline, anderes Ziel:
+Wie die Fabrik ein Ziel testet, steht in `factory.toml` **im Zielprojekt** (gelesen aus `--repo`): `[gate].command` ist eine argv-Liste (ohne Shell), `[tester].write_roots` sind die erlaubten Schreibpfade. Optional: `[tester].mutable_existing` listet einzelne, bereits vorhandene Testdateien, die der Tester ausnahmsweise umschreiben darf (Ticket ersetzt das Protokoll, das sie assertieren) — ihre neue Fassung sperrt danach der Tester-Lock wie jede andere Testdatei; alle übrigen bestehenden Tests bleiben eingefroren und ein Rewrite wird mit `tester modified existing tests` abgelehnt. Fehlt die Datei, gilt der Python-Default: `python -m pytest -q`, Gate grün nur bei Exit `0`, Tester-RED behandelt `0` und `5` (keine Tests gesammelt) als schon grün, Writes nur unter `tests/`. **Ausnahme (Preflight):** Trägt ein Repo einen Nicht-Python-Stack-Marker (`go.mod`, `pom.xml`, `build.gradle*`, `package.json`, `Cargo.toml`), braucht es eine `factory.toml` — sonst bricht der Lauf vor dem Start mit Exit `2` ab; dasselbe gilt für eine ungültige `factory.toml` oder eine fehlende Gate-Binary. Warnungen (leeres Repo, Ticket nennt einen fremden Stack) erscheinen auf stderr bzw. in der Run-Console. Ein neues Ziel per „Create new target“ in der New-Run-Maske braucht keine Handarbeit: Der Monitor erkennt den Stack aus dem Tickettext (Go/Java/Node/Rust, sonst Python) und legt unter `examples/<name>` das vollständige Projekt an — `factory.toml` (Gate-Testbefehl, Tester-Write-Roots des Stacks und `[gate].ignored_allow` für dessen Build-Verzeichnis, z. B. `target/` bei Maven) — sonst würde das Gate die eigenen Build-Artefakte als `ignored file in changeset` ablehnen, Stack-Marker (`go.mod`, `pom.xml`, `package.json`, `Cargo.toml` bzw. `pytest.ini`), `.gitignore` und Testgerüst. Existierende Dateien bleiben unverändert; nur fehlende Scaffold-Dateien werden ergänzt, und ein Ordner, der bereits einen anderen Stack marker zeigt, wird mit klarer Fehlermeldung abgelehnt statt falsch kontrahiert. Weiteres Beispielprojekt — gleiche Pipeline, anderes Ziel:
 
 - **Go:** [examples/invaders-go](examples/invaders-go) mit [examples/go-invaders.md](examples/go-invaders.md). Die Fabrik-Suite selbst braucht kein Go.
 
@@ -155,6 +157,7 @@ Ohne API-Key, mit den mitgelieferten Fake-Agenten (gleiche Events, gleiche Gate-
 python -m orchestrator.main \
   --ticket examples/sample_ticket.md \
   --repo examples/target \
+  --triage tests/fakes/fake_triage.py \
   --planner tests/fakes/fake_planner.py \
   --tester tests/fakes/fake_tester.py \
   --builder tests/fakes/fake_builder.py \
@@ -410,6 +413,8 @@ python -m orchestrator.apply --worktree .factory-worktrees/<taskId> --repo examp
 python -m orchestrator.apply --worktree .factory-worktrees/<taskId> --repo examples/target --receipt .factory-worktrees/_meta/<taskId>/receipt.json --dry-run
 ```
 
+**[Betriebsanleitung für Recovery und Cleanup](docs/OPERATIONS.md)**: Ein Receipt allein reicht nicht für ein späteres Apply; den Worktree ebenfalls aufbewahren.
+
 Apply ist eine Kopie, kein git merge. Staging unter `{ziel}/.factory-apply-staging/{taskId}/` arbeitet mit Journal und Backups: Ein Absturz hinterlässt ein Journal, das `python -m orchestrator.apply --recover <taskId> --repo <ziel>` auf den vorherigen Stand zurückrollt (nicht crash-atomar über viele Dateien, aber wiederherstellbar). Ein `needs_human`-Receipt lässt sich nicht über die Standalone-CLI anwenden: Die Freigabe ist an Review-Event und Changeset-Hash gebunden und wird nur im Monitor aus den Stream-Events gelesen.
 
 Nach dem Tester muss der Testbefehl rot sein: ein Exit-Code aus `green_exit_codes` wird abgelehnt, der Builder startet nicht. Beim Python-Default sind das `0` (grün) und `5` (keine Tests); Collection-Fehler (zum Beispiel fehlendes `add()`, Exit `2`) zählen als rot.
@@ -497,17 +502,27 @@ Nicht in diesem Baum (Erweiterungen): containerisierte Agenten, NATS-Auth, signi
 
 ## Tests
 
-495 Tests ohne NATS (schnell), 554 inkl. Integration mit echtem NATS.
+Die schnelle Suite benötigt kein NATS. Die Integrationssuite startet einen eigenen JetStream-Testserver.
 
 <details>
 <summary><b>Testbefehle, Coverage-Floor und NATS-Backend im Detail anzeigen</b></summary>
 
 ```bash
-mise run test              # ~17 s: 495 Tests ohne NATS
-mise run test:all          # ~5 min: 554 Tests inkl. Integrationsfälle
-mise run test:integration  # nur die 59 Tests mit echtem NATS
-mise run coverage          # Fast-Suite mit Coverage, Floor 70 %
+mise run test              # schnelle Tests ohne NATS
+mise run test:all          # inklusive Integrationsfälle
+mise run test:integration  # nur Tests mit echtem NATS
+mise run coverage          # Fast-Suite mit Coverage, Floor 85 %
 mise run typecheck         # mypy über agents, events, orchestrator, monitor
+```
+
+Die CI prüft außerdem alle Python-Module inklusive Unterverzeichnissen auf
+maximal 900 Zeilen pro Datei und 180 Zeilen pro Funktion. Die modulspezifischen
+Coverage-Grenzen stehen in `scripts/check_ratchets.py`. Fehlende Module im
+Bericht gelten als Fehler. Lokal dieselben Prüfungen ausführen:
+
+```bash
+mise exec -- python -m pytest tests/ -q -m "not integration" --cov --cov-report=json:coverage.json
+mise exec -- python scripts/check_ratchets.py --coverage coverage.json
 ```
 
 Direkt mit pytest:
@@ -519,7 +534,7 @@ python -m pytest tests/ -q -m integration
 python -m pytest tests/ -q --lf   # nach einem roten Lauf: nur die Fehlschläge
 ```
 
-Die schnelle Suite muss mindestens **70 %** Line-Coverage über `agents`, `events`, `orchestrator` und `monitor` halten; `mise run coverage` bricht darunter ab. `mise run typecheck` prüft dieselben Pakete mit mypy (Python 3.11).
+Die schnelle Suite muss mindestens **85 %** Line-Coverage über `agents`, `events`, `orchestrator` und `monitor` halten; `mise run coverage` bricht darunter ab. `mise run typecheck` prüft dieselben Pakete mit mypy (Python 3.11).
 
 Tests, die die Fixture `nats_url` anfordern, werden automatisch mit `integration` markiert. Der schnelle Lauf braucht weder NATS noch Docker; der volle Lauf startet **einen** NATS für die gesamte Session auf einem freien Port. Ein laufender NATS auf 4222 ist dafür nicht nötig, und der Dev-Container aus `mise run nats` bleibt unberührt. Liegt `nats-server` im PATH, nutzt die Suite den Host-Prozess. Sonst startet sie `nats:2.11-alpine` in einem temporären Container — beim ersten Docker-Lauf wird das Image einmalig geladen — und leert den Stream `FACTORY` vor jedem Test.
 
@@ -538,6 +553,8 @@ Das Backend erzwingst du mit `NATS_TEST_BACKEND=native` oder `NATS_TEST_BACKEND=
 | macOS | Docker Desktop, Colima oder `nats-server` |
 | Windows | Docker Desktop mit WSL2-Backend, mise und git nativ; alternativ WSL2 |
 
+Ubuntu prüft bei Pull Requests und Pushes auf `main` Lint, Typen, schnelle Tests und Live-NATS-Integration. Die schnellen Tests für macOS und Windows laufen separat nachts oder manuell. Der native Windows-Job ist nicht blockierend; Pause/Resume ist dort ohne `SIGSTOP`/`SIGCONT` nicht verfügbar. Für die vollständige Prozesssteuerung unter Windows WSL2 verwenden.
+
 `mise run doctor` prüft Python, git und das NATS-Backend und nennt den passenden Startbefehl.
 
 </details>
@@ -547,7 +564,7 @@ Das Backend erzwingst du mit `NATS_TEST_BACKEND=native` oder `NATS_TEST_BACKEND=
 <details>
 <summary><b>Alle `mise run`-Tasks anzeigen</b></summary>
 
-Alle Einstiegspunkte laufen über `mise run <task>` und verhalten sich auf Linux, macOS und Windows gleich.
+Die Tasks sind in `mise.toml` definiert. Prozesssteuerung wie Pause/Resume benötigt POSIX-Signale.
 
 | Task | Was er tut |
 | --- | --- |
@@ -564,12 +581,13 @@ Alle Einstiegspunkte laufen über `mise run <task>` und verhalten sich auf Linux
 | `test:integration` | Nur die NATS-Integrationsfälle |
 | `lint` | `ruff check .` |
 | `typecheck` | `mypy` über `agents`, `events`, `orchestrator`, `monitor` |
-| `coverage` | Fast-Suite mit Coverage und 70-%-Floor |
+| `coverage` | Fast-Suite mit Coverage und 85-%-Floor |
 | `run` | Sample-Ticket durch die Pipeline schicken |
 | `monitor` | Event-Kette in der Konsole, z. B. `mise run monitor -- --task-id <id>` |
 | `ui` | Monitor-UI auf `127.0.0.1:8765` starten |
 | `ui:queue` | Monitor-UI im Queue-Modus (publiziert nur Commands) |
 | `worker` | Durabler Consumer für `factory.command.requested` |
+| `cleanup` | Alte abgeschlossene Läufe auflisten; erst mit `--execute` entfernen. [Aufbewahrung](docs/OPERATIONS.md) |
 | `notify` | Durabler Consumer für Gate-/Review-/Human-Benachrichtigungen |
 
 </details>
@@ -603,12 +621,15 @@ Roadmap und Moderations-Ideen für den Monitor stehen in [improve-fh.md](improve
 ├── mise.toml                 # Python 3.11, venv, Tasks
 ├── compose.yaml              # NATS JetStream als Docker-Container
 ├── scripts/
+│   ├── check_ratchets.py     # Größen- und Coverage-Grenzen
 │   └── doctor.py             # Host-Voraussetzungen prüfen
 ├── requirements.txt
 ├── .env.example
 ├── orchestrator/
 │   ├── main.py               # CLI, Stufen, Repair, Gate-Exit
-│   ├── pipeline.py           # Stages, Checkpoint/Resume
+│   ├── pipeline.py           # Ablaufsteuerung, Checkpoint/Resume
+│   ├── stages_*.py           # Triage, Plan/Test, Build/Gate, Review/Apply
+│   ├── cleanup.py            # Aufbewahrung und Bereinigung alter Läufe
 │   ├── policy.py             # Task-ID-, Limit-, Repo- und Pfadprüfung
 │   ├── target_contract.py    # factory.toml: Testbefehl + write_roots
 │   ├── nats_client.py        # Stream, Publish-Retry, Replay
@@ -622,6 +643,7 @@ Roadmap und Moderations-Ideen für den Monitor stehen in [improve-fh.md](improve
 ├── agents/
 │   ├── harness.py            # gemeinsame Hooks, Guards, Event-Payloads, Fencing
 │   ├── plan_schema.py        # Pflicht-Abschnitte des Planner-Plans (Gate für Planner + Orchestrator)
+│   ├── triage.py             # Klassifikation vor der Workflow-Auswahl
 │   ├── planner.py            # Plan-Sidecar (5 Pflicht-Abschnitte), kein Code, kein Web
 │   ├── tester.py             # Tests zuerst, Writes nur write_roots
 │   ├── builder.py            # Code, --plan Pflicht, kein Web
@@ -637,7 +659,11 @@ Roadmap und Moderations-Ideen für den Monitor stehen in [improve-fh.md](improve
 │   ├── flow.py                # Stufen-Historie (Order, Work, Artifacts, Result)
 │   ├── render.py              # HTML-Rendering der Ansichten
 │   ├── files.py               # Diff-Ansicht, Worktree-Pfadprüfung, Output-Artefakte
-│   ├── runs.py                # Neuer-Lauf-Formular: Repo-Allowlist, Subprozess/Queue, Log
+│   ├── runs.py               # RunManager, Steuerung, Subprozess/Queue
+│   ├── run_*.py              # Prozessstart, Handles und Register
+│   ├── repositories.py       # Zielauswahl und Testhinweise
+│   ├── scaffolding.py        # Stack-Erkennung und Projektvorlagen
+│   ├── projection.py         # Rollen und Urteile für Status und Flow
 │   ├── status.py             # Stage/Gate/Review/Human aus Events
 │   ├── dashboard.py          # Filter, Status-Zählung, Fehlergruppen
 │   ├── human.py              # Human-Request/-Decision lesen und binden

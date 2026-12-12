@@ -34,6 +34,7 @@ from orchestrator.strategies import (
 )
 from orchestrator.target_contract import (
     ContractError,
+    TargetContract,
     load_contract,
 )
 
@@ -42,7 +43,7 @@ logger = logging.getLogger(__name__)
 
 class TriageStageMixin(PipelineContextBase):
 
-    def _load_contract_for_triage(self):
+    def _load_contract_for_triage(self) -> TargetContract:
         """Frozen target contract, or the Python default when invalid/missing.
 
         The triage decision (not this loader) owns the reject outcome;
@@ -52,8 +53,6 @@ class TriageStageMixin(PipelineContextBase):
         try:
             return load_contract(self.repo)
         except ContractError:
-            from orchestrator.target_contract import TargetContract
-
             return TargetContract(
                 command=(sys.executable, "-m", "pytest", "-q"),
                 green_exit_codes=(0,),

@@ -277,3 +277,76 @@ async def test_reject_with_invalid_task_id_is_noop(tmp_path, monkeypatch):
     worker = _worker(tmp_path)
     await worker._reject(object(), {"taskId": "bad id!", "payload": {}}, "x")
     assert published == []
+
+
+async def test_worker_restart_redelivery_never_duplicates_live_process(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    message = _message(tmp_path)
+    first = _worker(tmp_path)
+    update_register(first.worktree_root, 'task-1', state='running', pid=os.getpid())
+    for _ in range(2):
+        worker = _worker(tmp_path)
+        spawn = AsyncMock()
+        monkeypatch.setattr(worker, '_spawn', spawn)
+        assert not await worker._handle(object(), message)
+        spawn.assert_not_awaited()
+        assert worker.ledger.seen(_event_id_of(message))['outcome'] == 'already-running'
+
+
+async def test_worker_acknowledges_duplicate_and_requeues_failed_command(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    worker = _worker(tmp_path)
+    nc = FakeNC()
+    js = AsyncMock()
+    duplicate, failed = _message(tmp_path), _message(tmp_path)
+    js.pull_subscribe.return_value.fetch.side_effect = [[duplicate], [failed], []]
+    monkeypatch.setattr(worker_mod, 'connect_js', AsyncMock(return_value=(nc, js)))
+    monkeypatch.setattr(worker, '_prime_from_stream', AsyncMock())
+    monkeypatch.setattr(worker, '_install_signal_handlers', lambda: None)
+    monkeypatch.setattr(worker, '_handle', AsyncMock(side_effect=[False, RuntimeError('busy')]))
+    assert await worker.run(once=True) == 0
+    assert (duplicate.acked, duplicate.naked) == (1, 0)
+    assert (failed.acked, failed.naked) == (0, 1)
+    assert nc.closed
+
+
+async def test_worker_launch_and_creation_evidence(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    worker = _worker(tmp_path)
+    spec = worker_mod.parse_command(_event_dict(tmp_path), factory_root=FACTORY_ROOT,
+                                    worktree_root=worker.worktree_root)
+    spawn = AsyncMock(return_value=FakeProcess())
+    monkeypatch.setattr(asyncio, 'create_subprocess_exec', spawn)
+    process = await worker._spawn(spec)
+    assert '--ticket' in spawn.await_args.args
+    assert spawn.await_args.kwargs['env']['NATS_URL'] == 'nats://fake'
+    assert spawn.await_args.kwargs['stdout'].closed
+    for kind, expected in [('task.created', True), ('triage.rejected', True), ('task.completed', False)]:
+        async def follow(js, task_id, include_history, event_type=kind):
+            assert include_history and task_id == spec.task_id
+            yield {'type': 'factory.' + event_type}
+        monkeypatch.setattr(worker_mod, 'follow_task_events', follow)
+        assert await worker._wait_for_task_created(object(), spec.task_id, process) is expected
+    assert await worker._terminate(process) == 0
+
+
+async def test_worker_shutdown_reaps_process_and_cancels_supervisor(tmp_path, monkeypatch):
+    import signal
+    from unittest.mock import Mock
+
+    worker = _worker(tmp_path)
+    process = FakeProcess()
+    worker._active['task-1'] = process
+    supervisor = asyncio.create_task(asyncio.sleep(60))
+    worker._supervisors.add(supervisor)
+    send = Mock()
+    monkeypatch.setattr(worker, '_signal_process', send)
+    monkeypatch.setattr(signal, 'SIGKILL', 9, raising=False)
+    worker.request_stop()
+    await worker.shutdown()
+    assert supervisor.cancelled()
+    assert process.returncode == 0
+    assert [call.args[1] for call in send.call_args_list] == [signal.SIGTERM, signal.SIGKILL]

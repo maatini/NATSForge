@@ -81,6 +81,7 @@ from orchestrator.target_contract import (
     triage,
 )
 from orchestrator.worktree import (
+    remove_task_metadata,
     remove_worktree,
 )
 
@@ -339,6 +340,7 @@ class Pipeline(
         finally:
             if self.cleanup and self.worktree is not None:
                 remove_worktree(self.repo, self.worktree, self.task_id)
+                remove_task_metadata(self.worktree_root, self.task_id)
             await self.nc.close()
 
     async def _run_stages(self) -> None:

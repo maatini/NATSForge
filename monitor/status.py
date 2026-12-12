@@ -9,6 +9,7 @@ from typing import Any
 
 from monitor.activity import Activity, activity_view, derive_activity
 from monitor.flow import format_duration, format_relative, parse_timestamp
+from monitor.projection import REVIEW_EVENTS, Verdicts, merge_allowed, role_of
 from monitor.strategies import (
     strategy_includes_researcher,
     strategy_output_terminal,
@@ -66,11 +67,7 @@ class TaskSummary:
 
     @property
     def merge_allowed(self) -> bool:
-        if self.gate != "passed":
-            return False
-        if self.review == "passed":
-            return True
-        return self.review == "needs_human" and self.human == "approved"
+        return merge_allowed(self.gate, self.review, self.human)
 
     @property
     def awaiting_human(self) -> bool:
@@ -91,17 +88,33 @@ class TaskSummary:
         )
 
 
-def _canon(role: str) -> str:
-    if role == "verifier":
-        return "gate"
-    return role
-
-
 def _pop_role(open_roles: list[str], role: str) -> None:
     for index in range(len(open_roles) - 1, -1, -1):
         if open_roles[index] == role:
             open_roles.pop(index)
             return
+
+
+def _roles(
+    strategy_id: str, triage_outcome: str, has_researcher: bool, role_state: dict[str, str]
+) -> tuple[RoleState, ...]:
+    # Strategy-derived role list (spec §9): research-only shows only
+    # Researcher + Planner, docs/refactor drop the Tester, test-only ends
+    # after the Tester, reject shows no role steps (the stepper renders a
+    # single Triage step instead). Legacy runs keep the
+    # researcher-only-when-present behaviour.
+    catalog_roles = strategy_roles(strategy_id)
+    if catalog_roles is not None and strategy_id != "implement":
+        names = catalog_roles
+        if "researcher" not in names and has_researcher and strategy_includes_researcher(strategy_id):
+            names = ("researcher",) + names
+    else:
+        names = (("researcher",) if has_researcher else ()) + _ROLE_ORDER
+    if triage_outcome == "reject" or strategy_id == "reject":
+        names = ()
+    if "human" in role_state and names:
+        names = names + ("human",)
+    return tuple(RoleState(name=name, state=role_state.get(name, "pending")) for name in names)
 
 
 def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:  # noqa: C901 -- baseline; ratchet plan Phase 0
@@ -112,15 +125,11 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:  # noq
     strategy_id = "implement"
     triage_outcome = ""
     triage_reason_code = ""
-    gate = "pending"
-    review = "missing"
+    verdicts = Verdicts()
     repairs = 0
     completed = False
     cancelled = False
     paused = False
-    human = "missing"
-    review_request_id = ""
-    sealed_hash = ""
     has_researcher = False
     open_roles: list[str] = []
     role_state: dict[str, str] = {name: "pending" for name in _ROLE_ORDER}
@@ -133,7 +142,8 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:  # noq
             last_event_at = str(event["timestamp"])
         payload = event.get("payload") or {}
         agent_id = str(event.get("agentId") or "")
-        event_type = event.get("type")
+        event_type = event.get("type", "")
+        verdicts.consume(event)
         if agent_id == "researcher" or payload.get("role") == "researcher":
             has_researcher = True
             role_state.setdefault("researcher", "pending")
@@ -165,15 +175,13 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:  # noq
             if decided_reason_code:
                 triage_reason_code = decided_reason_code
         elif event_type == "factory.agent.started":
-            role = _canon(str(payload.get("role") or agent_id))
+            role = role_of(event)
             starts[role] = starts.get(role, 0) + 1
             open_roles.append(role)
             role_state[role] = "running"
             stage_started_at = last_event_at
-            if role == "reviewer" and review == "missing":
-                review = "pending"
         elif event_type == "factory.agent.finished":
-            role = _canon(str(payload.get("role") or agent_id))
+            role = role_of(event)
             _pop_role(open_roles, role)
             role_state[role] = "ok" if payload.get("status") == "ok" else "failed"
         elif event_type == "factory.verifier.started":
@@ -182,43 +190,23 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:  # noq
             role_state["gate"] = "running"
             stage_started_at = last_event_at
         elif event_type == "factory.gate.passed":
-            gate = "passed"
             role_state["gate"] = "ok"
             _pop_role(open_roles, "gate")
         elif event_type == "factory.gate.rejected":
-            gate = "rejected"
             role_state["gate"] = "failed"
             _pop_role(open_roles, "gate")
-        elif event_type == "factory.review.passed":
-            review = "passed"
-            role_state["reviewer"] = "ok"
+        elif event_type in REVIEW_EVENTS:
             _pop_role(open_roles, "reviewer")
-        elif event_type == "factory.review.rejected":
-            review = "rejected"
-            role_state["reviewer"] = "failed"
-            _pop_role(open_roles, "reviewer")
-        elif event_type == "factory.review.needs_human":
-            review = "needs_human"
-            review_request_id = str(event.get("eventId") or "")
-            role_state["reviewer"] = "waiting"
-            role_state.setdefault("human", "pending")
-            stage_started_at = last_event_at
-            _pop_role(open_roles, "reviewer")
-            if human == "missing":
+            _pop_role(open_roles, "human")
+            if verdicts.review == "needs_human":
+                role_state["reviewer"] = "waiting"
+                role_state["human"] = "pending"
+                stage_started_at = last_event_at
                 open_roles.append("human")
-        elif event_type == "factory.run.sealed":
-            sealed_hash = str(payload.get("changesetHash") or "")
+            else:
+                role_state["reviewer"] = "ok" if verdicts.review == "passed" else "failed"
         elif event_type == "factory.human.decision":
-            decision = str(payload.get("decision") or "")
-            decision = decision if decision in {"approved", "rejected"} else "rejected"
-            bound = bool(review_request_id) and (
-                str(payload.get("reviewEventId") or "") == review_request_id
-            )
-            changeset = str(payload.get("changesetHash") or "")
-            if bound and sealed_hash and changeset and changeset != sealed_hash:
-                bound = False
-            human = decision if bound else "invalid"
-            role_state["human"] = "ok" if human == "approved" else "failed"
+            role_state["human"] = "ok" if verdicts.human == "approved" else "failed"
             _pop_role(open_roles, "human")
         elif event_type == "factory.repair.started":
             if payload.get("manual"):
@@ -246,6 +234,7 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:  # noq
         elif event_type == "factory.task.resumed":
             paused = False
 
+    gate, review, human = verdicts.gate, verdicts.review, verdicts.human
     if cancelled:
         stage = "cancelled"
     elif review == "needs_human" and human == "missing":
@@ -257,23 +246,7 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:  # noq
     else:
         stage = "queued"
 
-    # Strategy-derived role list (spec §9): research-only shows only
-    # Researcher + Planner, docs/refactor drop the Tester, test-only ends
-    # after the Tester, reject shows no role steps (the stepper renders a
-    # single Triage step instead). Legacy runs keep the
-    # researcher-only-when-present behaviour.
-    catalog_roles = strategy_roles(strategy_id)
-    if catalog_roles is not None and strategy_id != "implement":
-        names = catalog_roles
-        if "researcher" not in names and has_researcher and strategy_includes_researcher(strategy_id):
-            names = ("researcher",) + names
-    else:
-        names = (("researcher",) if has_researcher else ()) + _ROLE_ORDER
-    if triage_outcome == "reject" or strategy_id == "reject":
-        names = ()
-    if "human" in role_state and names:
-        names = names + ("human",)
-    roles = tuple(RoleState(name=name, state=role_state.get(name, "pending")) for name in names)
+    roles = _roles(strategy_id, triage_outcome, has_researcher, role_state)
     if stage in {"researcher", *_ROLE_ORDER}:
         # The builder attempt follows the repair counter; gate attempts follow starts.
         attempt = repairs + 1 if stage == "builder" else max(1, starts.get(stage, 1))

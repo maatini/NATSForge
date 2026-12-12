@@ -40,7 +40,7 @@ from orchestrator.changeset import (
 from orchestrator.logsetup import configure_logging
 from orchestrator.nats_client import connect_js, publish_event, replay_task_events
 from orchestrator.outputs import write_output
-from orchestrator.target_contract import is_green, run_command
+from orchestrator.target_contract import gate_is_green, run_command
 
 logger = logging.getLogger(__name__)
 
@@ -149,9 +149,7 @@ async def run_verifier(args: argparse.Namespace) -> int:
         command = list(args.test_command)
         greens = args.green_exit or [0]
         exit_code, output = run_command(worktree, command, timeout=args.timeout)
-        tests_ok = is_green(exit_code, greens)
-        if exit_code == 5 and any("pytest" in part for part in command):
-            tests_ok = False
+        tests_ok = gate_is_green(command, exit_code, greens)
         entries = snapshot_changes(worktree)
         live_hash = changeset_hash(entries)
         ignored = ignored_paths(worktree, tuple(args.ignored_allow or ()))

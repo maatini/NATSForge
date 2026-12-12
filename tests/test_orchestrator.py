@@ -784,3 +784,27 @@ async def test_manual_repair_seeds_builder_and_records_reason(nats_url: str, tmp
     assert repair_index < builder_index
     # The manual reason must actually reach the builder argv, not just the log.
     assert builder_started["payload"]["repairReason"] == reason
+
+
+def test_readme_fake_run(nats_url, tmp_path, monkeypatch, capsys):
+    """The documented demo must select all the offline agents explicitly."""
+    import shlex
+
+    from orchestrator.main import parse_args
+
+    readme = (ROOT / 'README.md').read_text(encoding='utf-8')
+    example = readme.split('### 3. Testlauf ohne KI', 1)[1].split('```bash', 1)[1].split('```')[0]
+    command = shlex.split(example.replace('\\\n', ' '))
+    assert command[:3] == ['python', '-m', 'orchestrator.main']
+    args = parse_args(command[3:])
+    for role in ('triage', 'planner', 'tester', 'builder', 'verifier', 'reviewer'):
+        assert getattr(args, role) == f'tests/fakes/fake_{role}.py'
+    assert args.repo == 'examples/target' and args.ticket == 'examples/sample_ticket.md'
+    command[command.index('--repo') + 1] = str(_copy_target(tmp_path))
+    command.extend(['--worktree-root', str(tmp_path / 'wt'), '--nats-url', nats_url])
+    monkeypatch.setattr(sys, 'argv', command[2:])
+    monkeypatch.setattr('orchestrator.main._install_termination_handler', lambda: None)
+    with pytest.raises(SystemExit) as result:
+        main()
+    assert result.value.code == 0
+    assert 'Merge allowed: yes' in capsys.readouterr().out

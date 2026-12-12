@@ -23,5 +23,5 @@ ignore_missing_imports = true
 source = ["agents", "events", "orchestrator", "monitor"]
 
 [tool.coverage.report]
-fail_under = 70
+fail_under = 85
 skip_covered = true

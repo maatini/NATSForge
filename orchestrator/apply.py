@@ -258,33 +258,71 @@ def _staging_root_for(target: Path, task_id: str) -> Path:
     return staging_root
 
 
+def _valid_journal(root: Path, journal: dict | None) -> bool:
+    if not journal or journal.get("taskId") != root.name:
+        return False
+    if journal.get("phase") not in ("prepare", "commit", "done", "rolled_back"):
+        return False
+    entries = journal.get("entries")
+    dirs = journal.get("createdDirs", [])
+    if not isinstance(entries, list) or not isinstance(dirs, list):
+        return False
+    paths = list(dirs)
+    for entry in entries:
+        if not isinstance(entry, dict) or entry.get("action") not in ("write", "delete", "symlink"):
+            return False
+        if entry.get("state") not in (
+            "pending", "backed_up", "installing", "applied", "restoring", "restored"
+        ):
+            return False
+        paths.append(entry.get("path"))
+    return all(isinstance(rel, str) and Path(rel).parts and not Path(rel).anchor
+               and ".." not in Path(rel).parts for rel in paths)
+
+
 def _rollback_staging(target: Path, staging_root: Path, journal: dict) -> None:
-    """Restore the pre-apply tree from journal backups (idempotent)."""
-    backup_root = staging_root / "backup"
-    for entry in reversed(journal.get("entries") or []):
-        if not isinstance(entry, dict):
-            continue
-        rel = str(entry.get("path") or "")
-        if not rel:
-            continue
+    """Record the rollback intent before consuming a backup, including for v1 journals."""
+    for entry in reversed(journal["entries"]):
+        rel = entry["path"]
         dest = target / rel
-        backup = backup_root / rel
+        backup = staging_root / "backup" / rel
+        staged = staging_root / "staged" / rel
+        state = entry["state"]
+        if state == "restored":
+            continue
         if backup.exists() or backup.is_symlink():
-            if dest.is_symlink() or dest.is_file():
-                dest.unlink()
-            elif dest.is_dir():
-                shutil.rmtree(dest)
+            if entry.get("digest") and (dest.exists() or dest.is_symlink()):
+                if entry["action"] == "delete" or entry["digest"] != _digest_at(dest):
+                    raise ApplyError(f"file changed since apply: {rel}")
+            entry["state"] = "restoring"
+            _write_journal(staging_root, journal)
             dest.parent.mkdir(parents=True, exist_ok=True)
             os.replace(backup, dest)
-        elif entry.get("state") == "applied":
-            # A new file with no original: remove what commit placed.
+        elif state == "restoring":
+            # The rename completed but the progress write did not.
+            if not (dest.is_file() or dest.is_symlink()):
+                raise ApplyError(f"missing restored file: {rel}")
+        elif entry.get("original"):
+            if state != "pending":
+                raise ApplyError(f"missing original backup: {rel}")
+        elif entry["action"] != "delete" and (
+            state == "applied" or (
+                state == "installing" and not (staged.exists() or staged.is_symlink())
+            )
+        ):
             if dest.is_symlink() or dest.is_file():
+                if entry.get("digest") and entry["digest"] != _digest_at(dest):
+                    raise ApplyError(f"file changed since apply: {rel}")
                 dest.unlink()
-    for rel in reversed(journal.get("createdDirs") or []):
+        entry["state"] = "restored"
+        _write_journal(staging_root, journal)
+    for rel in reversed(journal.get("createdDirs", [])):
         try:
-            (target / str(rel)).rmdir()
-        except OSError:
+            (target / rel).rmdir()
+        except FileNotFoundError:
             pass
+    journal["phase"] = "rolled_back"
+    _write_journal(staging_root, journal)
 
 
 def recover_apply(target: Path, task_id: str | None = None) -> list[str]:
@@ -303,12 +341,11 @@ def recover_apply(target: Path, task_id: str | None = None) -> list[str]:
         if task_id is not None and staging_root.name != _safe_task_id(task_id):
             continue
         journal = _read_journal(staging_root)
-        if journal is None:
-            shutil.rmtree(staging_root, ignore_errors=True)
-            continue
-        if journal.get("phase") != "done":
+        if journal is None or not _valid_journal(staging_root, journal):
+            raise ApplyError(f"missing or invalid apply journal; preserved {staging_root}")
+        if journal["phase"] not in ("done", "rolled_back"):
             _rollback_staging(target, staging_root, journal)
-        shutil.rmtree(staging_root, ignore_errors=True)
+        shutil.rmtree(staging_root)
         recovered.append(str(journal.get("taskId") or staging_root.name))
     return recovered
 
@@ -322,9 +359,10 @@ def incomplete_apply_tasks(target: Path) -> list[str]:
     tasks: list[str] = []
     for staging_root in sorted(p for p in base.iterdir() if p.is_dir()):
         journal = _read_journal(staging_root)
-        if journal is not None and journal.get("phase") != "done":
-            tasks.append(str(journal.get("taskId") or staging_root.name))
+        if not _valid_journal(staging_root, journal) or (journal and journal["phase"] != "done"):
+            tasks.append(staging_root.name)
     return tasks
+
 
 def done_apply_journals(target: Path) -> list[tuple[str, Path]]:
     """(taskId, staging dir) for journals already in phase ``done``."""
@@ -335,9 +373,21 @@ def done_apply_journals(target: Path) -> list[tuple[str, Path]]:
     done: list[tuple[str, Path]] = []
     for staging_root in sorted(p for p in base.iterdir() if p.is_dir()):
         journal = _read_journal(staging_root)
-        if journal is not None and journal.get("phase") == "done":
+        if journal and _valid_journal(staging_root, journal) and journal["phase"] == "done":
             done.append((str(journal.get("taskId") or staging_root.name), staging_root))
     return done
+
+
+def _prepare_install(target: Path, dest: Path, entry: dict, root: Path, journal: dict) -> None:
+    missing = []
+    cursor = dest.parent
+    while cursor != target and not cursor.exists():
+        missing.append(cursor.relative_to(target).as_posix())
+        cursor = cursor.parent
+    journal["createdDirs"].extend(reversed(missing))
+    entry["state"] = "installing"
+    _write_journal(root, journal)
+    dest.parent.mkdir(parents=True, exist_ok=True)
 
 
 def apply_changes(
@@ -370,6 +420,9 @@ def apply_changes(
     _require_verdict(receipt, human_approval)
     entries = verify_worktree(worktree, receipt)
     _validate_dest_paths(target, entries)
+    staging_root = _staging_root_for(target, receipt.task_id)
+    if staging_root.exists() and not dry_run:
+        recover_apply(target, receipt.task_id)
     verify_target_conflicts(target, receipt)
 
     applied = [item.path for item in entries]
@@ -378,12 +431,7 @@ def apply_changes(
             print(f"{item.action} {item.path}")
         return applied
 
-    staging_root = _staging_root_for(target, receipt.task_id)
-    if staging_root.exists():
-        # A leftover from a crashed apply of this task: roll it back
-        # (or drop stale staging) before starting the new attempt.
-        recover_apply(target, receipt.task_id)
-    staging_root.mkdir(parents=True, exist_ok=True)
+    staging_root.mkdir(parents=True)
     staged_root = staging_root / "staged"
     backup_root = staging_root / "backup"
     staged_root.mkdir(exist_ok=True)
@@ -393,7 +441,11 @@ def apply_changes(
         "phase": "prepare",
         "createdDirs": [],
         "entries": [
-            {"path": item.path, "action": item.action, "state": "pending"}
+            {
+                "path": item.path, "action": item.action, "state": "pending",
+                "original": (target / item.path).exists() or (target / item.path).is_symlink(),
+                "digest": item.digest,
+            }
             for item in entries
         ],
     }
@@ -425,17 +477,7 @@ def apply_changes(
                 _write_journal(staging_root, journal)
                 continue
             dest = target / item.path
-            missing: list[str] = []
-            cursor = dest.parent
-            while cursor != target and not cursor.exists():
-                missing.append(str(cursor.relative_to(target)))
-                cursor = cursor.parent
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            if missing:
-                journal["createdDirs"] = sorted(
-                    {*journal["createdDirs"], *missing}, key=lambda p: p.count("/")
-                )
-                _write_journal(staging_root, journal)
+            _prepare_install(target, dest, entry, staging_root, journal)
             os.replace(staged_root / item.path, dest)
             entry["state"] = "applied"
             _write_journal(staging_root, journal)

@@ -199,6 +199,18 @@ async def _publish_assessed(js, task_id: str, payload: dict[str, Any]) -> None:
     await publish_event(js, event)
 
 
+def _validate(text: str, signals: RepoSignals) -> tuple[Any, dict[str, Any] | None, list[str]]:
+    try:
+        data = _extract_json_object(text)
+    except (ValueError, json.JSONDecodeError) as exc:
+        return None, None, [f"invalid_json: {exc}"]
+    cls, errors = parse_classification(data)
+    if errors or cls is None:
+        return cls, data if isinstance(data, dict) else None, errors
+    cross_errors = validate_classification(cls, signals)
+    return cls, data, list(cross_errors)
+
+
 async def run_triage(args: argparse.Namespace) -> int:
     load_dotenv()
     worktree = Path(args.worktree).resolve()
@@ -288,19 +300,8 @@ async def run_triage(args: argparse.Namespace) -> int:
             )
             return _collect(chunks)
 
-        def _validate(text: str) -> tuple[Any, dict[str, Any] | None, list[str]]:
-            try:
-                data = _extract_json_object(text)
-            except (ValueError, json.JSONDecodeError) as exc:
-                return None, None, [f"invalid_json: {exc}"]
-            cls, errors = parse_classification(data)
-            if errors or cls is None:
-                return cls, data if isinstance(data, dict) else None, errors
-            cross_errors = validate_classification(cls, signals)
-            return cls, data, list(cross_errors)
-
         text = await _ask_once(prompt)
-        cls, data, errors = _validate(text)
+        cls, data, errors = _validate(text, signals)
         retries_left = max(0, args.triage_retries)
         while errors and retries_left > 0:
             retries_left -= 1
@@ -312,7 +313,7 @@ async def run_triage(args: argparse.Namespace) -> int:
                 + ticket_block
             )
             retry_text = await _ask_once(correction)
-            retry_cls, retry_data, retry_errors = _validate(retry_text)
+            retry_cls, retry_data, retry_errors = _validate(retry_text, signals)
             if not retry_errors:
                 text, cls, data, errors = retry_text, retry_cls, retry_data, []
                 break

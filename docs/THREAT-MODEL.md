@@ -124,7 +124,12 @@ Apply copies a sealed worktree into `--repo`. It is not a git merge.
   without filesystem transactions), but it is crash-recoverable: a
   crash leaves a journal that `orchestrator.apply --recover <taskId>`
   rolls back to the pre-apply tree from the backups. Recovery is
-  idempotent; a second apply of the same task recovers leftovers first
+  restartable: installation intent and original existence are durable before
+  installation, and rollback records restore intent before consuming a backup.
+  A second apply of the same task recovers leftovers before conflict checks.
+  Missing or unreadable journals block recovery rather than discarding backups.
+  A `done` journal needs cleanup only. This assumes one writer per target and
+  a functioning filesystem; see [operating procedure](OPERATIONS.md).
 - `--dry-run` validates and prints actions without writing
 
 ## Review

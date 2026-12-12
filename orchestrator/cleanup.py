@@ -8,6 +8,8 @@ execute=True)`` or the CLI ``--execute`` flag is given. Safety rules:
   it settled. Active or unknown states are never touched.
 - Receipts under ``_meta/<task>/`` survive unless ``include_receipts``
   is set explicitly (they are needed for a later apply).
+- Sealed results without recorded apply retain their worktree and run
+  artifacts too; only --include-receipts opts into discarding them.
 - Finished apply journals (phase ``done``) are removed from the target
   repos recorded in settled registers; incomplete journals are left
   for ``orchestrator.apply --recover``.
@@ -24,6 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from orchestrator.apply import done_apply_journals
+from orchestrator.policy import is_valid_task_id
 from orchestrator.worktree import remove_worktree
 
 SETTLED_STATES = frozenset({"cancelled", "lost", "exited", "completed", "failed"})
@@ -43,12 +46,16 @@ def _registers(root: Path) -> dict[str, dict]:
     runs_dir = root / "_runs"
     if runs_dir.is_dir():
         for path in sorted(runs_dir.glob("*.json")):
+            if not is_valid_task_id(path.stem):
+                continue
+            # A damaged register is an unknown state, not a CLI-only task.
+            registers[path.stem] = {}
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, UnicodeDecodeError, json.JSONDecodeError):
                 continue
-            if isinstance(data, dict):
-                registers[str(data.get("taskId") or path.stem)] = data
+            if isinstance(data, dict) and data.get("taskId", path.stem) == path.stem:
+                registers[path.stem] = data
     return registers
 
 
@@ -73,6 +80,23 @@ def _is_old(path: Path, cutoff: float) -> bool:
         return False
 
 
+def _pending_apply(root: Path, task_id: str) -> bool:
+    """A receipt alone cannot supply the files for a later apply."""
+    meta = root / "_meta" / task_id
+    if not (meta / "receipt.json").exists():
+        return False
+    try:
+        state = json.loads((meta / "state.json").read_text(encoding="utf-8"))
+        receipt = json.loads((meta / "receipt.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True
+    if not isinstance(state, dict) or not isinstance(receipt, dict):
+        return True
+    return not state.get("applied") and (
+        state.get("review") in ("passed", "needs_human") or bool(receipt.get("files"))
+    )
+
+
 def find_cleanup_candidates(
     worktree_root: Path,
     older_than_days: float,
@@ -87,11 +111,10 @@ def find_cleanup_candidates(
     registers = _registers(root)
     candidates: list[CleanupCandidate] = []
 
-    settled = {
-        task_id
-        for task_id in list(registers) + [p.name for p in (root / "_meta").glob("*") if p.is_dir()]
-        if _settled(root, task_id, registers)
-    }
+    known = set(registers) | {p.name for p in (root / "_meta").glob("*") if p.is_dir()}
+    settled = {task for task in known if _settled(root, task, registers)}
+    if not include_receipts:
+        settled = {task for task in settled if not _pending_apply(root, task)}
     # _meta-only tasks (CLI runs): the glob above covers them; also
     # consider worktree dirs whose task has no register/meta as unsafe.
     for entry in sorted(root.iterdir()):
@@ -110,11 +133,14 @@ def find_cleanup_candidates(
     tickets_dir = root / "_tickets"
     if tickets_dir.is_dir():
         for path in sorted(tickets_dir.iterdir()):
-            owner = next(
-                (t for t in settled if path.name.startswith(f"{t}-") or path.stem == t),
-                None,
+            # Match the most specific known id *before* checking settlement:
+            # an active task-2 must not be mistaken for an older task.
+            owner = max(
+                (t for t in known if path.name.startswith(f"{t}-") or path.stem == t),
+                key=len,
+                default="",
             )
-            if owner is not None and _is_old(path, cutoff):
+            if owner in settled and _is_old(path, cutoff):
                 candidates.append(CleanupCandidate("ticket", path, owner))
 
     if include_receipts:
@@ -123,11 +149,10 @@ def find_cleanup_candidates(
             if meta.is_dir() and _is_old(meta, cutoff):
                 candidates.append(CleanupCandidate("meta", meta, task_id))
 
-    for task_id in sorted(settled):
-        register = registers.get(task_id) or {}
-        repo = str(register.get("repo") or "")
-        if not repo:
-            continue
+    repos = {
+        str(registers[t]["repo"]) for t in settled if registers.get(t, {}).get("repo")
+    }
+    for repo in sorted(repos):
         for done_task, staging in done_apply_journals(Path(repo)):
             if _is_old(staging, cutoff):
                 candidates.append(CleanupCandidate("apply-journal", staging, done_task))
@@ -173,7 +198,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--worktree-root",
         default=os.environ.get(
-            "FACTORY_WORKTREE_ROOT", str(Path(__file__).resolve().parents[1] / ".factory-worktrees")
+            "FACTORY_WORKTREE_ROOT",
+            str(Path(__file__).resolve().parents[1] / ".factory-worktrees"),
         ),
     )
     parser.add_argument("--older-than-days", type=float, default=30.0)

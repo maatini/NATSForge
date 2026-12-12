@@ -16,6 +16,7 @@ from typing import Any
 
 from events.schema import SUBJECTS
 from monitor.flow import format_bytes, format_count, shorten_path, shrink_in_text
+from monitor.projection import role_of
 
 ROLE_LABEL = {
     "researcher": "Researcher",
@@ -51,10 +52,6 @@ _OUTPUT_LABEL = {
 
 ModelTriple = tuple[str | None, str | None, str | None]
 _NO_MODEL: ModelTriple = (None, None, None)
-
-
-def _canon(role: str) -> str:
-    return "gate" if role == "verifier" else role
 
 
 def role_label_of(role: str | None) -> str:
@@ -194,7 +191,42 @@ def _file_changed_text(
     return " · ".join(bits)
 
 
-def derive_activity(  # noqa: C901 -- one-pass stream walk; branches are event types
+_ACTION_EVENTS = {
+    SUBJECTS["factory.tool.call"], SUBJECTS["factory.file.changed"],
+    SUBJECTS["factory.plan.published"], SUBJECTS["factory.research.published"],
+    SUBJECTS["factory.output.published"],
+}
+
+
+def _action_text(
+    event_type: str, payload: dict[str, Any], worktree: str | None, sidecar_dir: str | None
+) -> tuple[str, str]:
+    if event_type == SUBJECTS["factory.tool.call"]:
+        detail = str(payload.get("summary") or "")
+        text, _ = describe_tool(str(payload.get("tool") or "unknown"), detail,
+                                worktree=worktree, sidecar_dir=sidecar_dir)
+        return text, detail
+    path = str(payload.get("path") or "")
+    if event_type == SUBJECTS["factory.file.changed"]:
+        return _file_changed_text(payload, worktree=worktree, sidecar_dir=sidecar_dir), path
+    output = event_type == SUBJECTS["factory.output.published"]
+    if output:
+        kind = str(payload.get("kind") or "output")
+        bits = [f"{_OUTPUT_LABEL.get(kind, 'Output')} captured"]
+    else:
+        word = "Plan" if "plan" in event_type else "Research"
+        bits = [f"{word} published"]
+    chars = payload.get("chars")
+    if isinstance(chars, int):
+        bits.append(f"{format_count(chars)} chars")
+    if not output:
+        short = shorten_path(path, worktree=worktree, sidecar_dir=sidecar_dir)
+        if short:
+            bits.append(short)
+    return " · ".join(bits), path
+
+
+def derive_activity(
     events: list[dict[str, Any]],
     *,
     stage: str | None = None,
@@ -231,7 +263,7 @@ def derive_activity(  # noqa: C901 -- one-pass stream walk; branches are event t
         event_type = str(event.get("type") or "")
         payload = event.get("payload") or {}
         at = str(event["timestamp"]) if event.get("timestamp") else None
-        role = _canon(str(payload.get("role") or event.get("agentId") or ""))
+        role = role_of(event)
 
         if event_type == SUBJECTS["factory.agent.started"]:
             triple = triple_of(payload)
@@ -259,86 +291,14 @@ def derive_activity(  # noqa: C901 -- one-pass stream walk; branches are event t
                 event_type=event_type,
                 at=at,
             )
-        elif event_type == SUBJECTS["factory.tool.call"]:
+        elif event_type in _ACTION_EVENTS:
             triple = _snapshot(role, payload)
-            tool = str(payload.get("tool") or "unknown")
-            text, _extras = describe_tool(
-                tool,
-                str(payload.get("summary") or ""),
-                worktree=worktree,
-                sidecar_dir=sidecar_dir,
-            )
+            text, detail = _action_text(event_type, payload, worktree, sidecar_dir)
             candidate = Activity(
-                role=role,
-                action_text=text,
-                detail=str(payload.get("summary") or ""),
-                model=triple[0],
-                provider=triple[1],
-                effort=triple[2],
-                event_type=event_type,
-                at=at,
-                attempted=True,
-                model_changed=_consume_changed(role),
-            )
-        elif event_type == SUBJECTS["factory.file.changed"]:
-            triple = _snapshot(role, payload)
-            candidate = Activity(
-                role=role,
-                action_text=_file_changed_text(
-                    payload, worktree=worktree, sidecar_dir=sidecar_dir
-                ),
-                detail=str(payload.get("path") or ""),
-                model=triple[0],
-                provider=triple[1],
-                effort=triple[2],
-                event_type=event_type,
-                at=at,
-                model_changed=_consume_changed(role),
-            )
-        elif event_type in {
-            SUBJECTS["factory.plan.published"],
-            SUBJECTS["factory.research.published"],
-        }:
-            triple = _snapshot(role, payload)
-            word = "Plan" if "plan" in event_type else "Research"
-            bits = [f"{word} published"]
-            chars = payload.get("chars")
-            if isinstance(chars, int):
-                bits.append(f"{format_count(chars)} chars")
-            short = shorten_path(
-                str(payload.get("path") or ""),
-                worktree=worktree,
-                sidecar_dir=sidecar_dir,
-            )
-            if short:
-                bits.append(short)
-            candidate = Activity(
-                role=role,
-                action_text=" · ".join(bits),
-                detail=str(payload.get("path") or ""),
-                model=triple[0],
-                provider=triple[1],
-                effort=triple[2],
-                event_type=event_type,
-                at=at,
-                model_changed=_consume_changed(role),
-            )
-        elif event_type == SUBJECTS["factory.output.published"]:
-            triple = _snapshot(role, payload)
-            kind = str(payload.get("kind") or "output")
-            bits = [f"{_OUTPUT_LABEL.get(kind, 'Output')} captured"]
-            chars = payload.get("chars")
-            if isinstance(chars, int):
-                bits.append(f"{format_count(chars)} chars")
-            candidate = Activity(
-                role=role,
-                action_text=" · ".join(bits),
-                detail=str(payload.get("path") or ""),
-                model=triple[0],
-                provider=triple[1],
-                effort=triple[2],
-                event_type=event_type,
-                at=at,
+                role=role, action_text=text, detail=detail,
+                model=triple[0], provider=triple[1], effort=triple[2],
+                event_type=event_type, at=at,
+                attempted=event_type == SUBJECTS["factory.tool.call"],
                 model_changed=_consume_changed(role),
             )
         elif event_type == SUBJECTS["factory.repair.started"]:

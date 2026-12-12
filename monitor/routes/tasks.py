@@ -32,6 +32,21 @@ from monitor.deps import (
 from monitor.runs import RunRequestError
 
 
+def _index_page(
+    deps: AppDeps, request: Request, submitted: dict | None = None, error: str | None = None
+) -> HTMLResponse:
+    dashboard = dashboard_data(deps, request)
+    tasks = dashboard.get("tasks")
+    return deps.templates.TemplateResponse(
+        request,
+        "index.html",
+        ctx(deps, dashboard=dashboard, run_form=submitted, run_error=error,
+            examples=examples(deps), repair_ids=repair_ids(deps, tasks),
+            delete_ids=delete_ids(deps, tasks)),
+        status_code=400 if error is not None else 200,
+    )
+
+
 def build_tasks_router(deps: AppDeps) -> APIRouter:
     router = APIRouter()
     idx = deps.index
@@ -39,7 +54,6 @@ def build_tasks_router(deps: AppDeps) -> APIRouter:
     templates = deps.templates
     app = deps.app
     _ctx = partial(ctx, deps)
-    _examples = partial(examples, deps)
     _repair_ids = partial(repair_ids, deps)
     _can_delete = partial(can_delete, deps)
     _delete_ids = partial(delete_ids, deps)
@@ -57,19 +71,7 @@ def build_tasks_router(deps: AppDeps) -> APIRouter:
 
     @router.get("/", response_class=HTMLResponse)
     async def home(request: Request) -> HTMLResponse:
-        dashboard = _dashboard(request)
-        return templates.TemplateResponse(
-            request,
-            "index.html",
-            _ctx(
-                dashboard=dashboard,
-                run_form=None,
-                run_error=None,
-                examples=_examples(),
-                repair_ids=_repair_ids(dashboard.get("tasks")),
-                delete_ids=_delete_ids(dashboard.get("tasks")),
-            ),
-        )
+        return _index_page(deps, request)
 
     @router.post("/tasks")
     async def task_create(request: Request):
@@ -92,20 +94,7 @@ def build_tasks_router(deps: AppDeps) -> APIRouter:
                 new_repo_name=submitted["new_repo"],
             )
         except RunRequestError as exc:
-            dashboard = _dashboard(request)
-            return templates.TemplateResponse(
-                request,
-                "index.html",
-                _ctx(
-                    dashboard=dashboard,
-                    run_form=submitted,
-                    run_error=str(exc),
-                    examples=_examples(),
-                    repair_ids=_repair_ids(dashboard.get("tasks")),
-                    delete_ids=_delete_ids(dashboard.get("tasks")),
-                ),
-                status_code=400,
-            )
+            return _index_page(deps, request, submitted, str(exc))
         return RedirectResponse(url=f"/tasks/{handle.task_id}", status_code=303)
 
     @router.get("/partials/tasks", response_class=HTMLResponse)

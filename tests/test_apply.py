@@ -448,3 +448,191 @@ def test_cli_recover_rolls_back_incomplete_apply(tmp_path: Path, monkeypatch):
 
     assert main(["--recover", "task-1", "--repo", str(target)]) == 0
     assert _tree_snapshot(target) == original
+
+
+@pytest.mark.parametrize('point', ['new-file', 'symlink', 'directory', 'restore', 'backup'])
+def test_interruption_after_mutation_and_during_rollback(tmp_path, monkeypatch, point):
+    wt, baseline = _worktree_with_changes(tmp_path)
+    target = _target_with_baseline(tmp_path)
+    os.symlink('mod.txt', wt / 'z-link')
+    receipt = _receipt(wt, target, baseline)
+    original = _tree_snapshot(target)
+    real_replace = os.replace
+    real_mkdir = Path.mkdir
+    staging = target / '.factory-apply-staging' / receipt.task_id
+
+    def replace(src, dst):
+        real_replace(src, dst)
+        if dst == {
+            'backup': staging / 'backup/mod.txt',
+            'new-file': target / 'new/nested.txt',
+            'symlink': target / 'z-link',
+            'restore': target / 'new/nested.txt',
+        }.get(point):
+            raise OSError('interrupted apply')
+
+    def mkdir(path, *args, **kwargs):
+        real_mkdir(path, *args, **kwargs)
+        if point == 'directory' and path == target / 'new':
+            raise OSError('interrupted apply')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, 'replace', replace)
+        patch.setattr(Path, 'mkdir', mkdir)
+        with pytest.raises(ApplyError, match='interrupted apply'):
+            apply_changes(wt, target, receipt)
+    if point == 'restore':
+        def stop_after_restore(src, dst):
+            real_replace(src, dst)
+            if dst == target / 'mod.txt':
+                raise OSError('interrupted rollback')
+
+        with monkeypatch.context() as patch:
+            patch.setattr(os, 'replace', stop_after_restore)
+            with pytest.raises(OSError, match='interrupted rollback'):
+                recover_apply(target)
+    assert recover_apply(target) == [receipt.task_id]
+    assert recover_apply(target) == []
+    assert _tree_snapshot(target) == original
+    assert not (target / 'new').exists()
+    assert not (target / 'z-link').is_symlink()
+
+
+@pytest.mark.parametrize('contents', [None, '{', '{}', '[]'])
+def test_recovery_keeps_backups_for_unreadable_journal(tmp_path, contents):
+    staging = tmp_path / '.factory-apply-staging/task-1'
+    backup = staging / 'backup/file.txt'
+    backup.parent.mkdir(parents=True)
+    backup.write_text('original')
+    if contents is not None:
+        (staging / 'journal.json').write_text(contents)
+    with pytest.raises(ApplyError, match='journal'):
+        recover_apply(tmp_path)
+    assert backup.read_text() == 'original'
+    assert incomplete_apply_tasks(tmp_path) == ['task-1']
+
+
+def test_automatic_recovery_precedes_conflict_check_and_respects_dry_run(tmp_path, monkeypatch):
+    wt, base = _worktree_with_changes(tmp_path)
+    target = _target_with_baseline(tmp_path)
+    receipt = _receipt(wt, target, base)
+    real = os.replace
+
+    def stop_after_write(src, dst):
+        real(src, dst)
+        if dst == target / 'mod.txt':
+            raise OSError('stop')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, 'replace', stop_after_write)
+        with pytest.raises(ApplyError):
+            apply_changes(wt, target, receipt)
+    with pytest.raises(ApplyError):
+        apply_changes(wt, target, receipt, dry_run=True)
+    assert incomplete_apply_tasks(target) == [receipt.task_id]
+    apply_changes(wt, target, receipt)
+    assert incomplete_apply_tasks(target) == []
+    assert (target / 'mod.txt').read_text() == 'new\n'
+
+
+def test_recovery_preserves_edits_made_after_interruption(tmp_path, monkeypatch):
+    wt, base = _worktree_with_changes(tmp_path)
+    target = _target_with_baseline(tmp_path)
+    receipt = _receipt(wt, target, base)
+    real = os.replace
+
+    def stop_after_write(src, dst):
+        real(src, dst)
+        if dst == target / 'mod.txt':
+            raise OSError('stop')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, 'replace', stop_after_write)
+        with pytest.raises(ApplyError):
+            apply_changes(wt, target, receipt)
+    (target / 'mod.txt').write_text('operator edit')
+    with pytest.raises(ApplyError, match='changed since apply'):
+        recover_apply(target)
+    assert (target / 'mod.txt').read_text() == 'operator edit'
+    assert incomplete_apply_tasks(target) == [receipt.task_id]
+
+
+@pytest.mark.parametrize('bad_entry', [None, {}, {'path': 'a', 'action': 'write', 'state': 'unknown'}])
+def test_invalid_journal_entry_fails_without_discarding_staging(tmp_path, bad_entry):
+    staging = tmp_path / '.factory-apply-staging/task-1'
+    staging.mkdir(parents=True)
+    (staging / 'journal.json').write_text(json.dumps({
+        'taskId': 'task-1', 'phase': 'commit', 'entries': [bad_entry]
+    }))
+    assert main(['--repo', str(tmp_path), '--recover', 'task-1']) == 1
+    assert staging.exists()
+
+
+def test_cli_dry_run_uses_task_metadata_and_rejects_bad_receipts(tmp_path, capsys):
+    from orchestrator.apply import write_receipt
+
+    wt, base = _worktree_with_changes(tmp_path)
+    target = _target_with_baseline(tmp_path)
+    receipt = _receipt(wt, target, base)
+    path = tmp_path / '_meta' / receipt.task_id / 'receipt.json'
+    path.parent.mkdir(parents=True)
+    args = ['--repo', str(target), '--task-id', receipt.task_id, '--dry-run']
+    assert main(args) == 2
+    args += ['--worktree', str(wt)]
+    path.write_text('[]')
+    assert main(args) == 1
+    write_receipt(path, receipt)
+    assert main(args) == 0
+    assert 'dry-run 3' in capsys.readouterr().out
+    (wt / 'mod.txt').write_text('post-review edit')
+    assert main(args) == 1
+    assert 'mutated worktree' in capsys.readouterr().err
+    assert not (target / '.factory-apply-staging').exists()
+
+
+@pytest.mark.parametrize('missing', ['gate_event_id', 'review_event_id', 'changeset_hash'])
+def test_missing_verdict_fields_fail_before_staging(tmp_path, missing):
+    wt, base = _worktree_with_changes(tmp_path)
+    target = _target_with_baseline(tmp_path)
+    with pytest.raises(ApplyError, match='missing'):
+        apply_changes(wt, target, _receipt(wt, target, base, **{missing: ''}))
+    assert not (target / '.factory-apply-staging').exists()
+
+
+def test_missing_approval_id_and_directory_conflict(tmp_path):
+    from orchestrator.apply import HumanApproval
+
+    wt, base = _worktree_with_changes(tmp_path)
+    target = _target_with_baseline(tmp_path)
+    receipt = _receipt(wt, target, base, review_verdict='needs_human')
+    approval = HumanApproval('approved', '', receipt.changeset_hash, receipt.review_event_id)
+    with pytest.raises(ApplyError, match='no event id'):
+        apply_changes(wt, target, receipt, human_approval=approval)
+    (target / 'new/nested.txt').mkdir(parents=True)
+    with pytest.raises(ApplyError, match='not a file'):
+        apply_changes(wt, target, _receipt(wt, target, base))
+    with pytest.raises(ApplyError, match='worktree status'):
+        changed_files(tmp_path / 'absent')
+
+
+@pytest.mark.parametrize('state', ['applied', 'restoring'])
+def test_missing_original_never_silently_discards_journal(tmp_path, state):
+    staging = tmp_path / '.factory-apply-staging/task-1'
+    staging.mkdir(parents=True)
+    journal = {'taskId': 'task-1', 'phase': 'commit', 'entries': [
+        {'path': 'a', 'action': 'write', 'state': state, 'original': True}
+    ]}
+    (staging / 'journal.json').write_text(json.dumps(journal))
+    assert recover_apply(tmp_path, 'other') == []
+    with pytest.raises(ApplyError, match='missing'):
+        recover_apply(tmp_path)
+    assert incomplete_apply_tasks(tmp_path) == ['task-1']
+
+
+def test_repeated_recovery_after_directory_removal(tmp_path):
+    assert recover_apply(tmp_path) == []
+    staging = tmp_path / '.factory-apply-staging/task-1'
+    staging.mkdir(parents=True)
+    journal = {'taskId': 'task-1', 'phase': 'commit', 'entries': [], 'createdDirs': ['gone']}
+    (staging / 'journal.json').write_text(json.dumps(journal))
+    assert recover_apply(tmp_path) == ['task-1']

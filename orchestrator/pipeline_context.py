@@ -1,7 +1,6 @@
 """Shared attribute/method surface for the pipeline stage mixins.
 
-Stage modules (pipeline_setup, stages_*) hold the Pipeline methods
-verbatim; they inherit this base so cross-stage calls and the many
+Stage modules (pipeline_setup, stages_*) inherit this base so calls and
 self.* attributes type-check without importing the facade.
 """
 
@@ -13,45 +12,47 @@ from typing import Any
 from orchestrator.classification import Classification, RepoSignals
 from orchestrator.pipeline_state import PipelineState
 from orchestrator.pipeline_types import PipelinePaths, PipelineResult
+from orchestrator.strategies import Strategy
+from orchestrator.target_contract import TargetContract, TriageDecision
 
 
 class PipelineContextBase:
-    apply: Any
-    builder: Any
-    cleanup: Any
-    common: Any
-    contract: Any
-    env: Any
+    apply: bool
+    builder: str
+    cleanup: bool
+    common: list[str]
+    contract: TargetContract
+    env: dict[str, str]
     js: Any
-    max_repairs: Any
-    max_turns: Any
-    nats_url: Any
+    max_repairs: int
+    max_turns: int
+    nats_url: str
     nc: Any
-    operator_max_repairs: Any
-    operator_max_turns: Any
-    operator_timeout: Any
-    planner: Any
-    repair_of: Any
-    repair_reason: Any
-    repo: Any
-    research_mode: Any
-    researcher: Any
-    review_mode: Any
-    reviewer: Any
-    sidecar: Any
-    strategy: Any
-    strategy_hint: Any
-    strategy_id: Any
-    strategy_source: Any
-    task_id: Any
-    tester: Any
-    ticket: Any
-    timeout: Any
-    triage: Any
-    triage_agent: Any
-    verifier: Any
-    worktree: Any
-    worktree_root: Any
+    operator_max_repairs: int | None
+    operator_max_turns: int | None
+    operator_timeout: int | None
+    planner: str
+    repair_of: str | None
+    repair_reason: str | None
+    repo: Path
+    research_mode: str
+    researcher: str | None
+    review_mode: str
+    reviewer: str
+    sidecar: Path | None
+    strategy: Strategy
+    strategy_hint: str
+    strategy_id: str
+    strategy_source: str
+    task_id: str
+    tester: str
+    ticket: Path
+    timeout: int
+    triage: TriageDecision
+    triage_agent: str
+    verifier: str
+    worktree: Path | None
+    worktree_root: Path
     state: PipelineState
     paths: PipelinePaths | None
 
@@ -90,7 +91,7 @@ class PipelineContextBase:
     ) -> None:
         raise NotImplementedError
 
-    def _load_contract_for_triage(self):
+    def _load_contract_for_triage(self) -> TargetContract:
         raise NotImplementedError
 
     async def _triage_stage(self) -> bool:

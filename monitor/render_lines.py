@@ -22,6 +22,7 @@ from monitor.flow import (
     format_count,
     shorten_path,
 )
+from monitor.projection import role_of as _role_of  # noqa: F401 (compatibility)
 
 
 @dataclass(frozen=True)
@@ -36,12 +37,6 @@ class EventLine:
 def role_label(role: str | None) -> str:
     raw = str(role or "")
     return _ROLE_LABEL.get(raw, raw.capitalize() or "Unknown")
-
-
-def _role_of(event: dict[str, Any]) -> str:
-    payload = event.get("payload") or {}
-    role = str(payload.get("role") or event.get("agentId") or "")
-    return "gate" if role == "verifier" else role
 
 
 def _status_tone(status: str) -> str:

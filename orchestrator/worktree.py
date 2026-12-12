@@ -126,10 +126,14 @@ def remove_worktree(repo: Path, worktree: Path, task_id: str) -> None:
     sources_root = worktree.parent / SOURCE_COPY_DIR
     if sources_root.is_dir() and not any(sources_root.iterdir()):
         sources_root.rmdir()
-    meta = worktree.parent / META_DIR / task_id
+
+
+def remove_task_metadata(worktree_root: Path, task_id: str) -> None:
+    """Explicit discard, separate from removing the git resources."""
+    meta = meta_dir(worktree_root, task_id)
     if meta.exists():
         shutil.rmtree(meta, ignore_errors=True)
-    meta_root = worktree.parent / META_DIR
+    meta_root = meta.parent
     if meta_root.is_dir() and not any(meta_root.iterdir()):
         meta_root.rmdir()
 

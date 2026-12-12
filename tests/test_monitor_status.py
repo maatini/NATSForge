@@ -263,3 +263,31 @@ def test_manual_repair_seed_does_not_count_as_in_run_repair():
     summary = summarize(TID, events)
     assert summary.repairs == 0
     assert summary.stage == "planner"
+
+
+def test_unavailable_review_has_same_terminal_state_on_all_surfaces():
+    from monitor.flow import build_flow
+
+    events = [
+        make_event(TID, AGENT_VERIFIER, 'factory.gate.passed', {}),
+        make_event(TID, AGENT_REVIEWER, 'factory.agent.started', {'role': 'reviewer'}),
+        make_event(TID, AGENT_REVIEWER, 'factory.review.unavailable', {'reason': 'timeout'}),
+    ]
+    summary = summarize(TID, events)
+    flow = build_flow(events)
+    assert summary.review == flow.outcome.review == 'unavailable'
+    assert summary.merge_allowed == flow.outcome.merge_allowed is False
+    assert flow.runs[-1].status == 'unavailable'
+    assert summary.stage != 'reviewer'
+
+
+def test_completion_alone_does_not_invent_passed_verdicts():
+    from monitor.flow import build_flow
+
+    events = [make_event(TID, AGENT_ORCHESTRATOR, 'factory.task.completed',
+                         {'gate': 'passed', 'review': 'passed'})]
+    summary = summarize(TID, events)
+    flow = build_flow(events)
+    assert summary.merge_allowed == flow.outcome.merge_allowed is False
+    assert summary.gate == flow.outcome.gate
+    assert summary.review == flow.outcome.review

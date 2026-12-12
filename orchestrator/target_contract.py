@@ -425,6 +425,13 @@ def is_green(exit_code: int, green_exit_codes: Sequence[int]) -> bool:
     return exit_code in green_exit_codes
 
 
+def gate_is_green(command: Sequence[str], exit_code: int, green_exit_codes: Sequence[int]) -> bool:
+    """The gate and refactor baseline require collected tests, unlike tester RED."""
+    if exit_code == 5 and any("pytest" in part for part in command):
+        return False
+    return is_green(exit_code, green_exit_codes)
+
+
 def write_allowed(rel_posix: str, write_roots: Sequence[str]) -> bool:
     if "." in write_roots:
         return True

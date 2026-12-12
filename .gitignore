@@ -14,6 +14,7 @@ dist/
 build/
 .DS_Store
 .coverage
+/coverage.json
 .commandcode/
 ember-analyse.md
 ember-verifikation-und-plan.md
