@@ -20,13 +20,13 @@ from dotenv import load_dotenv
 from agents.harness import (
     FENCE_CAPS,
     agent_effort,
-    agent_fallback_model,
     agent_model,
     agent_provider_name,
     agent_sdk_env,
     fenced_block,
     make_hooks,
     prompt_hash,
+    run_query_with_fallback,
     tester_write_policy,
 )
 from events.schema import AGENT_TESTER, SUBJECTS, make_event
@@ -188,13 +188,13 @@ async def run_tester(args: argparse.Namespace) -> int:
             disallowed_tools=["WebSearch", "WebFetch"],
             hooks=make_hooks(js, task_id, AGENT_TESTER, worktree=worktree, policy=policy),
             model=model,
-            fallback_model=agent_fallback_model("tester"),
             effort=effort,
             env=agent_sdk_env("tester"),
             setting_sources=[],
         )
-        async for _message in query(prompt=prompt, options=options):
-            pass
+        await run_query_with_fallback(
+            query, prompt=prompt, options=options, role="tester",
+        )
         await publish_event(
             js,
             make_event(

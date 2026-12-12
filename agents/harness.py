@@ -17,6 +17,8 @@ can still slip through until P2 container isolation exists.
 
 from __future__ import annotations
 
+import asyncio
+import copy
 import hashlib
 import os
 import re
@@ -28,6 +30,7 @@ from events.schema import SUBJECTS, make_event, summarize_tool_input
 from orchestrator.models import (  # noqa: F401  (re-exported for agents)
     agent_effort,
     agent_fallback_model,
+    agent_fallback_session,
     agent_model,
     agent_provider_name,
     agent_sdk_env,
@@ -388,6 +391,110 @@ DEFAULT_MAX_TURNS: dict[str, int] = {
 def role_max_turns(role: str, operator_max_turns: int) -> int:
     """Turn budget for one stage: max(operator value, role floor)."""
     return max(operator_max_turns, DEFAULT_MAX_TURNS.get(role, 0))
+
+
+# --- cross-provider session fallback -----------------------------------
+# One SDK session is bound to one provider endpoint + key (options.env);
+# the SDK's fallback_model only swaps the model name inside that session,
+# so it cannot fall back to another provider. Genuine two-provider
+# fallback therefore replays the whole prompt in a *fresh* session built
+# from the role's fallback binding (agent_fallback_session). The retry
+# is deliberately narrow: exactly once, and only on provider/model
+# errors -- validation, policy and programming errors surface as-is.
+# Evidence from the failed attempt (tool/file events already published
+# via hooks) stays in the stream; the replayed session is a second,
+# complete attempt whose outcome governs.
+
+_API_ERROR_RE = re.compile(r"API Error:?\s*(\d{3})", re.IGNORECASE)
+_RETRYABLE_STATUS = frozenset(
+    {401, 403, 404, 408, 409, 425, 429, 500, 502, 503, 504, 529}
+)
+_PROVIDER_PHRASES = (
+    "not a valid model",
+    "invalid model",
+    "model not found",
+    "unknown model",
+    "rate limit",
+    "too many requests",
+    "overloaded",
+    "service unavailable",
+)
+
+
+def _provider_error_status(exc: BaseException) -> int | None:
+    data = getattr(exc, "data", None)
+    if isinstance(data, dict):
+        for key in ("api_error_status", "status", "status_code", "code"):
+            value = data.get(key)
+            if isinstance(value, int) and 100 <= value <= 999:
+                return value
+    match = _API_ERROR_RE.search(str(exc))
+    return int(match.group(1)) if match else None
+
+
+def is_provider_error(exc: BaseException) -> bool:
+    """True when ``exc`` looks like a provider/model failure worth one
+    retry on the fallback session (auth, missing/invalid model,
+    rate-limit, overload, upstream 5xx)."""
+    if isinstance(exc, asyncio.CancelledError):
+        return False
+    text = str(exc).lower()
+    status = _provider_error_status(exc)
+    if status in _RETRYABLE_STATUS:
+        return True
+    if status == 400 and "model" in text:
+        return True
+    return any(phrase in text for phrase in _PROVIDER_PHRASES)
+
+
+def fallback_options(options: Any, role: str) -> Any | None:
+    """Copy of ``options`` retargeted at the role's fallback session
+    (fallback model + fallback provider env, in-session SDK fallback
+    disabled), or ``None`` when the role declares no fallback."""
+    session = agent_fallback_session(role)
+    if session is None:
+        return None
+    model, env = session
+    fb = copy.copy(options)
+    fb.model = model
+    fb.env = dict(env)
+    fb.fallback_model = None
+    return fb
+
+
+async def run_query_with_fallback(
+    query_fn: Any,
+    *,
+    prompt: Any,
+    options: Any,
+    role: str,
+    on_message: Callable[[Any], None] | None = None,
+    reset: Callable[[], None] | None = None,
+) -> None:
+    """Run one SDK query; on a provider/model error, replay the whole
+    prompt once in a fresh fallback session (other provider/env).
+
+    ``on_message`` receives every streamed message; ``reset`` (when
+    given) discards state collected from the failed attempt before the
+    replay, so partial output is never spliced into the retry.
+    """
+    attempts = [options]
+    fb = fallback_options(options, role)
+    if fb is not None:
+        attempts.append(fb)
+    for index, attempt in enumerate(attempts):
+        try:
+            async for message in query_fn(prompt=prompt, options=attempt):
+                if on_message is not None:
+                    on_message(message)
+            return
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            if index == len(attempts) - 1 or not is_provider_error(exc):
+                raise
+            if reset is not None:
+                reset()
 
 
 def make_hooks(

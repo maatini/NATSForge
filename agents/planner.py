@@ -20,7 +20,6 @@ from agents.harness import (
     DEFAULT_MAX_TURNS,
     FENCE_CAPS,
     agent_effort,
-    agent_fallback_model,
     agent_model,
     agent_provider_name,
     agent_sdk_env,
@@ -28,6 +27,7 @@ from agents.harness import (
     make_hooks,
     prompt_hash,
     read_only_policy,
+    run_query_with_fallback,
 )
 from agents.plan_schema import format_plan_schema_reason, validate_plan
 from events.schema import AGENT_PLANNER, SUBJECTS, make_event
@@ -180,20 +180,23 @@ async def run_planner(args: argparse.Namespace) -> int:
                 js, task_id, AGENT_PLANNER, policy=read_only_policy(worktree)
             ),
             model=model,
-            fallback_model=agent_fallback_model("planner"),
             effort=effort,
             env=agent_sdk_env("planner"),
             setting_sources=[],
         )
         async def _ask_once(current_prompt: str) -> str:
             chunks: list[str] = []
-            async for message in query(prompt=current_prompt, options=options):
+            def _on_message(message):
                 if isinstance(message, AssistantMessage):
                     for block in message.content:
                         if isinstance(block, TextBlock):
                             chunks.append(block.text)
                 elif isinstance(message, ResultMessage) and message.result:
                     chunks.append(str(message.result))
+            await run_query_with_fallback(
+                query, prompt=current_prompt, options=options, role="planner",
+                on_message=_on_message, reset=chunks.clear,
+            )
             return _collect_text(chunks) or f"# Plan\n\n{ticket_text}"
 
         text = await _ask_once(prompt)

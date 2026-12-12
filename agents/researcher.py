@@ -18,7 +18,6 @@ from agents.harness import (
     DEFAULT_MAX_TURNS,
     FENCE_CAPS,
     agent_effort,
-    agent_fallback_model,
     agent_model,
     agent_provider_name,
     agent_sdk_env,
@@ -27,6 +26,7 @@ from agents.harness import (
     make_hooks,
     prompt_hash,
     read_only_policy,
+    run_query_with_fallback,
 )
 from events.schema import AGENT_RESEARCHER, SUBJECTS, make_event
 from orchestrator.logsetup import configure_logging
@@ -118,19 +118,22 @@ async def run_researcher(args: argparse.Namespace) -> int:
             disallowed_tools=["Bash", "Write", "Edit", "NotebookEdit"],
             hooks=make_hooks(js, task_id, AGENT_RESEARCHER, policy=policy),
             model=model,
-            fallback_model=agent_fallback_model("researcher"),
             effort=agent_effort("researcher"),
             env=agent_sdk_env("researcher"),
             setting_sources=[],
         )
         chunks: list[str] = []
-        async for message in query(prompt=user_prompt, options=options):
+        def _on_message(message):
             if isinstance(message, AssistantMessage):
                 for block in message.content:
                     if isinstance(block, TextBlock):
                         chunks.append(block.text)
             elif isinstance(message, ResultMessage) and message.result:
                 chunks.append(str(message.result))
+        await run_query_with_fallback(
+            query, prompt=user_prompt, options=options, role="researcher",
+            on_message=_on_message, reset=chunks.clear,
+        )
         raw = "\n".join(part for part in chunks if part).strip()
         if raw:
             text = clip_head_tail(raw, 8000)

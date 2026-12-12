@@ -22,7 +22,6 @@ from dotenv import load_dotenv
 from agents.harness import (
     DEFAULT_MAX_TURNS,
     agent_effort,
-    agent_fallback_model,
     agent_model,
     agent_provider_name,
     agent_sdk_env,
@@ -31,6 +30,7 @@ from agents.harness import (
     prompt_hash,
     read_only_policy,
     role_has_key,
+    run_query_with_fallback,
 )
 from events.schema import AGENT_REVIEWER, SUBJECTS, make_event
 from orchestrator.changeset import changeset_hash, snapshot_changes
@@ -236,19 +236,22 @@ async def _ask_review(
         ],
         hooks=make_hooks(js, task_id, AGENT_REVIEWER, policy=policy),
         model=agent_model("reviewer"),
-        fallback_model=agent_fallback_model("reviewer"),
         effort=effort or agent_effort("reviewer"),
         env=agent_sdk_env("reviewer"),
         setting_sources=[],
     )
     chunks: list[str] = []
-    async for message in query(prompt=prompt, options=options):
+    def _on_message(message):
         if isinstance(message, AssistantMessage):
             for block in message.content:
                 if isinstance(block, TextBlock):
                     chunks.append(block.text)
         elif isinstance(message, ResultMessage) and message.result:
             chunks.append(str(message.result))
+    await run_query_with_fallback(
+        query, prompt=prompt, options=options, role="reviewer",
+        on_message=_on_message, reset=chunks.clear,
+    )
     transcript = "\n".join(chunks)
     return parse_review_json(transcript), transcript
 

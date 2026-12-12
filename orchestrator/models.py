@@ -2,8 +2,9 @@
 
 The file declares named *providers* (base URL + which environment
 variable holds the key) and binds each agent role to one provider plus
-a model id, with an optional ``fallback`` model on the same provider,
-an optional ``fallback_provider``, and an optional ``effort`` level
+a model id, with an optional ``fallback_model`` plus an optional
+``fallback_provider`` (a fresh SDK session on provider failure, see
+:func:`agent_fallback_session`), and an optional ``effort`` level
 (``low`` | ``medium`` | ``high`` | ``xhigh`` | ``max``, passed to the
 SDK as ``ClaudeAgentOptions.effort``). Keys never live in the TOML
 file: a provider names the env var that carries its key
@@ -248,6 +249,16 @@ def _provider_env(provider: Provider) -> dict[str, str]:
     return env
 
 
+def _provider_session_env(provider: Provider) -> dict[str, str]:
+    """SDK env that routes a session to ``provider`` (see agent_sdk_env)."""
+    env = _provider_env(provider)
+    if provider.base_url is None and "ANTHROPIC_BASE_URL" in os.environ:
+        env["ANTHROPIC_BASE_URL"] = ""
+    if provider.api_key_env is None and "ANTHROPIC_API_KEY" in os.environ:
+        env["ANTHROPIC_API_KEY"] = ""
+    return env
+
+
 def agent_sdk_env(role: str) -> dict[str, str]:
     """Extra ``ClaudeAgentOptions.env`` for one role's SDK subprocess.
 
@@ -265,13 +276,38 @@ def agent_sdk_env(role: str) -> dict[str, str]:
         return {}
     if os.environ.get(f"FACTORY_MODEL_{role.upper()}"):
         return {}
-    provider = config.providers[binding.provider]
-    env = _provider_env(provider)
-    if provider.base_url is None and "ANTHROPIC_BASE_URL" in os.environ:
-        env["ANTHROPIC_BASE_URL"] = ""
-    if provider.api_key_env is None and "ANTHROPIC_API_KEY" in os.environ:
-        env["ANTHROPIC_API_KEY"] = ""
-    return env
+    return _provider_session_env(config.providers[binding.provider])
+
+
+def agent_fallback_session(role: str) -> tuple[str, dict[str, str]] | None:
+    """(fallback model, SDK env) for a *fresh* fallback session, if any.
+
+    The SDK's own ``fallback_model`` only swaps the model name inside
+    the running session -- the session keeps talking to the primary
+    provider's endpoint, so a model id that only exists on another
+    provider fails there with "not a valid model ID". A real
+    cross-provider fallback therefore needs a new session whose env
+    points at the fallback provider; the harness builds exactly that
+    from this binding when the primary session dies with a provider
+    error. Without ``fallback_provider`` the fallback runs on the
+    primary provider's env with ``fallback_model``. A
+    ``FACTORY_MODEL_<ROLE>`` override disables the fallback, matching
+    :func:`agent_fallback_model`.
+    """
+    config = _load_or_none()
+    if config is None:
+        return None
+    binding = config.roles.get(role)
+    if binding is None or not binding.fallback_model:
+        return None
+    if os.environ.get(f"FACTORY_MODEL_{role.upper()}"):
+        return None
+    if binding.fallback_provider:
+        provider = config.providers.get(binding.fallback_provider)
+        if provider is None:
+            return None
+        return binding.fallback_model, _provider_session_env(provider)
+    return binding.fallback_model, agent_sdk_env(role)
 
 
 def role_has_key(role: str) -> bool:

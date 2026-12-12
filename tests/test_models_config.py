@@ -10,6 +10,7 @@ from orchestrator.models import (
     ModelConfigError,
     agent_effort,
     agent_fallback_model,
+    agent_fallback_session,
     agent_model,
     agent_provider_name,
     agent_sdk_env,
@@ -242,3 +243,55 @@ def test_invalid_effort_values_fail_loudly(
     monkeypatch.setenv("FACTORY_EFFORT", "brutal")
     with pytest.raises(ModelConfigError, match="FACTORY_EFFORT"):
         agent_effort("builder")
+
+
+def test_fallback_session_cross_provider_uses_fallback_provider_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    # The SDK fallback_model only changes the model name inside one
+    # session against the primary endpoint. A cross-provider fallback
+    # therefore needs a *new* session whose env points at the fallback
+    # provider (base URL + its key) -- that is what this binding returns.
+    _use(monkeypatch, _write(tmp_path, OPENROUTER_TOML))
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-deepseek")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    assert agent_fallback_session("builder") == (
+        "deepseek-flash",
+        {
+            "ANTHROPIC_BASE_URL": "https://api.deepseek.com/anthropic",
+            "ANTHROPIC_API_KEY": "sk-deepseek",
+        },
+    )
+    # Reviewer declares no fallback model at all.
+    assert agent_fallback_session("reviewer") is None
+
+
+def test_fallback_session_same_provider_keeps_primary_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    _use(
+        monkeypatch,
+        _write(
+            tmp_path,
+            OPENROUTER_TOML
+            + "\n[roles.tester]\nprovider = \"openrouter\"\n"
+            + 'model = "meta/muse-ember-1.1:free"\n'
+            + 'fallback_model = "deepseek/deepseek-v4.1-flash"\n',
+        ),
+    )
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    assert agent_fallback_session("tester") == (
+        "deepseek/deepseek-v4.1-flash",
+        {
+            "ANTHROPIC_BASE_URL": "https://openrouter.ai/api",
+            "ANTHROPIC_API_KEY": "sk-or-test",
+        },
+    )
+
+
+def test_fallback_session_disabled_by_role_env_override(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    _use(monkeypatch, _write(tmp_path, OPENROUTER_TOML))
+    monkeypatch.setenv("FACTORY_MODEL_BUILDER", "override-model")
+    assert agent_fallback_session("builder") is None

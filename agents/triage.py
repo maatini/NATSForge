@@ -27,7 +27,6 @@ from agents.harness import (
     DEFAULT_MAX_TURNS,
     FENCE_CAPS,
     agent_effort,
-    agent_fallback_model,
     agent_model,
     agent_provider_name,
     agent_sdk_env,
@@ -35,6 +34,7 @@ from agents.harness import (
     make_hooks,
     prompt_hash,
     read_only_policy,
+    run_query_with_fallback,
 )
 from events.schema import SUBJECTS, make_event
 from orchestrator.classification import (
@@ -160,16 +160,25 @@ _FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
 
 
 def _extract_json_object(text: str) -> Any:
-    """First JSON object in the reply; markdown fences stripped if present."""
+    """First JSON object in the reply; markdown fences stripped if present.
+
+    Parses exactly one object via ``raw_decode`` from the first "{".
+    Slicing up to the last "}" instead breaks when the reply carries
+    trailing commentary (or a second object) containing braces:
+    ``json.loads`` then fails with "Extra data" even though the first
+    object was complete and valid. Anything after the first object is
+    ignored here; the classification itself is still validated
+    strictly by the caller, so this stays fail-closed.
+    """
     candidate = text.strip()
     fenced = _FENCE_RE.search(candidate)
     if fenced:
         candidate = fenced.group(1).strip()
     start = candidate.find("{")
-    end = candidate.rfind("}")
-    if start < 0 or end < start:
+    if start < 0:
         raise ValueError("no JSON object found in triage reply")
-    return json.loads(candidate[start : end + 1])
+    obj, _end = json.JSONDecoder().raw_decode(candidate[start:])
+    return obj
 
 
 def _field(data: Any, key: str) -> Any:
@@ -256,7 +265,6 @@ async def run_triage(args: argparse.Namespace) -> int:
                 js, task_id, "triage", policy=read_only_policy(worktree)
             ),
             model=model,
-            fallback_model=agent_fallback_model("triage"),
             effort=effort,
             env=agent_sdk_env("triage"),
             setting_sources=[],
@@ -267,13 +275,17 @@ async def run_triage(args: argparse.Namespace) -> int:
 
         async def _ask_once(current_prompt: str) -> str:
             chunks: list[str] = []
-            async for message in query(prompt=current_prompt, options=options):
+            def _on_message(message):
                 if isinstance(message, AssistantMessage):
                     for block in message.content:
                         if isinstance(block, TextBlock):
                             chunks.append(block.text)
                 elif isinstance(message, ResultMessage) and message.result:
                     chunks.append(str(message.result))
+            await run_query_with_fallback(
+                query, prompt=current_prompt, options=options, role="triage",
+                on_message=_on_message, reset=chunks.clear,
+            )
             return _collect(chunks)
 
         def _validate(text: str) -> tuple[Any, dict[str, Any] | None, list[str]]:

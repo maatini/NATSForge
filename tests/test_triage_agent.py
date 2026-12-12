@@ -175,3 +175,87 @@ async def test_run_triage_cross_field_invalid_fails_closed(tmp_path, monkeypatch
     args = _args(tmp_path, retries=0)
     assert await triage_agent.run_triage(args) == 1
     assert not Path(args.output).exists()
+
+
+def test_extract_json_object_takes_first_object_before_trailing_text():
+    # Regression (task 2a6674de): the model returned a complete JSON
+    # object followed by trailing commentary containing braces; taking
+    # the slice up to the *last* "}" made json.loads fail with
+    # "Extra data" and the whole triage run aborted.
+    payload = _valid_payload()
+    text = json.dumps(payload, indent=2) + "\nNote: this classification uses {curly} braces."
+    assert triage_agent._extract_json_object(text) == payload
+
+
+def test_extract_json_object_ignores_second_object():
+    payload = _valid_payload()
+    text = json.dumps(payload) + "\n" + json.dumps({"extra": 1})
+    assert triage_agent._extract_json_object(text) == payload
+
+
+def test_extract_json_object_from_fence_with_trailing_text():
+    payload = _valid_payload()
+    text = "```json\n" + json.dumps(payload) + "\n```\nTrailing } text"
+    assert triage_agent._extract_json_object(text) == payload
+
+
+def test_extract_json_object_without_braces_raises():
+    try:
+        triage_agent._extract_json_object("no object here")
+    except ValueError as exc:
+        assert "no JSON object" in str(exc)
+    else:  # pragma: no cover - failure path
+        raise AssertionError("expected ValueError")
+
+
+async def test_run_triage_reply_with_trailing_text_is_accepted(
+    tmp_path, monkeypatch
+):
+    reply = json.dumps(_valid_payload(), indent=2) + "\nDone }"
+    _published, calls, _nc = _install(monkeypatch, [reply])
+    args = _args(tmp_path, retries=0)
+    assert await triage_agent.run_triage(args) == 0
+    assert len(calls) == 1
+    assert Path(args.output).exists()
+
+
+async def test_run_triage_provider_error_retries_on_fallback_session(
+    tmp_path, monkeypatch
+):
+    # Primary provider dies with a 429; the harness must replay the
+    # prompt once on the fallback session (other provider/env) instead
+    # of aborting the whole run.
+    _install(monkeypatch, [json.dumps(_valid_payload())])
+    session_env = {
+        "ANTHROPIC_BASE_URL": "https://api.deepseek.com/anthropic",
+        "ANTHROPIC_API_KEY": "sk-deepseek",
+    }
+    monkeypatch.setattr(
+        "agents.harness.agent_fallback_session",
+        lambda role: ("deepseek-flash", session_env),
+    )
+    module = sys.modules["claude_agent_sdk"]
+    calls: list = []
+
+    async def flaky_query(prompt=None, options=None):
+        calls.append(options)
+        if len(calls) == 1:
+            raise RuntimeError("API Error: 429 rate limited")
+            yield  # pragma: no cover - async generator
+        yield _AssistantMessage([_TextBlock(json.dumps(_valid_payload()))])
+        yield _ResultMessage(None)
+
+    module.query = flaky_query
+    args = _args(tmp_path, retries=0)
+    assert await triage_agent.run_triage(args) == 0
+
+    def _opt(options, name):
+        if hasattr(options, name):
+            return getattr(options, name)
+        return (getattr(options, "kwargs", {}) or {}).get(name)
+
+    assert _opt(calls[1], "model") == "deepseek-flash"
+    assert _opt(calls[1], "env") == session_env
+    assert Path(args.output).exists()
+    # No in-session SDK fallback on the primary attempt any more.
+    assert _opt(calls[0], "fallback_model") is None

@@ -20,7 +20,6 @@ from dotenv import load_dotenv
 from agents.harness import (
     FENCE_CAPS,
     agent_effort,
-    agent_fallback_model,
     agent_model,
     agent_provider_name,
     agent_sdk_env,
@@ -30,6 +29,7 @@ from agents.harness import (
     fenced_block,
     make_hooks,
     prompt_hash,
+    run_query_with_fallback,
 )
 from events.schema import AGENT_BUILDER, SUBJECTS, make_event
 from orchestrator.logsetup import configure_logging
@@ -186,15 +186,15 @@ async def run_builder(args: argparse.Namespace) -> int:
             disallowed_tools=["WebSearch", "WebFetch"],
             hooks=make_hooks(js, task_id, AGENT_BUILDER, worktree=worktree, policy=policy),
             model=model,
-            fallback_model=agent_fallback_model("builder"),
             effort=effort,
             env=agent_sdk_env("builder"),
             setting_sources=[],
         )
-        async for _message in query(prompt=prompt, options=options):
-            # Hooks already published tool/file evidence. The message
-            # stream itself is builder context and must not leak out.
-            pass
+        # Hooks already published tool/file evidence; the replayed
+        # fallback session (if any) publishes its own attempt's events.
+        await run_query_with_fallback(
+            query, prompt=prompt, options=options, role="builder",
+        )
         await publish_event(
             js,
             make_event(

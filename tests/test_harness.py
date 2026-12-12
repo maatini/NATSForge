@@ -8,10 +8,13 @@ import pytest
 from agents.harness import (
     WRITE_TOOLS,
     builder_write_policy,
+    fallback_options,
     file_change_payload,
+    is_provider_error,
     make_hooks,
     make_pre_tool_hook,
     read_only_policy,
+    run_query_with_fallback,
 )
 from agents.harness import (
     tester_write_policy as make_tester_policy,
@@ -270,3 +273,119 @@ def test_make_hooks_pre_and_post(tmp_path: Path):
 
 def test_write_tools_constant():
     assert {"Write", "Edit", "NotebookEdit"} == WRITE_TOOLS
+
+
+# --- cross-provider session fallback (run_query_with_fallback) ---
+
+
+class _Opts:
+    def __init__(self, model=None, env=None, fallback_model=None):
+        self.model = model
+        self.env = env or {}
+        self.fallback_model = fallback_model
+
+
+def _install_fallback(monkeypatch, session):
+    monkeypatch.setattr(
+        "agents.harness.agent_fallback_session", lambda role: session
+    )
+
+
+async def test_run_query_retries_once_on_provider_error_with_fallback_session(
+    monkeypatch,
+):
+    _install_fallback(
+        monkeypatch,
+        ("fb-model", {"ANTHROPIC_BASE_URL": "https://fb.example", "ANTHROPIC_API_KEY": "k"}),
+    )
+    seen_models: list[str | None] = []
+    seen_envs: list[dict] = []
+
+    async def fake_query(prompt=None, options=None):
+        seen_models.append(options.model)
+        seen_envs.append(dict(options.env))
+        if len(seen_models) == 1:
+            yield "partial"
+            raise RuntimeError(
+                "Claude Code returned an error result: API Error: 429 rate limited"
+            )
+        yield "ok"
+
+    collected: list[str] = []
+    await run_query_with_fallback(
+        fake_query,
+        prompt="p",
+        options=_Opts(model="primary"),
+        role="tester",
+        on_message=collected.append,
+        reset=collected.clear,
+    )
+    assert seen_models == ["primary", "fb-model"]
+    assert seen_envs[1]["ANTHROPIC_BASE_URL"] == "https://fb.example"
+    # The failed attempt's partial output was discarded via reset.
+    assert collected == ["ok"]
+
+
+async def test_run_query_does_not_retry_non_provider_errors(monkeypatch):
+    _install_fallback(monkeypatch, ("fb-model", {}))
+    calls = 0
+
+    async def fake_query(prompt=None, options=None):
+        nonlocal calls
+        calls += 1
+        raise ValueError("plan invalid: missing section")
+        yield  # pragma: no cover - makes this an async generator
+
+    with pytest.raises(ValueError, match="plan invalid"):
+        await run_query_with_fallback(
+            fake_query, prompt="p", options=_Opts(model="primary"), role="tester"
+        )
+    assert calls == 1
+
+
+async def test_run_query_without_fallback_binding_propagates_provider_error(
+    monkeypatch,
+):
+    _install_fallback(monkeypatch, None)
+    calls = 0
+
+    async def fake_query(prompt=None, options=None):
+        nonlocal calls
+        calls += 1
+        raise RuntimeError("API Error: 503 service unavailable")
+        yield  # pragma: no cover
+
+    with pytest.raises(RuntimeError, match="503"):
+        await run_query_with_fallback(
+            fake_query, prompt="p", options=_Opts(model="primary"), role="tester"
+        )
+    assert calls == 1
+
+
+def test_is_provider_error_classification():
+    assert is_provider_error(RuntimeError("API Error: 429 too many requests"))
+    assert is_provider_error(RuntimeError("API Error: 503 overloaded"))
+    assert is_provider_error(
+        RuntimeError("API Error: 404 deepseek-flash is not a valid model ID")
+    )
+    assert is_provider_error(
+        RuntimeError("API Error: 400 foo is not a valid model ID")
+    )
+    # A plain bad-request (e.g. overlong prompt) is not a provider
+    # failure another upstream would fix, and a random bug neither.
+    assert not is_provider_error(RuntimeError("API Error: 400 prompt too long"))
+    assert not is_provider_error(ValueError("invalid classification"))
+
+
+def test_fallback_options_copies_and_overrides(monkeypatch):
+    _install_fallback(monkeypatch, ("fb-model", {"ANTHROPIC_BASE_URL": "https://fb"}))
+    primary = _Opts(model="primary", env={"A": "1"}, fallback_model="sdk-fallback")
+    fb = fallback_options(primary, "tester")
+    assert fb is not None
+    assert fb.model == "fb-model"
+    assert fb.env == {"ANTHROPIC_BASE_URL": "https://fb"}
+    assert fb.fallback_model is None
+    # The primary options object is untouched.
+    assert primary.model == "primary"
+    assert primary.env == {"A": "1"}
+    assert primary.fallback_model == "sdk-fallback"
