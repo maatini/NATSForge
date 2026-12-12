@@ -1,0 +1,137 @@
+@use '@angular/material' as mat;
+
+/*
+ * Zentrales Designsystem der App.
+ * Einzige Stelle für Farb-, Typografie-, Abstands-, Radius- und Schatten-Tokens.
+ * Komponenten verwenden ausschließlich diese Tokens (keine eigenen Hex-Werte).
+ */
+
+@include mat.core();
+
+:root {
+  // Material M3-Theme: eine Primärfarbe (Azure), helle Variante als Standard.
+  @include mat.theme(
+    (
+      color: (
+        primary: mat.$azure-palette,
+        theme-type: light,
+      ),
+      typography: (
+        plain-family: Roboto,
+        brand-family: Roboto,
+      ),
+      density: (
+        scale: 0,
+      ),
+    )
+  );
+
+  // Neutrale Flächen und Text (Kontrast >= 4,5:1 auf der jeweiligen Fläche).
+  --app-text: #1a1c1e;
+  --app-text-secondary: #44484c;
+  --app-surface: #f7f9fb;
+  --app-surface-card: #ffffff;
+
+  // Semantische Farben.
+  --app-success: #146c2e;
+  --app-success-surface: #e2f2e4;
+  --app-warning: #7a4d00;
+  --app-warning-surface: #fdf0d5;
+  --app-error: #b3261e;
+  --app-error-surface: #fdecea;
+
+  // Abstände im 4-/8-Punkte-Raster.
+  --app-space-half: 0.25rem;
+  --app-space-1: 0.5rem;
+  --app-space-2: 1rem;
+  --app-space-3: 1.5rem;
+  --app-space-4: 2rem;
+
+  --app-radius: 0.5rem;
+  --app-content-max-width: 60rem;
+  --app-touch-target: 2.75rem; // 44 px
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    @include mat.theme(
+      (
+        color: (
+          primary: mat.$azure-palette,
+          theme-type: dark,
+        ),
+        typography: (
+          plain-family: Roboto,
+          brand-family: Roboto,
+        ),
+        density: (
+          scale: 0,
+        ),
+      )
+    );
+
+    --app-text: #e3e6e8;
+    --app-text-secondary: #c4c8cb;
+    --app-surface: #14181b;
+    --app-surface-card: #1d2327;
+    --app-success: #7ddba0;
+    --app-success-surface: #173d25;
+    --app-warning: #ffd27a;
+    --app-warning-surface: #4d3a08;
+    --app-error: #ffb4ab;
+    --app-error-surface: #4a1712;
+  }
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: Roboto, 'Helvetica Neue', sans-serif;
+  background: var(--app-surface);
+  color: var(--app-text);
+  overflow-x: hidden;
+}
+
+h1 {
+  font-size: 1.75rem;
+  line-height: 1.25;
+  margin: 0 0 var(--app-space-2);
+}
+
+h2 {
+  font-size: 1.25rem;
+  line-height: 1.3;
+}
+
+// Sichtbarer Fokus für Tastaturbedienung auf allen interaktiven Elementen.
+:focus-visible {
+  outline: 3px solid var(--mat-sys-primary, var(--app-text));
+  outline-offset: 2px;
+}
+
+// Touch-Ziele mindestens 44 px hoch.
+button,
+a[mat-button],
+a[mat-flat-button],
+a[mat-stroked-button] {
+  min-height: var(--app-touch-target);
+}
+
+mat-card {
+  background: var(--app-surface-card);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

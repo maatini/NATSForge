@@ -1,0 +1,13 @@
+# Written by "Create new target" in the monitor; edit freely.
+# Stack: java
+[gate]
+command = ["mvn", "test"]
+green_exit_codes = [0]
+# Build byproducts the gate must tolerate (fail-closed default otherwise:
+# "ignored file in changeset: target/"). Java/Maven writes target/; the
+# Angular dev server writes frontend/node_modules/, frontend/dist/ and
+# frontend/.angular/.
+ignored_allow = ["target/", "node_modules/", "dist/", ".angular/"]
+
+[tester]
+write_roots = ["src/test", "frontend/src"]

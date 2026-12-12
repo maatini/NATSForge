@@ -1,0 +1,12 @@
+target/
+.classpath
+.project
+.settings/
+.env
+node_modules/
+frontend/node_modules/
+dist/
+frontend/dist/
+frontend/.angular/
+.angular/
+mise.local.toml

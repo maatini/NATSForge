@@ -1,0 +1,115 @@
+<nav aria-label="Brotkrumen" class="task-form__back">
+  <a mat-button routerLink="/">
+    <mat-icon>arrow_back</mat-icon>
+    Zurück zur Liste
+  </a>
+</nav>
+
+<h1>{{ isEdit ? 'Aufgabe bearbeiten' : 'Neue Aufgabe' }}</h1>
+
+@if (loading()) {
+  <div class="task-form__state" role="status" aria-live="polite">
+    <mat-spinner diameter="40" aria-label="Aufgabe wird geladen"></mat-spinner>
+    <p>Die Aufgabe wird geladen …</p>
+  </div>
+} @else if (loadError()) {
+  <div class="task-form__state" role="alert">
+    <mat-icon class="task-form__state-icon task-form__state-icon--error">error_outline</mat-icon>
+    <p>{{ loadError() }}</p>
+    <button mat-flat-button color="primary" type="button" (click)="reload()">
+      <mat-icon>refresh</mat-icon>
+      Erneut versuchen
+    </button>
+  </div>
+} @else {
+  <mat-card class="task-form__card">
+    @if (formError()) {
+      <p class="task-form__error-banner" role="alert">
+        <mat-icon>error_outline</mat-icon>
+        {{ formError() }}
+      </p>
+    }
+    <form [formGroup]="form" (ngSubmit)="submit()" novalidate>
+      <mat-form-field appearance="outline">
+        <mat-label>Titel *</mat-label>
+        <input
+          #titleInput
+          id="task-title"
+          matInput
+          type="text"
+          formControlName="title"
+          autocomplete="off"
+          aria-required="true"
+        />
+        <mat-hint>Pflichtfeld, maximal 200 Zeichen.</mat-hint>
+        @if (form.controls.title.hasError('required') && form.controls.title.touched) {
+          <mat-error>Bitte einen Titel angeben.</mat-error>
+        }
+        @if (form.controls.title.hasError('maxlength') && form.controls.title.touched) {
+          <mat-error>Der Titel darf höchstens 200 Zeichen lang sein.</mat-error>
+        }
+        @if (form.controls.title.hasError('server')) {
+          <mat-error>{{ form.controls.title.getError('server') }}</mat-error>
+        }
+      </mat-form-field>
+
+      <mat-form-field appearance="outline">
+        <mat-label>Beschreibung</mat-label>
+        <textarea
+          #descriptionInput
+          id="task-description"
+          matInput
+          formControlName="description"
+          rows="5"
+        ></textarea>
+        <mat-hint>Optional, maximal 2.000 Zeichen.</mat-hint>
+        @if (form.controls.description.hasError('maxlength') && form.controls.description.touched) {
+          <mat-error>Die Beschreibung darf höchstens 2.000 Zeichen lang sein.</mat-error>
+        }
+        @if (form.controls.description.hasError('server')) {
+          <mat-error>{{ form.controls.description.getError('server') }}</mat-error>
+        }
+      </mat-form-field>
+
+      <mat-form-field appearance="outline">
+        <mat-label>Fällig am</mat-label>
+        <input
+          id="task-due-date"
+          matInput
+          [matDatepicker]="dueDatePicker"
+          formControlName="dueDate"
+          (dateChange)="onDateChange($event)"
+        />
+        <mat-hint>Optional, zum Beispiel 20.12.2026.</mat-hint>
+        <button
+          matIconButton
+          matSuffix
+          type="button"
+          aria-label="Kalender öffnen"
+          (click)="dueDatePicker.open()"
+        >
+          <mat-icon>calendar_today</mat-icon>
+        </button>
+        <mat-datepicker #dueDatePicker></mat-datepicker>
+        @if (form.controls.dueDate.hasError('matDatepickerParse') && form.controls.dueDate.touched) {
+          <mat-error>Bitte ein gültiges Datum angeben, zum Beispiel 20.12.2026.</mat-error>
+        }
+        @if (form.controls.dueDate.hasError('server')) {
+          <mat-error>{{ form.controls.dueDate.getError('server') }}</mat-error>
+        }
+      </mat-form-field>
+
+      <div class="task-form__actions">
+        <button mat-button type="button" [disabled]="saving()" (click)="cancel()">Abbrechen</button>
+        <button mat-flat-button color="primary" type="submit" [disabled]="saving()">
+          @if (saving()) {
+            <mat-spinner diameter="18" aria-label="Aufgabe wird gespeichert"></mat-spinner>
+          } @else {
+            <mat-icon>save</mat-icon>
+          }
+          {{ isEdit ? 'Speichern' : 'Anlegen' }}
+        </button>
+      </div>
+    </form>
+  </mat-card>
+}

@@ -1,0 +1,76 @@
+<nav aria-label="Brotkrumen" class="task-detail__back">
+  <a mat-button routerLink="/">
+    <mat-icon>arrow_back</mat-icon>
+    Zurück zur Liste
+  </a>
+</nav>
+
+@if (loading()) {
+  <div class="task-detail__state" role="status" aria-live="polite">
+    <mat-spinner diameter="40" aria-label="Aufgabe wird geladen"></mat-spinner>
+    <p>Die Aufgabe wird geladen …</p>
+  </div>
+} @else if (error()) {
+  <div class="task-detail__state" role="alert">
+    <mat-icon class="task-detail__state-icon task-detail__state-icon--error">error_outline</mat-icon>
+    <p>{{ error() }}</p>
+    <button mat-flat-button color="primary" type="button" (click)="load()">
+      <mat-icon>refresh</mat-icon>
+      Erneut versuchen
+    </button>
+  </div>
+} @else if (task(); as current) {
+  <mat-card class="task-detail">
+    <div class="task-detail__heading">
+      <h1>{{ current.title }}</h1>
+      <mat-chip-set aria-label="Status">
+        <mat-chip>
+          <mat-icon matChipAvatar>{{ current.status === 'erledigt' ? 'check_circle' : 'radio_button_unchecked' }}</mat-icon>
+          {{ statusLabel(current.status) }}
+        </mat-chip>
+      </mat-chip-set>
+    </div>
+
+    <dl class="task-detail__data">
+      <div>
+        <dt>Beschreibung</dt>
+        <dd>{{ current.description || 'Keine Beschreibung vorhanden.' }}</dd>
+      </div>
+      <div>
+        <dt>Fällig am</dt>
+        <dd>{{ current.dueDate ? formatDateDe(current.dueDate) : 'Kein Fälligkeitsdatum' }}</dd>
+      </div>
+      <div>
+        <dt>Angelegt</dt>
+        <dd>{{ formatDateTimeDe(current.createdAt) }}</dd>
+      </div>
+      <div>
+        <dt>Zuletzt geändert</dt>
+        <dd>{{ formatDateTimeDe(current.updatedAt) }}</dd>
+      </div>
+    </dl>
+
+    <div class="task-detail__actions">
+      <button mat-stroked-button type="button" [disabled]="busy()" (click)="toggleStatus()">
+        <mat-icon>{{ current.status === 'erledigt' ? 'restart_alt' : 'check' }}</mat-icon>
+        {{ current.status === 'erledigt' ? 'Wieder öffnen' : 'Als erledigt markieren' }}
+      </button>
+      <a mat-flat-button color="primary" [routerLink]="['/tasks', current.id, 'edit']" [attr.aria-disabled]="busy()">
+        <mat-icon>edit</mat-icon>
+        Bearbeiten
+      </a>
+      <button
+        #deleteButton
+        mat-stroked-button
+        color="warn"
+        type="button"
+        class="task-detail__delete"
+        [disabled]="busy()"
+        (click)="deleteTask()"
+      >
+        <mat-icon>delete</mat-icon>
+        Löschen
+      </button>
+    </div>
+  </mat-card>
+}

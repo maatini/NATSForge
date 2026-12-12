@@ -1,0 +1,21 @@
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: web-app-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-webapp}
+      POSTGRES_USER: ${DB_USERNAME:-webapp}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-webapp}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - web-app-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  web-app-db-data:

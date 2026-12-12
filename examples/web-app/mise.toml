@@ -1,0 +1,47 @@
+# mise-Umgebung für dieses Projekt.
+#
+# Gepinnte Toolchain (siehe README „Versionen (fixiert)“):
+# - Java 21  — aus pom.xml (java.version)
+# - Node 22  — aus README / frontend/package.json (Angular-22-Engines)
+#
+# Bewusst NICHT über mise verwaltet:
+# - PostgreSQL 17 bleibt in compose.yaml (postgres:17-alpine, Docker-Volume)
+# - Maven bleibt der Wrapper (./mvnw, .mvn/wrapper) — keine zweite Quelle
+#
+# Verwendung: `mise install`, danach `mise run <task>`.
+
+[tools]
+java = "21"
+node = "22"
+
+[tasks.db-up]
+description = "PostgreSQL per Docker Compose starten"
+run = "docker compose up -d"
+
+[tasks.db-down]
+description = "PostgreSQL per Docker Compose stoppen (ohne Volume-Löschung)"
+run = "docker compose down"
+
+[tasks.backend]
+description = "Backend starten (./mvnw spring-boot:run)"
+run = "./mvnw spring-boot:run"
+
+[tasks.frontend]
+description = "Frontend starten (npm --prefix frontend start)"
+run = "npm --prefix frontend start"
+
+[tasks.install-frontend]
+description = "Frontend-Abhängigkeiten aus der Lockfile installieren (npm ci)"
+run = "npm --prefix frontend ci"
+
+[tasks.test-backend]
+description = "Backend-Tests ausführen (./mvnw test)"
+run = "./mvnw test"
+
+[tasks.test-frontend]
+description = "Frontend-Tests ausführen (npm --prefix frontend test)"
+run = "npm --prefix frontend test"
+
+[tasks.build-frontend]
+description = "Frontend bauen (npm --prefix frontend run build)"
+run = "npm --prefix frontend run build"

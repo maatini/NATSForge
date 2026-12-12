@@ -1,0 +1,25 @@
+.app__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--app-space-1);
+  color: inherit;
+  text-decoration: none;
+  font-weight: 600;
+  min-height: var(--app-touch-target);
+}
+
+.app__spacer {
+  flex: 1 1 auto;
+}
+
+.app__nav-link {
+  min-height: var(--app-touch-target);
+}
+
+.app__main {
+  width: 100%;
+  max-width: var(--app-content-max-width);
+  margin: 0 auto;
+  padding: var(--app-space-3) var(--app-space-2);
+  box-sizing: border-box;
+}

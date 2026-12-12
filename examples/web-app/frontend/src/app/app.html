@@ -1,0 +1,22 @@
+<header>
+  <mat-toolbar color="primary">
+    <a class="app__brand" routerLink="/" aria-label="Zur Aufgabenliste">
+      <mat-icon>checklist</mat-icon>
+      <span>Aufgaben</span>
+    </a>
+    <span class="app__spacer"></span>
+    <nav aria-label="Hauptnavigation">
+      <a mat-button routerLink="/" class="app__nav-link">
+        <mat-icon>list</mat-icon>
+        Liste
+      </a>
+      <a mat-button routerLink="/tasks/new" class="app__nav-link">
+        <mat-icon>add</mat-icon>
+        Neue Aufgabe
+      </a>
+    </nav>
+  </mat-toolbar>
+</header>
+<main class="app__main">
+  <router-outlet />
+</main>

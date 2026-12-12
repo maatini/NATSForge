@@ -1,0 +1,56 @@
+.task-form__back {
+  margin-bottom: var(--app-space-2);
+}
+
+.task-form__state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--app-space-1);
+  padding: var(--app-space-4) var(--app-space-2);
+  text-align: center;
+}
+
+.task-form__state p {
+  margin: 0;
+  color: var(--app-text-secondary);
+}
+
+.task-form__state-icon {
+  font-size: 2.5rem;
+  width: 2.5rem;
+  height: 2.5rem;
+  color: var(--app-text-secondary);
+}
+
+.task-form__state-icon--error {
+  color: var(--app-error);
+}
+
+.task-form__card {
+  padding: var(--app-space-3);
+}
+
+.task-form__card form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--app-space-2);
+}
+
+.task-form__error-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--app-space-1);
+  margin: 0 0 var(--app-space-2);
+  padding: var(--app-space-2);
+  border-radius: var(--app-radius);
+  background: var(--app-error-surface);
+  color: var(--app-error);
+}
+
+.task-form__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--app-space-1);
+}
