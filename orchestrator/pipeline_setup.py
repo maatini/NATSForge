@@ -1,11 +1,11 @@
-"""PipelineSetupMixin: pipeline stage methods extracted verbatim from Pipeline
-(plan Phase 3A). Behaviour is unchanged; Pipeline composes the mixins."""
+"""Create and validate worktrees, checkpoints and task origins."""
 
 from __future__ import annotations
 
 import json
 import logging
 import os
+import tempfile
 from pathlib import Path
 
 from events.schema import AGENT_ORCHESTRATOR, SUBJECTS, make_event
@@ -14,11 +14,27 @@ from orchestrator.changeset import (
     snapshot_baseline,
     snapshot_changes,
 )
+from orchestrator.checkpoint import (
+    bind_files,
+    check_files,
+    check_order,
+    fingerprint,
+    order_record,
+    resolve_roles,
+    resume_spec,
+)
+from orchestrator.delivery import verify_artifacts
 from orchestrator.evidence import intact_history
-from orchestrator.nats_client import publish_event, replay_task_events
+from orchestrator.models import models_config_path
+from orchestrator.nats_client import (
+    completion_present,
+    history_hashes,
+    publish_event,
+    replay_task_events,
+    verify_history,
+)
 from orchestrator.outputs import write_output
 from orchestrator.pipeline_context import PipelineContextBase
-from orchestrator.pipeline_events import _has_type
 from orchestrator.pipeline_state import (
     PipelineState,
     StateError,
@@ -29,6 +45,7 @@ from orchestrator.pipeline_types import PipelinePaths
 from orchestrator.sealing import ensure_seal_matches
 from orchestrator.strategies import (
     CATALOG_VERSION,
+    get_strategy,
 )
 from orchestrator.worktree import (
     create_worktree,
@@ -45,8 +62,12 @@ class PipelineSetupMixin(PipelineContextBase):
         self.paths = PipelinePaths.for_task(self.worktree_root, self.task_id)
         self.sidecar = self.paths.sidecar
         existing = worktree_path(self.worktree_root, self.task_id)
+        if existing.is_symlink() or self.paths.sidecar.resolve() != self.paths.sidecar:
+            raise StateError("redirected task directory")
         if existing.exists():
             return await self._resume_worktree(existing)
+        if self.paths.state.exists() or self.paths.receipt.exists():
+            raise StateError("missing worktree for existing checkpoint or receipt")
         return await self._create_worktree()
 
     async def _resume_worktree(self, worktree: Path) -> Path:
@@ -60,13 +81,32 @@ class PipelineSetupMixin(PipelineContextBase):
             raise StateError(
                 f"pipeline state belongs to {state.task_id!r}, not {self.task_id!r}"
             )
+        self._configure(resume_spec(self.spec, state))
+        check_order(self, worktree, state)
         ensure_strategy_matches(state, self.strategy_hint)
+        check_files(state, self._paths())
+        verify_artifacts(state, self._paths(), worktree)
         ensure_checkpoint_matches(state, worktree)
         history = await replay_task_events(self.js, self.task_id)
+        verify_history(history, state.evidence)
+        if history[0]["payload"].get("orderHash") != fingerprint(state.order):
+            raise StateError("task origin evidence differs from the saved order")
+        expected = state.completion
+        for row in history[len(state.evidence):]:
+            if row["type"] == "factory.task.completed" and row != expected:
+                raise StateError("unexpected completion evidence after checkpoint")
+        if state.completion is not None:
+            present = completion_present(history, state.completion)
+            if state.delivered and not present:
+                raise StateError("incomplete evidence: confirmed completion missing")
+            self.completion_seen = present
+        elif state.delivered or state.stage == "done":
+            raise StateError("incomplete evidence: checkpoint completion missing")
         # A receipt at the review checkpoint can mean a crash on either
         # side of publication. Never recreate a seal missing from history.
         if state.review in ("passed", "needs_human") and (
             state.stage in ("sealed", "done")
+            or state.applying or state.applied or state.apply_error is not None
             or (state.stage == "review" and self._paths().receipt.exists())
         ):
             ensure_seal_matches(history, state, self._paths().receipt, self.repo)
@@ -75,11 +115,30 @@ class PipelineSetupMixin(PipelineContextBase):
                 "incomplete evidence: cannot resume without task origin and retained seal references"
             )
         self.state = state
+        self.ticket = self._paths().sidecar / "ticket.md"
+        self.strategy_id, self.strategy_source = state.strategy_id, state.strategy_source
+        self.strategy = get_strategy(state.strategy_id)
+        self.apply = self.apply and self.strategy.allow_apply
         return worktree
+
+    async def _remember_history(self) -> None:
+        if self.state.order:
+            events = await replay_task_events(self.js, self.task_id, include_legacy=False)
+            verify_history(events, self.state.evidence)
+            self.state.evidence = history_hashes(events)
 
     async def _create_worktree(self) -> Path:
         paths = self._paths()
-        worktree = create_worktree(self.repo, self.task_id, self.worktree_root)
+        events = await replay_task_events(self.js, self.task_id, include_legacy=False)
+        if events:
+            raise StateError("existing task evidence without a local checkpoint")
+        if self.triage.reason_code == "repo_missing":
+            # Use an isolated empty source for preflight evidence only. Never
+            # create the missing target or point Git at its parent.
+            with tempfile.TemporaryDirectory() as empty:
+                worktree = create_worktree(Path(empty), self.task_id, self.worktree_root)
+        else:
+            worktree = create_worktree(self.repo, self.task_id, self.worktree_root)
         paths.sidecar.mkdir(parents=True, exist_ok=True)
         paths.baseline.write_text(
             json.dumps(snapshot_baseline(worktree), sort_keys=True, indent=2) + "\n",
@@ -96,13 +155,15 @@ class PipelineSetupMixin(PipelineContextBase):
             triage_reason_code=self.triage.reason_code or "",
             triage_reason=self.triage.reason,
         )
-        # Scoped lookup only: a brand-new task must not trigger a full-stream replay.
-        events = await replay_task_events(self.js, self.task_id, include_legacy=False)
-        if not _has_type(events, SUBJECTS["factory.task.created"]):
-            await self._publish_task_created(worktree)
-        if self.repair_reason and not _has_type(
-            events, SUBJECTS["factory.repair.started"]
-        ):
+        self.state.order = order_record(self, worktree)
+        resolve_roles(self)
+        self.state.changeset_hash = changeset_hash(snapshot_changes(worktree))
+        self.ticket = paths.sidecar / "ticket.md"
+        with self.ticket.open("xb") as handle:
+            handle.write(self.ticket_bytes or b"")
+        bind_files(self.state, paths, "ticket.md", paths.baseline.name)
+        await self._publish_task_created(worktree)
+        if self.repair_reason:
             # A manual repair is evidence in its own right: the builder's
             # first attempt receives this reason instead of a gate reject.
             await publish_event(
@@ -119,46 +180,48 @@ class PipelineSetupMixin(PipelineContextBase):
                     },
                 ),
             )
+            await self._remember_history()
         self.state.save(paths.state)
         return worktree
 
     async def _publish_task_created(self, worktree: Path) -> None:
         contract = self.contract
-        await publish_event(
-            self.js,
-            make_event(
-                self.task_id,
-                AGENT_ORCHESTRATOR,
-                SUBJECTS["factory.task.created"],
-                {
-                    "ticketPath": str(self.ticket),
-                    "repo": str(self.repo),
-                    "worktree": str(worktree),
-                    "testCommand": list(contract.command),
-                    "greenExitCodes": list(contract.green_exit_codes),
-                    "testerRedExitCodes": list(contract.tester_red_exit_codes),
-                    "testerWriteRoots": list(contract.write_roots),
-                    "repairOf": self.repair_of or "",
-                    "strategyId": self.state.strategy_id,
-                    "strategyCatalogVersion": CATALOG_VERSION,
-                    "strategyHint": self.strategy_hint,
-                    **(
-                        {
-                            "triageOutcome": self.triage.outcome,
-                            "triageReasonCode": self.triage.reason_code,
-                            "triageReason": self.triage.reason,
-                        }
-                        if self.triage.outcome != "run"
-                        else {}
-                    ),
-                },
-            ),
+        origin = make_event(
+            self.task_id,
+            AGENT_ORCHESTRATOR,
+            SUBJECTS["factory.task.created"],
+            {
+                "ticketPath": str(self.original_ticket),
+                "orderHash": fingerprint(self.state.order),
+                "repo": str(self.repo),
+                "worktree": str(worktree),
+                "testCommand": list(contract.command),
+                "greenExitCodes": list(contract.green_exit_codes),
+                "testerRedExitCodes": list(contract.tester_red_exit_codes),
+                "testerWriteRoots": list(contract.write_roots),
+                "repairOf": self.repair_of or "",
+                "strategyId": self.state.strategy_id,
+                "strategyCatalogVersion": CATALOG_VERSION,
+                "strategyHint": self.strategy_hint,
+                **(
+                    {
+                        "triageOutcome": self.triage.outcome,
+                        "triageReasonCode": self.triage.reason_code,
+                        "triageReason": self.triage.reason,
+                    }
+                    if self.triage.outcome != "run"
+                    else {}
+                ),
+            },
         )
+        await publish_event(self.js, origin)
+        self.state.evidence = history_hashes([origin])
 
     def _prepare_env(self) -> None:
         env = os.environ.copy()
         env["PYTHONPATH"] = str(FACTORY_ROOT) + os.pathsep + env.get("PYTHONPATH", "")
         env["NATS_URL"] = self.nats_url
+        env["FACTORY_MODELS"] = str(models_config_path().absolute())
         env["FACTORY_REVIEW_MODE"] = (
             self.review_mode if self.review_mode in {"strict", "demo"} else "strict"
         )

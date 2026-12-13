@@ -487,7 +487,7 @@ def test_triage_rejected_line_names_reason_code():
     assert line.detail == "non-Python stack without factory.toml"
 
 
-def test_triage_needs_human_line_tone_is_run():
+def test_triage_needs_human_line_tone_is_fail():
     line = render_event(
         _event(
             AGENT_ORCHESTRATOR,
@@ -501,9 +501,49 @@ def test_triage_needs_human_line_tone_is_run():
             },
         )
     )
-    assert line.tone == "run"
+    assert line.tone == "fail"
     assert "outcome needs_human" in line.text
     assert "reason ambiguous_ticket" in line.text
+
+
+def test_ambiguous_ticket_replay_shows_restart_in_list_and_detail(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from monitor.app import create_app
+    from monitor.index import EventIndex
+    from tests.test_monitor_app import _FragmentRoots
+
+    events = [
+        _created("implement"),
+        _event(AGENT_ORCHESTRATOR, "factory.triage.decided", {
+            "outcome": "needs_human", "reasonCode": "ambiguous_ticket",
+        }),
+        _event(AGENT_ORCHESTRATOR, "factory.task.completed", {
+            "gate": "rejected", "review": "missing", "awaitingHuman": True,
+            "triageOutcome": "needs_human", "reasonCode": "ambiguous_ticket",
+        }),
+    ]
+    index = EventIndex()
+    for event in events:
+        index.ingest(event)
+    guidance = "Clarify the ticket and restart with a new task ID"
+    summary = index.summary(TID)
+    assert task_status(summary) == "failed"
+    assert not summary.outcome.pending and not summary.awaiting_human
+    view = flow_view(build_flow(events))
+    assert view["stepper"][0]["tone"] == "fail"
+    assert guidance in view["outcome"]["reason"]
+    with TestClient(create_app(index=index, worktree_root=tmp_path)) as client:
+        for path in ("/", f"/tasks/{TID}"):
+            html = client.get(path).text
+            assert guidance in html
+            assert "Decide now" not in html and "Needs decision" not in html
+            assert 'class="decision-form"' not in html
+        for path, target in (("summary", "task-summary"), ("actions", "run-actions"), ("flow", "flow")):
+            for _ in range(2):
+                parser = _FragmentRoots()
+                parser.feed(client.get(f"/tasks/{TID}/{path}").text)
+                assert parser.depth == 0 and [root["id"] for root in parser.roots] == [target]
 
 
 # -- dashboard ----------------------------------------------------------------

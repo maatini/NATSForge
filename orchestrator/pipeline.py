@@ -11,9 +11,9 @@ when the worktree no longer matches that checkpoint (fail closed).
 A crash inside a stage that already changed the worktree (for example
 while the builder runs) therefore blocks a resume until the worktree is
 restored. That is intentional: evidence is reused only while the
-checkpoint still describes the tree. ``state.stage == "sealed"`` redoes
-the pending apply only, ``"done"`` returns the recorded result without
-publishing new events.
+checkpoint still describes the tree. An interrupted apply requires proof
+from the target and receipt. A terminal checkpoint returns the recorded
+result after reconciling any outstanding completion with JetStream.
 """
 
 from __future__ import annotations
@@ -23,15 +23,17 @@ from pathlib import Path
 from typing import Any
 
 from agents.harness import role_max_turns
-from events.schema import AGENT_ORCHESTRATOR, SUBJECTS, make_event, new_task_id
+from events.schema import new_task_id
 from orchestrator.changeset import (
     changeset_hash,
     snapshot_changes,
 )
+from orchestrator.checkpoint import bind_files, check_files
 from orchestrator.classification import (
     resolve_role_turns,
 )
-from orchestrator.nats_client import connect_js, publish_event
+from orchestrator.delivery import verify_artifacts
+from orchestrator.nats_client import connect_js
 from orchestrator.outcome import decide_outcome
 from orchestrator.pipeline_context import PipelineContextBase
 from orchestrator.pipeline_events import (  # noqa: F401  (re-exported)
@@ -111,6 +113,21 @@ class Pipeline(
             spec = RunSpec.from_kwargs(kwargs)
         elif kwargs:
             raise TypeError("Pipeline takes either spec or keyword arguments, not both")
+        self.task_id = spec.task_id or new_task_id()
+        if not is_valid_task_id(self.task_id):
+            raise ValueError(f"invalid task id: {self.task_id!r}")
+        self._configure(spec)
+        self.worktree: Path | None = None
+        self.sidecar: Path | None = None
+        self.paths: PipelinePaths | None = None
+        self.state = PipelineState(task_id=self.task_id)
+        self.nc: Any = None
+        self.js: Any = None
+        self.env: dict[str, str] = {}
+        self.common: list[str] = []
+
+    def _configure(self, spec: RunSpec) -> None:
+        self.spec = spec
         ticket = spec.ticket
         repo = spec.repo
         nats_url = spec.nats_url
@@ -127,7 +144,6 @@ class Pipeline(
         max_repairs = spec.max_repairs
         apply = spec.apply
         review_mode = spec.review_mode
-        task_id = spec.task_id or None
         repair_reason = spec.repair_reason
         repair_of = spec.repair_of
         strategy = spec.strategy
@@ -136,11 +152,7 @@ class Pipeline(
         self.ticket = Path(ticket).resolve()
         self.repo = Path(repo).resolve()
         self.worktree_root = Path(worktree_root)
-        if task_id is None:
-            task_id = new_task_id()
-        elif not is_valid_task_id(task_id):
-            raise ValueError(f"invalid task id: {task_id!r}")
-        self.task_id = task_id
+        self.original_ticket = self.ticket
         # Strategy resolution (layers 0+1) runs before any NATS
         # connection, exactly where load_contract/preflight ran before.
         # Deterministic decisions never raise: Pipeline.__init__ cannot
@@ -151,8 +163,10 @@ class Pipeline(
             raise UnknownStrategyError(f"unknown strategy: {hint}")
         self.strategy_hint = hint
         try:
-            ticket_text = self.ticket.read_text(encoding="utf-8")[:200_000]
+            self.ticket_bytes = self.ticket.read_bytes()
+            ticket_text = self.ticket_bytes.decode("utf-8")[:200_000]
         except (OSError, UnicodeDecodeError):
+            self.ticket_bytes = None
             ticket_text = ""
         self.contract = self._load_contract_for_triage()
         decision = triage(self.repo, ticket_text)
@@ -193,7 +207,8 @@ class Pipeline(
         # surfaced before any stage runs (exit 2 at the CLI boundary).
         # The check runs again after classification: an adopted output
         # terminal clears apply with evidence instead of raising here.
-        if apply and self.strategy.terminal != "merge":
+        if (apply and self.strategy.terminal != "merge"
+                and not PipelinePaths.for_task(self.worktree_root, self.task_id).state.exists()):
             raise ContractError(
                 f"--apply is not valid with strategy {self.strategy.id!r} "
                 f"(terminal {self.strategy.terminal!r})"
@@ -226,66 +241,63 @@ class Pipeline(
         self.repair_reason = repair_reason
         self.repair_of = repair_of
 
-        self.worktree: Path | None = None
-        self.sidecar: Path | None = None
-        self.paths: PipelinePaths | None = None
-        self.state = PipelineState(task_id=task_id)
-        self.nc: Any = None
-        self.js: Any = None
-        self.env: dict[str, str] = {}
-        self.common: list[str] = []
-
     # -- run ---------------------------------------------------------------
 
     async def execute(self) -> PipelineResult:
         self.nc, self.js = await connect_js(self.nats_url)
+        self.worktree = None
+        self.completion_seen = False
         try:
-            self.worktree = await self._open_worktree()
+            try:
+                self.worktree = await self._open_worktree()
+            except Exception as exc:
+                # A failed admission cannot append evidence to the old run.
+                return self._result(error=f"orchestrator error: {exc}. Use a new task ID.")
             self._prepare_env()
-            finished = self.state.stage == "done"
-            if not finished and self.triage.outcome != "run":
-                # Deterministic reject / needs_human: evidence chain only,
-                # zero agent turns. task.created was published (with the
-                # triage fields) by _create_worktree before this point.
-                await self._publish_triage_terminal()
-                return self._result()
-            if not finished:
-                await self._run_stages()
-                await self._publish_completed()
-            return self._result()
-        except Exception as exc:
-            reason = f"orchestrator error: {exc}"
-            # A crash must not rewrite an already published gate result: only
-            # a run that never passed the gate gets a gate.rejected here.
-            if self.state.gate != "passed":
-                await publish_event(
-                    self.js,
-                    make_event(
-                        self.task_id,
-                        AGENT_ORCHESTRATOR,
-                        SUBJECTS["factory.gate.rejected"],
-                        {"reason": reason},
-                    ),
-                )
-            await publish_event(
-                self.js,
-                make_event(
-                    self.task_id,
-                    AGENT_ORCHESTRATOR,
-                    SUBJECTS["factory.task.completed"],
-                    {
-                        "gate": self.state.gate,
-                        "reason": reason,
-                        "strategyId": self.state.strategy_id,
-                    },
-                ),
-            )
-            return self._result(error=reason)
-        finally:
-            if self.cleanup and self.worktree is not None:
+            try:
+                if self.state.completion is not None and not self.state.delivered:
+                    # Only reconcile this attempt. Even a retryable failure must
+                    # be reported before a later invocation can retry its stage.
+                    await self._publish_completed()
+                elif self.state.stage != "done":
+                    await self._execute_attempt()
+                    await self._publish_completed()
+            except Exception as exc:
+                detail = str(exc) or type(exc).__name__
+                if self.state.completion is not None:
+                    return self._result(error=(
+                        f"completion delivery unconfirmed; retry with the same task ID: {detail}"
+                    ))
+                return self._result(error=f"orchestrator error: {detail}")
+            result = self._result()
+            if result.cleaned_up:
                 remove_worktree(self.repo, self.worktree, self.task_id)
                 remove_task_metadata(self.worktree_root, self.task_id)
+            return result
+        finally:
             await self.nc.close()
+
+    async def _execute_attempt(self) -> None:
+        if self.state.delivered:
+            await self._remember_history()
+            self.state.completion = None
+            self.state.delivered = self.completion_seen = False
+            self.state.reason = ""
+            self.state.save(self._paths().state)
+        try:
+            if self.triage.outcome != "run":
+                await self._publish_triage_terminal()
+            else:
+                await self._run_stages()
+        except Exception as exc:
+            if self.state.completion or self.state.applying or isinstance(exc, StateError):
+                raise
+            # Reuse the last durable milestone. Never checkpoint an unfinished
+            # stage's mutated files or a partially resolved classification.
+            self.state = PipelineState.load(self._paths().state)
+            self.state.reason = f"orchestrator error: {exc}"
+        if self.state.completion is None:
+            await self._remember_history()
 
     async def _run_stages(self) -> None:
         handlers = {
@@ -298,6 +310,7 @@ class Pipeline(
             "sealed": self._seal_apply,
         }
         if self.state.triage_outcome == "needs_human":
+            self._advance("done")
             return
         if self.state.stage == "sealed":
             # Review is already done and sealed; finish the pending apply.
@@ -325,13 +338,32 @@ class Pipeline(
                 self._advance("done")
                 return
             if not await handlers[stage]():
+                if stage == "build_gate" and self.state.builder_attempts:
+                    await self._remember_history()
+                    self._advance("done")
                 return
+            await self._remember_history()
             self._advance(stage)
 
     def _advance(self, stage: str) -> None:
         """Checkpoint: hash the worktree and record the completed milestone."""
         self.state.changeset_hash = changeset_hash(snapshot_changes(self.worktree_path))
+        if self.state.order:
+            paths = self._paths()
+            required = {
+                "triage": (paths.triage.name, paths.architecture.name),
+                "research": (paths.research.name,),
+                "plan": (paths.plan.name,),
+                "test": (paths.lock.name,),
+            }
+            bind_files(self.state, paths, *required.get(stage, ()))
+            check_files(self.state, paths)
+            if stage == "done":
+                verify_artifacts(self.state, paths, self.worktree_path)
         self.state.stage = stage
+        if stage == "done":
+            self.state.completion = self._completion_event()
+            self.state.delivered = False
         self.state.save(self._paths().state)
 
     # -- classification helpers -------------------------------------------
@@ -347,6 +379,8 @@ class Pipeline(
         )
 
     def _role_turns(self, role: str) -> int:
+        if role in self.state.roles:
+            return int(self.state.roles[role]["turns"])
         if self.state.effort_class:
             # Operator value only when explicitly set; otherwise the
             # effort-class floor decides (resolve_role_turns with None).
@@ -400,13 +434,13 @@ class Pipeline(
             strategy_source=state.strategy_source,
             triage_outcome=state.triage_outcome,
             triage_reason_code=state.triage_reason_code,
-            output_artifacts=state.output_artifacts,
+            output_artifacts=() if error else state.output_artifacts,
             classification=summary,
             effort_class=state.effort_class,
             architecture_shape=(summary or {}).get("architectureShape", ""),
             merge_allowed=outcome.merge_allowed,
             pending=outcome.pending,
-            cleaned_up=self.cleanup and self.worktree is not None,
+            cleaned_up=self.cleanup and self.worktree is not None and done and not error,
         )
 
     def _paths(self) -> PipelinePaths:

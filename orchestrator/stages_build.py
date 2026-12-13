@@ -8,6 +8,7 @@ from pathlib import Path
 
 from events.schema import AGENT_ORCHESTRATOR, SUBJECTS, make_event
 from orchestrator.changeset import freeze_paths
+from orchestrator.checkpoint import bind_files
 from orchestrator.nats_client import publish_event, replay_task_events
 from orchestrator.pipeline_context import PipelineContextBase
 from orchestrator.pipeline_events import _command, _latest_gate, _run_process
@@ -77,11 +78,16 @@ class BuildGateMixin(PipelineContextBase):
         if "." in contract.write_roots:
             logger.warning("refactor baseline lock skipped: write_roots=['.']")
         else:
+            if self._paths().baseline_lock.name in self.state.files:
+                return True
             baseline_lock = freeze_paths(self.worktree_path, contract.write_roots)
             self._paths().baseline_lock.write_text(
                 json.dumps(baseline_lock, sort_keys=True, indent=2) + "\n",
                 encoding="utf-8",
             )
+            if self.state.order:
+                bind_files(self.state, self._paths(), self._paths().baseline_lock.name)
+                self.state.save(self._paths().state)
         return True
 
     async def _build_once(self) -> bool:
@@ -179,7 +185,7 @@ class BuildGateMixin(PipelineContextBase):
                 ),
             )
 
-        events = await replay_task_events(self.js, self.task_id)
+        events = self._stage_events(await replay_task_events(self.js, self.task_id))
         self.state.gate, self.state.reason = _latest_gate(events)
         if self.state.gate == "passed" and builder_failed:
             self.state.reason = "builder failed"

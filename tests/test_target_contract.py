@@ -168,11 +168,69 @@ def test_run_command_and_is_green_with_script(tmp_path: Path):
     assert is_green(5, (0,)) is False
 
 
-@pytest.mark.parametrize(("exit_code", "red"), [(0, False), (1, True), (2, True), (5, False)])
-def test_python_default_confirms_red(tmp_path: Path, exit_code, red):
+@pytest.mark.parametrize("exit_code", [0, 1, 2, 3, 4, 5, 9, 124, 127])
+def test_python_default_needs_current_evidence(tmp_path: Path, exit_code):
     contract = load_contract(tmp_path)
-    assert contract.confirms_red(CommandResult(exit_code)) is red
+    result = CommandResult(exit_code, "FAILED tests/test_new.py::test_new\nImportError: cannot import name 'add'")
+    assert not contract.confirms_red(result)
     assert gate_is_green(contract.command, CommandResult(exit_code), (0, 5)) is (exit_code == 0)
+
+
+@pytest.mark.parametrize(
+    "source,exit_code,red",
+    [
+        ("def test_ok(): assert True", 0, False),
+        ("def test_wrong(): assert 1 == 2", 1, True),
+        ("def test_fixture(missing_fixture): pass", 1, False),
+        ("import pytest\ndef test_stop(): pytest.exit('stop', returncode=1)", 1, False),
+        ("from utils import add\ndef test_new(): assert add(2, 3) == 5", 2, True),
+        ("from utils import add\ndef test_new(): pass", 2, False),
+        ("import missing_dependency", 2, False),
+        ("from missing_dependency import add\ndef test_new(): assert add(1)", 2, False),
+        ("from os import add\ndef test_new(): assert add(1)", 2, False),
+        ("from broken import add\ndef test_new(): assert add(1)", 2, False),
+        ("def test_invalid(:", 2, False),
+        ("raise KeyboardInterrupt", 2, False),
+        ("", 5, False),
+    ],
+)
+def test_python_default_classifies_real_pytest(tmp_path, source, exit_code, red):
+    from orchestrator.target_contract import run_tester_command
+
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "utils.py").touch()
+    (tmp_path / "broken.py").write_text("from utils import add\n")
+    (tmp_path / "tests/test_new.py").write_text(source + "\n")
+    contract = load_contract(tmp_path)
+    result = run_tester_command(tmp_path, contract, sandbox_mode="process")
+    assert result.exit_code == exit_code, result.output
+    assert contract.confirms_red(result, {"tests/test_new.py"}) is red, result.output
+    assert not contract.confirms_red(result, {"tests/test_other.py"})
+
+
+def test_mixed_collection_errors_and_previous_reports_do_not_count(tmp_path):
+    from orchestrator.target_contract import run_tester_command
+
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "utils.py").touch()
+    (tmp_path / "tests/test_new.py").write_text("from utils import add\ndef test_new(): assert add(1)")
+    contract = load_contract(tmp_path)
+    new = {"tests/test_new.py"}
+    assert contract.confirms_red(run_tester_command(tmp_path, contract), new)
+    (tmp_path / "tests/test_old.py").write_text("import missing_dependency")
+    result = run_tester_command(tmp_path, contract)
+    assert result.exit_code == 2
+    assert not contract.confirms_red(result, new)
+    (tmp_path / "conftest.py").write_text("import os; os._exit(2)")
+    result = run_tester_command(tmp_path, contract)
+    assert result.exit_code == 2
+    assert not contract.confirms_red(result, new)
+
+
+def test_explicit_pytest_command_keeps_its_own_exit_policy(tmp_path):
+    (tmp_path / "factory.toml").write_text(_factory_toml(json.dumps(load_contract(tmp_path).command)))
+    contract = load_contract(tmp_path)
+    assert contract.confirms_red(CommandResult(4))
 
 
 @pytest.mark.parametrize(("exit_code", "output"), [(124, "timeout"), (127, "command not found")])

@@ -636,3 +636,19 @@ def test_repeated_recovery_after_directory_removal(tmp_path):
     journal = {'taskId': 'task-1', 'phase': 'commit', 'entries': [], 'createdDirs': ['gone']}
     (staging / 'journal.json').write_text(json.dumps(journal))
     assert recover_apply(tmp_path) == ['task-1']
+
+
+def test_interrupted_apply_requires_every_target_path_and_clean_journal(tmp_path):
+    from orchestrator.apply import confirmed_target
+
+    wt, baseline = _worktree_with_changes(tmp_path)
+    target = _target_with_baseline(tmp_path)
+    receipt = _receipt(wt, target, baseline)
+    applied = apply_changes(wt, target, receipt)
+    assert confirmed_target(target, receipt) == tuple(applied)
+    (target / "del.txt").write_text("recreated")
+    with pytest.raises(ApplyError, match="del.txt"):
+        confirmed_target(target, receipt)
+    (target / ".factory-apply-staging" / receipt.task_id).mkdir(parents=True)
+    with pytest.raises(ApplyError, match="unfinished apply journal"):
+        confirmed_target(target, receipt)

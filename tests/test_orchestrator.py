@@ -564,7 +564,6 @@ async def test_green_tester_skips_builder(nats_url: str, tmp_path: Path):
         "    wt = Path(args.worktree)\n"
         "    tests = wt / 'tests'\n"
         "    tests.mkdir(exist_ok=True)\n"
-        "    (tests / '__init__.py').write_text('')\n"
         "    (tests / 'test_ok.py').write_text('def test_ok():\\n    assert True\\n')\n"
         "    await publish_event(js, make_event(args.task_id, AGENT_TESTER, SUBJECTS['factory.agent.started'], {'role': 'tester'}))\n"
         "    await publish_event(js, make_event(args.task_id, AGENT_TESTER, SUBJECTS['factory.agent.finished'], {'role': 'tester', 'status': 'ok'}))\n"

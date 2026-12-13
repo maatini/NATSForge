@@ -36,7 +36,7 @@ from orchestrator.target_contract import ContractError
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Software-factory pipeline MVP")
+    parser = argparse.ArgumentParser(allow_abbrev=False, description="Software-factory pipeline MVP")
     parser.add_argument("--ticket", required=True, help="Path to the ticket markdown file")
     parser.add_argument(
         "--task-id",
@@ -148,7 +148,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default="auto",
         help="Operator override: auto (triage agent classifies) or a catalog workflow id",
     )
-    return parser.parse_args(argv)
+    # Environment defaults apply to fresh runs. Resume needs to distinguish
+    # an explicit default (e.g. --strategy auto) from an omitted flag.
+    raw = sys.argv[1:] if argv is None else argv
+    args = parser.parse_args(raw)
+    args.supplied = frozenset(
+        token[2:].split("=", 1)[0].replace("-", "_")
+        for token in raw if token.startswith("--")
+    )
+    return args
 
 
 async def run_pipeline(
@@ -210,6 +218,8 @@ async def run_pipeline_spec(spec: RunSpec) -> PipelineResult:
 
 
 def _print_result(result: PipelineResult, repo: Path) -> None:
+    from orchestrator.outcome import triage_guidance
+
     allowed = "yes" if result.merge_allowed else "pending" if result.pending else "no"
     print()
     print(f"taskId:        {result.task_id}")
@@ -242,6 +252,9 @@ def _print_result(result: PipelineResult, repo: Path) -> None:
             digest = str(artifact.get("sha256") or "")[:12]
             print(f"  {role}: {path} sha256={digest}")
     print(f"reason:        {result.reason}")
+    guidance = triage_guidance(result.triage_outcome, result.triage_reason_code)
+    if guidance and guidance != result.reason:
+        print(f"next:          {guidance}")
     print(f"worktree:      {'removed by --cleanup' if result.cleaned_up else result.worktree}")
     if result.applied:
         print(f"applied:       {len(result.applied)} file(s) -> {repo}")

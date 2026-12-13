@@ -20,9 +20,77 @@ und `_meta/<taskId>/receipt.json` zusammen erhalten bleiben. Das gilt auch
 für `needs_human`. Die menschliche Freigabe erfolgt im Monitor und ist an
 Review-Event und Changeset-Hash gebunden.
 
-`orchestrator.main --cleanup` ist davon unabhängig: Die Option verwirft nach
-dem Lauf ausdrücklich den Worktree **und** die Metadaten, auch bei Fehlern.
-Für einen späteren Review oder Apply diese Option weglassen.
+Mit `orchestrator.main --cleanup` werden nach einem endgültigen und bestätigten
+Abschluss Worktree **und** Metadaten verworfen. Auch ein endgültig abgelehnter
+Lauf kann diese Bedingung erfüllen. Bei offener Zustellung, unklarem Apply
+oder fehlgeschlagener Wiederaufnahme bleiben die Nachweise erhalten.
+
+Für eine spätere Prüfung, menschliche Entscheidung oder Übernahme
+`--cleanup` weglassen. Vor dem Löschen den Worktree und das gesamte
+Metadatenverzeichnis zusammen sichern. Bei `research-only` gehören dazu
+`research.md` und `plan.md`, bei `test-only` die relativen Testdateien
+im Worktree und `tester.lock.json`. Beim erneuten Start prüft die Pipeline
+Dateipfade und Prüfsummen. Der Monitor zeigt die historisch belegte
+Lieferung auch dann, wenn Dateien inzwischen gelöscht wurden.
+
+## Einen unterbrochenen Auftrag fortsetzen
+
+Für einen Prozessneustart dieselbe Task-ID, das ursprüngliche Ticket,
+das Ziel und dasselbe Arbeitsverzeichnis angeben. Vorher prüfen, dass
+der frühere Prozess beendet ist. Ein Beispiel für eine lokale CLI-Task
+mit den Shell-Variablen `TASK_ID`, `TICKET`, `ZIEL` und `ROOT` ist
+
+```bash
+mise exec -- python -m orchestrator.main --task-id "$TASK_ID" \
+  --ticket "$TICKET" --repo "$ZIEL" --worktree-root "$ROOT"
+```
+
+Der Prozess braucht Zugriff auf dieselbe JetStream-Historie und dieselbe
+Modellkonfiguration. Ausgelassene Optionen übernehmen die gespeicherten
+Werte. Das gilt auch für ein ursprünglich beauftragtes `--apply`. Wer
+Apply später hinzufügen will, verwendet den [separaten Dry-Run und
+Apply](#abgebrochenes-apply) mit einem passenden Receipt. Änderungen an
+Ticket, Testvertrag, Budgets, Rollen oder Strategie erfordern eine neue
+Task-ID. Die Diagnose nennt das betroffene Feld. Die Resume-Schaltfläche
+im Monitor setzt einen pausierten Prozess mit SIGCONT fort. Der Worker
+behandelt eine wiederholte Queue-Nachricht als Duplikat.
+
+`_meta/<taskId>/state.json` enthält die Auftragsversion `order.version`,
+die letzte abgeschlossene Stufe im Format `v1/<Stufe>`, die Einstellungen
+je Rolle und die Hashes der gebundenen Dateien und Events. Die originale
+Ticketkopie liegt daneben in `ticket.md`. Den Ordner wie den Auftrag selbst
+vertraulich behandeln. Schlüssel bleiben in der lokalen Providerkonfiguration.
+
+| Checkpoint | Verhalten beim Neustart |
+|---|---|
+| `completion` ist leer | Die Pipeline prüft die Eingaben und führt die nächste offene Stufe aus. |
+| `completion` vorhanden, `delivered: false` | Der Prozess prüft die ursprüngliche Event-ID samt Inhalt und bestätigt oder sendet genau dieses Event. Dieser Aufruf startet keine Agenten. |
+| `delivered: true`, Stufe `v1/done` | Der Prozess prüft das belegte Ergebnis und gibt es erneut aus. |
+| `delivered: true`, frühere Stufe | Der abgeschlossene Versuch ist fehlgeschlagen. Ein weiterer Aufruf kann nach der letzten gültigen Stufe fortsetzen, sofern der Worktree noch dazu passt. |
+| `applying: true` | Alle vom Receipt benannten Ziele und das Journal prüfen. Nur ein vollständig passender Zielstand wird automatisch bestätigt. Bei Unklarheit stoppt die Pipeline ohne erneutes Kopieren. |
+
+Fehlen Herkunft oder Teile der gebundenen Historie, die Automatik stoppen.
+Vor der Klärung weder den Checkpoint umschreiben noch ein Siegel neu
+erzeugen. Nach einem Abbruch innerhalb einer schreibenden Stufe kann der
+Worktree vom letzten gültigen Stand abweichen. Den ursprünglichen Stand aus
+einer bekannten Sicherung wiederherstellen oder eine neue Task-ID verwenden.
+
+### Versionswechsel und Rücknahme
+
+1. Neue Starts anhalten. Die Register in `_runs`, die Checkpoints in
+   `_meta` und offene Apply-Journale inventarisieren. Alte Aufträge nach
+   Möglichkeit mit ihrer bisherigen Version abschließen. Für einen Altstand
+   ohne gebundenen Auftrag eine neue Task-ID anlegen. Die alten Daten zur
+   Einsicht erhalten.
+2. CLI, Worker und Monitor gemeinsam aktualisieren. Die versionierten
+   Stufennamen verhindern, dass alte Worker den neuen Checkpoint
+   weiterverarbeiten. Testagenten und einen isolierten Stream für die
+   Abnahme verwenden. `tests/test_checkpoint_process.py` prüft die
+   Startargumente aller drei Wege mit echten Prozessabbrüchen.
+3. Bei Rücknahme neue Starts wieder anhalten. Offene Zustellungen mit der
+   passenden Software klären. Worktrees, Checkpoints und Receipts sichern.
+   Bei unsicherem Apply vor jeder weiteren Übernahme Zielstand, Receipt und
+   Journal abgleichen. Nur kompatible Aufträge mit alter Software betreiben.
 
 ## Abgebrochenes Apply
 
@@ -66,7 +134,9 @@ mise run cleanup -- --older-than-days 30 --execute
 ```
 
 - Grundlage ist ein abgeschlossener Registereintrag oder bei CLI-Läufen ohne
-  Register ein Checkpoint mit `stage: done`. Aktive und unbekannte Zustände
+  Register ein abgeschlossener Checkpoint. Bei Version 1 müssen `v1/done`
+  und die Zustellbestätigung vorliegen, auch mit abgeschlossenem Register.
+  Aktive und unbekannte Zustände
   sowie beschädigte Register werden übersprungen. Das Alter wird pro Artefakt
   anhand der letzten Änderung bestimmt.
 - Standardmäßig bleiben `_meta` und Receipts erhalten. Bei einem versiegelten
@@ -156,7 +226,11 @@ synthetischen Events, frische Streams, 100 serielle bestätigte Publishes,
 danach paralleles Befüllen. Je 20 Task-Replays und warme Dashboard-Partial-
 Antworten im Prozess. Kein Browser, LLM oder Produktionsnetz. Die eine
 Nachricht zum Schluss misst manuelles Nachholen, nicht die Live-SSE-Latenz.
-Linux-Peak-RSS umfasst den gesamten Python-Testprozess seit dem Start.
+Die Spitzen-RSS unter Linux und macOS umfasst den gesamten Python-Testprozess
+seit dem Start. Zusätzlich vergleicht der Test vier Nutzlastprofile mit
+je zwei Durchläufen. Nach einer unterbrochenen Verbindung prüft er den
+nachgeholten Stand gegen ein vollständiges Replay. Die folgende ältere
+Referenz umfasst nur die fünf Größen.
 
 Beispielmessung unter Linux arm64, Python 3.11.18, lokaler NATS Server 2.11.17,
 Replay-Batch 256, Cache 100, Historienseite 50. Die Tests setzen das
@@ -175,3 +249,31 @@ langsamer Datenträger können Startzeit und Speicherverbrauch erhöhen.
 Die vorletzte Zeile hat 500 statt 200 Events je Task. Der Kaltstart liest
 das gesamte noch verfügbare Log; Wiederverbindungen holen im Normalfall nur
 die späteren Sequenzen nach.
+
+### Reichweite und Rückweg
+
+Die [Messreihe zur Aufbewahrung](RETENTION.md) rechnet mit 60 Tasks zu
+je 100 Events pro Tag. Bei kleinen, typischen und gemischten Ausgaben
+greift zuerst das Alter von 30 Tagen. Bei zehn Ausgaben zu je 128 KiB pro Task reichen
+2 GiB für **26,48 Tage**, bei 25 % Zusatzlast für **21,18 Tage**.
+Für 30 Tage mit dieser Reserve werden rechnerisch 225.000 Nachrichten
+und aufgerundet 2,84 GiB benötigt. Die 500.000 Nachrichten genügen.
+Bei dauerhaft großen Ausgaben 4 GiB Streamgröße prüfen. So bliebe die
+Belegung auch mit Reserve unter 80 %. Die Standardwerte bleiben unverändert.
+Auch die Zahl der Events pro Task beobachten. Bei 500 kleinen Events
+pro Task greift die Nachrichtengrenze mit Reserve bereits nach 13,33 Tagen.
+
+Beim Warnwert von 80 %, einem zu jungen ältesten Event oder steigendem
+Nachlauf die offenen Reviews und unbestätigten Abschlüsse prüfen.
+Neue Starts bei Bedarf drosseln. Vor einer Erweiterung reale Tagesmengen
+messen, Speicherplatz und Sicherung prüfen und den Kaltstart mit der
+geplanten Größe testen. Schon bei 12.000 Events verfehlten die
+Nutzlastprofile unter paralleler Testlast das Ziel von zwei Sekunden.
+
+Für den Rückweg bei Problemen neue Starts anhalten, Checkpoints,
+Receipts und Stream sichern und die letzte getestete Software mit
+kompatiblen Aufträgen einsetzen. Ein erhöhtes Limit am vorhandenen
+Stream beibehalten, bis eine getrennt geplante Rücknahme möglich ist.
+Die Migration verkleinert keine endlichen Limits. Weder das Zurücksetzen
+der Umgebung noch eine spätere Erweiterung stellt verdrängte Evidenz
+wieder her.

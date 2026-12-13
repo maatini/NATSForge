@@ -9,7 +9,7 @@ from pathlib import Path
 from agents.verifier import decide_gate
 from events.schema import AGENT_BUILDER, SUBJECTS, make_event
 from orchestrator.changeset import FileEntry, changeset_hash
-from orchestrator.target_contract import is_green, run_command
+from orchestrator.target_contract import gate_is_green, run_command
 
 
 def _entry(path: str, digest: str = "aaa", action: str = "write") -> FileEntry:
@@ -125,10 +125,12 @@ def test_gate_rejects_pytest_exit_5(tmp_path: Path):
     tests_dir = tmp_path / "tests"
     tests_dir.mkdir()
     (tests_dir / "__init__.py").write_text("")
-    result = run_command(tmp_path, [sys.executable, "-m", "pytest", "-q"])
+    command = [sys.executable, "-m", "pytest", "-q"]
+    result = run_command(tmp_path, command)
     assert result.exit_code == 5
-    assert is_green(result.exit_code, (0,)) is False
-    gate, reason = decide_gate(False, (), "", [], None)
+    green = gate_is_green(command, result, (0, 5))
+    assert not green
+    gate, reason = decide_gate(green, (), "", [], None)
     assert gate == "rejected"
     assert reason == "tests failed"
 

@@ -346,6 +346,8 @@ def _completion_detail(flow: Flow) -> str:
     both without inventing data.
     """
     outcome = flow.outcome
+    if flow.summary.triage_action:
+        return flow.summary.triage_action
     if not outcome.reason:
         if outcome.review == "needs_human":
             if flow.summary.awaiting_human:
@@ -481,7 +483,7 @@ def _stepper(flow: Flow, cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
     if strategy_id == "reject" or triage_outcome == "reject":
         triage_status = "rejected"
     elif triage_outcome == "needs_human":
-        triage_status = "needs_human"
+        triage_status = "failed"
     else:
         triage_status = ""
     if triage_status:
@@ -543,13 +545,14 @@ def flow_view(flow: Flow, *, now: datetime | None = None) -> dict[str, Any]:
                     max(0.0, min(100.0, 100.0 * (started_dt - created_dt).total_seconds() / total_s)),
                     1,
                 )
+        status = "failed" if run.role == "triage" and run.status == "needs_human" else run.status
         cards.append(
             {
                 "number": number,
                 "role": role_label(run.role),
                 "attempt": run.attempt,
-                "status": run.status,
-                "tone": _run_tone(run.status),
+                "status": status,
+                "tone": _run_tone(status),
                 "duration": format_duration(run.duration_s),
                 "elapsed": elapsed,
                 "duration_pct": dur_pct,
@@ -624,7 +627,8 @@ def flow_view(flow: Flow, *, now: datetime | None = None) -> dict[str, Any]:
             "approved": "approved",
             "rejected": "rejected",
         }.get(flow.outcome.human, flow.outcome.human),
-        "reason": flow.outcome.reason,
+        "reason": flow.summary.triage_action or flow.outcome.reason,
+        "apply_failed": flow.summary.apply_failed,
         "reason_detail": _completion_detail(flow),
         "merge_allowed": flow.outcome.merge_allowed,
         "merge_label": "YES" if flow.outcome.merge_allowed else "NO",

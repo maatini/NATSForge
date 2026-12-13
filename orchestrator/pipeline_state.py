@@ -1,15 +1,15 @@
 """Durable pipeline checkpoint (PipelineState) and its fail-closed checks.
 
-Extracted from orchestrator.pipeline (plan Phase 3A); serialization
-is unchanged so old _meta/<task>/state.json checkpoints still load."""
+Legacy checkpoints remain readable for inspection. Only bound orders resume."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -66,8 +66,23 @@ class PipelineState:
     effective_timeout: int | None = None
     effective_max_repairs: int | None = None
 
+    order: dict[str, Any] = field(default_factory=dict)
+    roles: dict[str, dict[str, Any]] = field(default_factory=dict)
+    files: dict[str, str] = field(default_factory=dict)
+    evidence: tuple[str, ...] = ()
+    completion: dict[str, Any] | None = None
+    delivered: bool = False
+    applying: bool = False
+
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
+            "order": self.order,
+            "roles": self.roles,
+            "files": self.files,
+            "evidence": list(self.evidence),
+            "completion": self.completion,
+            "delivered": self.delivered,
+            "applying": self.applying,
             "taskId": self.task_id,
             "stage": self.stage,
             "changesetHash": self.changeset_hash,
@@ -100,6 +115,12 @@ class PipelineState:
             "effectiveMaxRepairs": self.effective_max_repairs,
         }
 
+        if self.order:
+            # Older workers must not silently read this as an unbound checkpoint.
+            data["stage"] = f"v1/{self.stage}"
+            data["checksums"] = _checksums(data)
+        return data
+
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> PipelineState:
         if not isinstance(data, dict):
@@ -107,9 +128,7 @@ class PipelineState:
         task_id = data.get("taskId")
         if not isinstance(task_id, str) or not task_id:
             raise StateError("pipeline state has no taskId")
-        stage = data.get("stage", "created")
-        if stage not in STAGES:
-            raise StateError(f"unknown pipeline stage: {stage!r}")
+        stage = _validate_checkpoint(data)
         applied = data.get("applied") or []
         if not isinstance(applied, list) or not all(isinstance(item, str) for item in applied):
             raise StateError("pipeline state 'applied' must be a list of paths")
@@ -155,6 +174,13 @@ class PipelineState:
                 raise StateError(f"pipeline state '{key}' must be an integer or null")
             effective_counts[key] = value
         return cls(
+            order=data.get("order", {}),
+            roles=data.get("roles", {}),
+            files=data.get("files", {}),
+            evidence=tuple(data.get("evidence", [])),
+            completion=data.get("completion"),
+            delivered=data.get("delivered", False),
+            applying=data.get("applying", False),
             task_id=task_id,
             stage=stage,
             changeset_hash=_text(data, "changesetHash"),
@@ -210,12 +236,51 @@ class PipelineState:
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(tmp_name, target)
+            if os.name == "posix":
+                directory = os.open(target.parent, os.O_RDONLY)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
         except BaseException:
             try:
                 os.unlink(tmp_name)
             except OSError:
                 pass
             raise
+
+
+def _validate_checkpoint(data: Mapping[str, Any]) -> str:
+    stage = data.get("stage", "created")
+    if data.get("order") or "checksums" in data:
+        expected = data.get("checksums")
+        if not isinstance(expected, dict):
+            raise StateError("missing checkpoint checksums")
+        actual = _checksums(data)
+        changed = [key for key in expected.keys() | actual.keys() if expected.get(key) != actual.get(key)]
+        if changed:
+            raise StateError(f"checkpoint fields changed: {', '.join(sorted(changed))}")
+        if not isinstance(stage, str) or not stage.startswith("v1/"):
+            raise StateError("unsupported checkpoint format")
+        stage = stage[3:]
+    if stage not in STAGES:
+        raise StateError(f"unknown pipeline stage: {stage!r}")
+    for key in ("order", "roles", "files"):
+        if not isinstance(data.get(key, {}), dict):
+            raise StateError(f"invalid checkpoint {key}")
+    for key in ("delivered", "applying"):
+        if not isinstance(data.get(key, False), bool):
+            raise StateError(f"invalid checkpoint {key}")
+    if data.get("completion") is not None and not isinstance(data["completion"], dict):
+        raise StateError("invalid checkpoint completion")
+    return stage
+
+
+def _checksums(data: Mapping[str, Any]) -> dict[str, str]:
+    return {
+        key: hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+        for key, value in data.items() if key != "checksums"
+    }
 
 
 def _text(data: Mapping[str, Any], key: str) -> str:
@@ -238,7 +303,7 @@ def _optional_text(data: Mapping[str, Any], key: str) -> str | None:
 
 def ensure_checkpoint_matches(state: PipelineState, worktree: Path) -> None:
     """Fail closed when the worktree differs from the last checkpoint."""
-    if state.stage == "created":
+    if state.stage == "created" and not state.order:
         return
     current = changeset_hash(snapshot_changes(worktree))
     if state.changeset_hash != current:
@@ -267,5 +332,3 @@ def ensure_strategy_matches(state: PipelineState, hint: str) -> None:
             "resume --strategy hint differs from the recorded hint "
             f"({state.strategy_hint!r} != {hint!r})"
         )
-
-

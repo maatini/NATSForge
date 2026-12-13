@@ -8,7 +8,7 @@
     {% if view.outcome.completed and view.outcome.tone == 'fail' %}
       <section class="diagnosis panel">
       {% set failed = view.cards|selectattr('tone','eq','fail')|list|last %}
-      <h2>{% if view.outcome.cancelled %}Run cancelled{% elif failed %}{{ failed.role }} · {{ failed.status }}{% else %}Checks not passed{% endif %}</h2>
+      <h2>{% if view.outcome.cancelled %}Run cancelled{% elif view.outcome.apply_failed %}Apply failed{% elif failed %}{{ failed.role }} · {{ failed.status }}{% else %}Checks not passed{% endif %}</h2>
       <p>{{ view.outcome.reason or (failed.result if failed else '') or 'No completion reason recorded.' }}</p>
       {% if failed %}<a href="#stage-{{ failed.number }}">Inspect {{ failed.role }}</a> · {% endif %}<a href="#tests">Check test results</a>
       </section>
@@ -39,7 +39,8 @@
     {% else %}<p class="muted">No stage events yet.</p>{% endif %}
   <p class="outcome tone-{{ view.outcome.tone }}">
     <strong>Run {{ view.outcome.status }}</strong>
-    {% if view.outcome.merge_allowed %}· <strong>Checks passed</strong>
+    {% if view.outcome.apply_failed %}· Checks passed · <strong>Apply failed</strong>
+    {% elif view.outcome.merge_allowed %}· <strong>Checks passed</strong>
     {% elif view.outcome.completed and view.outcome.tone == 'ok' %}· Output ready
     {% elif view.outcome.completed %}· No apply clearance{% endif %}
     {% if view.orphans %}<span class="chip">{{ view.orphans }} events without a stage</span>{% endif %}

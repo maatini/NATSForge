@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from orchestrator import stages_triage
+from orchestrator import stages_review, stages_triage
 from orchestrator.main import _print_result, main
 from orchestrator.pipeline import Pipeline, PipelinePaths, PipelineState
 from tests.fakes.fake_triage import build_classification
@@ -184,8 +184,8 @@ async def test_reject_preflight_ends_without_turns_or_leaked_cleanup_paths(tmp_p
                  research_mode="on", cleanup=True)
     js = []
     monkeypatch.setattr("orchestrator.pipeline.connect_js", AsyncMock(return_value=(AsyncMock(), js)))
-    monkeypatch.setattr(pipeline_setup, "replay_task_events", AsyncMock(return_value=[]))
-    for module in (stages_triage, pipeline_setup):
+    monkeypatch.setattr(pipeline_setup, "replay_task_events", AsyncMock(return_value=js))
+    for module in (stages_triage, pipeline_setup, stages_review):
         monkeypatch.setattr(module, "publish_event", AsyncMock(side_effect=lambda bus, event: bus.append(event)))
     result = await p.execute()
     assert result.exit_code == 1 and not result.worktree.exists()
@@ -193,3 +193,29 @@ async def test_reject_preflight_ends_without_turns_or_leaked_cleanup_paths(tmp_p
                                        "factory.task.completed"]
     _print_result(result, repo)
     assert str(result.worktree) not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("intent,confidence,expected", [
+    ("implement", "low", "Clarify the ticket and restart with a new task ID"),
+    ("invalid", "high", "triage classification invalid"),
+])
+async def test_triage_stops_without_a_monitor_decision(workflow, monkeypatch, capsys, intent, confidence, expected):
+    from monitor.dashboard import task_status
+    from monitor.status import summarize
+
+    p, calls = workflow
+    monkeypatch.setenv("FAKE_TRIAGE_CONFIDENCE", confidence)
+    monkeypatch.setenv("FAKE_TRIAGE_WORK_INTENT", intent)
+    await p._run_stages()
+    result = p._result()
+    assert calls == ["triage"]
+    _print_result(result, p.repo)
+    output = capsys.readouterr().out
+    assert result.exit_code == 1 and not result.pending
+    assert "Merge allowed: no" in output and expected in output
+    assert "decision in the monitor" not in output
+    event = p._completion_event()
+    assert not event["payload"]["awaitingHuman"]
+    summary = summarize(p.task_id, [*p.js, event])
+    assert task_status(summary) == "failed"
+    assert not summary.awaiting_human and not summary.outcome.pending

@@ -376,11 +376,22 @@ async def test_existing_worktree_without_state_raises_file_exists_error(tmp_path
 def reviewed(tmp_path, monkeypatch):
     """Reopen the same real checkpoint against a retained in-memory history."""
     p = _pipeline(_copy_target(tmp_path), tmp_path / "wt", "resume-review")
-    p.apply = True
+    from dataclasses import replace
+
+    from orchestrator.checkpoint import (
+        bind_files,
+        fingerprint,
+        order_record,
+        resolve_roles,
+    )
+    from orchestrator.nats_client import history_hashes
+
+    p._configure(replace(p.spec, apply=True))
     p.paths = PipelinePaths.for_task(p.worktree_root, p.task_id)
     p.paths.sidecar.mkdir(parents=True)
     p.paths.baseline.write_text("{}")
-    (p.worktree_root / p.task_id).mkdir()
+    worktree = create_worktree(p.repo, p.task_id, p.worktree_root)
+    (p.paths.sidecar / "ticket.md").write_bytes(p.ticket_bytes)
     files = (FileEntry("utils.py", "new", "write"),)
     digest = changeset_hash(files)
     p.state = PipelineState(
@@ -388,12 +399,20 @@ def reviewed(tmp_path, monkeypatch):
         gate="passed", review="passed", review_hash=digest,
         reason="test command passed", classification=_classification_dict(),
     )
-    p.state.save(p.paths.state)
+    p.state.order = order_record(p, worktree)
+    resolve_roles(p)
+    for path in (p.paths.triage, p.paths.architecture, p.paths.plan, p.paths.lock):
+        path.write_text("{}")
+    bind_files(p.state, p.paths, "ticket.md", "baseline.json", "triage.json",
+               "architecture.md", "plan.md", "tester.lock.json")
     events = [
-        {"type": "factory.task.created"},
+        {"type": "factory.task.created", "payload": {"orderHash": fingerprint(p.state.order)}},
         {"type": "factory.gate.passed", "eventId": "g", "payload": {"changesetHash": digest}},
         {"type": "factory.review.passed", "eventId": "r", "payload": {"changesetHash": digest}},
     ]
+
+    p.state.evidence = history_hashes(events[:1])
+    p.state.save(p.paths.state)
 
     async def publish(js, event):
         js.append(event)
@@ -401,7 +420,7 @@ def reviewed(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "orchestrator.pipeline.connect_js", AsyncMock(return_value=(AsyncMock(), events))
     )
-    for module in ("pipeline", "stages_review", "pipeline_setup"):
+    for module in ("stages_review", "pipeline_setup"):
         monkeypatch.setattr(f"orchestrator.{module}.publish_event", publish)
     for module in ("pipeline_setup", "stages_review"):
         monkeypatch.setattr(
@@ -412,6 +431,16 @@ def reviewed(tmp_path, monkeypatch):
     apply = Mock(return_value=["utils.py"])
     monkeypatch.setattr("orchestrator.stages_review.apply_changes", apply)
     return p, events, apply
+
+
+def _disable_apply(p, events):
+    from orchestrator.checkpoint import fingerprint
+    from orchestrator.nats_client import history_hashes
+
+    p.state.order["options"]["apply"] = False
+    events[0]["payload"]["orderHash"] = fingerprint(p.state.order)
+    p.state.evidence = history_hashes(events[:1])
+    p.state.save(p.paths.state)
 
 
 @pytest.mark.parametrize("stage", ["review", "sealed", "done"])
@@ -437,7 +466,7 @@ async def test_resume_reuses_seal_once_and_never_reapplies(reviewed, stage):
 @pytest.mark.parametrize("broken", ["seal", "gate", "review", "receipt", "hash", "no_receipt"])
 async def test_resume_refuses_missing_or_inconsistent_seal(reviewed, stage, broken):
     p, events, apply = reviewed
-    p.apply = False
+    _disable_apply(p, events)
     assert (await p.execute()).exit_code == 0
     p.apply = True
     p.state.stage = stage
@@ -485,7 +514,7 @@ async def test_resume_keeps_recorded_apply_error_after_successful_seal(reviewed,
 )
 async def test_resume_rejects_later_conflicting_verdicts(reviewed, event_type):
     p, events, apply = reviewed
-    p.apply = False
+    _disable_apply(p, events)
     if event_type == "review.needs_human":
         events[2]["type"] = f"factory.{event_type}"
         p.state.review = "needs_human"
@@ -540,20 +569,15 @@ async def test_resume_from_test_stage_skips_plan_for_unchanged_worktree(
     repo = _copy_target(tmp_path)
     worktree_root = tmp_path / "wt"
     task_id = "resume-task"
-    first = await _run(
-        nats_url, tmp_path, task_id, repo=repo, worktree_root=worktree_root
-    )
-    assert first.exit_code == 0
-    state_path = worktree_root / "_meta" / task_id / "state.json"
-    state = json.loads(state_path.read_text(encoding="utf-8"))
-    assert state["stage"] == "done"
-    assert state["strategyCatalogVersion"] == 3
-    assert state["classification"] is not None
-    assert state["classification"]["workIntent"] == "implement"
-    # Rewind the checkpoint to the "test" milestone: plan and tester already
-    # ran and the worktree still matches the recorded changeset hash.
-    state["stage"] = "test"
-    state_path.write_text(json.dumps(state, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    first = Pipeline(ticket=SAMPLE_TICKET, repo=repo, worktree_root=worktree_root,
+                     nats_url=nats_url, task_id=task_id, max_turns=5, timeout=30, **_fakes())
+    first._build_gate = AsyncMock(side_effect=StopRun)
+    with pytest.raises(StopRun):
+        await first.execute()
+    state_path = first.paths.state
+    state = PipelineState.load(state_path)
+    assert state.stage == "test" and state.strategy_catalog_version == 3
+    assert state.classification["workIntent"] == "implement"
 
     second = await _run(
         nats_url, tmp_path, task_id, repo=repo, worktree_root=worktree_root
@@ -583,11 +607,11 @@ async def test_resume_from_test_stage_skips_plan_for_unchanged_worktree(
     ]
     assert len(triage_starts) == 1
     assert types.count(SUBJECTS["factory.triage.decided"]) == 1
-    # The tester milestone was skipped, the builder/gate/review ran again.
-    assert types.count(SUBJECTS["factory.review.passed"]) == 2
-    assert types.count(SUBJECTS["factory.task.completed"]) == 2
+    # A genuine interruption must not generate a spurious completion.
+    assert types.count(SUBJECTS["factory.review.passed"]) == 1
+    assert types.count(SUBJECTS["factory.task.completed"]) == 1
     resumed_state = json.loads(state_path.read_text(encoding="utf-8"))
-    assert resumed_state["stage"] == "done"
+    assert PipelineState.from_dict(resumed_state).stage == "done"
     assert resumed_state["gate"] == "passed"
     assert resumed_state["review"] == "passed"
 
@@ -617,7 +641,7 @@ async def test_resume_refuses_worktree_changed_after_checkpoint(
     types = [event["type"] for event in events]
     assert types.count(SUBJECTS["factory.plan.published"]) == 1
     rejected = [event for event in events if event["type"] == SUBJECTS["factory.gate.rejected"]]
-    assert "worktree changed since checkpoint" in rejected[-1]["payload"]["reason"]
+    assert not rejected  # A failed resume cannot rewrite the original verdict.
 
 
 async def test_existing_worktree_without_state_rejects_run(
@@ -638,3 +662,159 @@ async def test_existing_worktree_without_state_rejects_run(
     assert "worktree already exists" in result.reason
     events = await _events(nats_url, task_id)
     assert SUBJECTS["factory.task.created"] not in [event["type"] for event in events]
+
+
+class StopRun(BaseException):
+    """Simulate abrupt termination without the orchestrator's error handler."""
+
+
+@pytest.mark.parametrize("change", ["ticket", "omitted", "identical", "budget", "apply", "plan"])
+async def test_resume_binds_order_before_builder(tmp_path, nats_url, monkeypatch, change):
+    from agents import builder
+    from orchestrator import stages_build
+
+    ticket = tmp_path / "order.md"
+    ticket.write_bytes(SAMPLE_TICKET.read_bytes())
+    options = dict(ticket=ticket, repo=_copy_target(tmp_path), task_id="bound-order",
+                   worktree_root=tmp_path / "wt", nats_url=nats_url, **_fakes())
+    first = Pipeline(**options, max_turns=80, timeout=41, review_mode="demo")
+    monkeypatch.setattr(first, "_build_gate", AsyncMock(side_effect=StopRun))
+    with pytest.raises(StopRun):
+        await first.execute()
+    checkpoint = first.paths.state.read_bytes()
+    events = await _events(nats_url, first.task_id)
+    if change == "ticket":
+        ticket.write_text("Multiply instead")
+    elif change == "plan":
+        first.paths.plan.write_text("Different plan")
+    elif change == "identical":
+        options.update(max_turns=80, timeout=41, review_mode="demo")
+    elif change == "budget":
+        options.update(max_turns=12)
+    elif change == "apply":
+        options.update(apply=True)
+    capture = AsyncMock(wraps=stages_build._run_process)
+    monkeypatch.setattr(stages_build, "_run_process", capture)
+    success = change in {"identical", "omitted"}
+    result = await Pipeline(**options, cleanup=not success).execute()
+    if success:
+        assert result.exit_code == 0, result.reason
+        command, timeout, env, role = capture.await_args_list[0].args
+        args = builder.parse_args(command[2:])
+        assert role == "builder" and args.max_turns == 80 and timeout == 41
+        assert env["FACTORY_REVIEW_MODE"] == "demo"
+        assert Path(args.ticket) != ticket
+        assert Path(args.ticket).read_bytes() == ticket.read_bytes()
+    else:
+        capture.assert_not_awaited()
+        assert result.exit_code == 1 and "new task ID" in result.reason
+        assert ("max_turns" if change == "budget" else change) in result.reason
+        assert first.paths.state.read_bytes() == checkpoint
+        assert await _events(nats_url, first.task_id) == events
+
+
+@pytest.mark.parametrize("strategy", ["research-only", "test-only"])
+@pytest.mark.parametrize("change", ["missing", "content", "mode", "redirect", "intact"])
+async def test_resume_rechecks_delivered_output(nats_url, tmp_path, strategy, change):
+    from tests.test_triage import FAKE_RESEARCHER
+
+    opts = dict(repo=_copy_target(tmp_path), strategy=strategy, researcher=str(FAKE_RESEARCHER))
+    first = await _run(nats_url, tmp_path, "delivery", **opts)
+    assert first.exit_code == 0, first.reason
+    paths = PipelinePaths.for_task(tmp_path / "wt", "delivery")
+    original = paths.state.read_bytes()
+    events = await _events(nats_url, "delivery")
+    path = paths.plan if strategy == "research-only" else first.worktree / "tests/test_utils.py"
+    if change == "missing":
+        path.unlink()
+    elif change == "content":
+        path.write_text("changed")
+    elif change == "mode":
+        path.chmod(0)
+    elif change == "redirect":
+        other = path.rename(tmp_path / "elsewhere")
+        path.symlink_to(other)
+    again = await _run(nats_url, tmp_path, "delivery", **opts)
+    assert again.exit_code == int(change != "intact"), again.reason
+    if change != "intact":
+        assert path.name in again.reason and not again.output_artifacts
+    else:
+        assert again.output_artifacts == first.output_artifacts
+    assert paths.state.read_bytes() == original
+    assert await _events(nats_url, "delivery") == events
+
+
+@pytest.mark.parametrize("stored", [True, False])
+async def test_completion_recovery_preserves_event_and_never_reapplies(reviewed, monkeypatch, stored):
+    p, events, apply = reviewed
+    captured = []
+    p.cleanup = True
+
+    async def fail_once(js, event):
+        if event["type"] == "factory.task.completed":
+            captured.append(event)
+            if stored:
+                js.append(event)
+            raise TimeoutError("no acknowledgement")
+        js.append(event)
+
+    with monkeypatch.context() as patch:
+        patch.setattr("orchestrator.stages_review.publish_event", fail_once)
+        result = await p.execute()
+    assert result.exit_code == 1 and not result.cleaned_up and not result.merge_allowed
+    state = PipelineState.load(p.paths.state)
+    assert "delivery unconfirmed" in result.reason and "same task ID" in result.reason
+    assert [state.completion] == captured and not state.delivered
+    p.cleanup = False
+    assert (await p.execute()).exit_code == 0
+    assert PipelineState.load(p.paths.state).delivered
+    assert (await p.execute()).exit_code == 0
+    assert [e for e in events if e["type"] == "factory.task.completed"] == captured
+    apply.assert_called_once()
+
+
+@pytest.mark.parametrize("damage", ["origin", "middle", "conflict", "lost", "legacy", "options"])
+async def test_resume_retains_checkpoint_on_incomplete_evidence(reviewed, damage):
+    p, events, apply = reviewed
+    assert (await p.execute()).exit_code == 0
+    if damage == "origin":
+        events.pop(0)
+    elif damage == "middle":
+        events.pop(1)
+    elif damage == "conflict":
+        events.append({**events[-1], "payload": {"reason": "another result"}})
+    elif damage == "lost":
+        events.pop()
+    elif damage == "legacy":
+        PipelineState(p.task_id).save(p.paths.state)
+    else:
+        raw = json.loads(p.paths.state.read_text())
+        raw["order"]["options"]["max_turns"] = 1
+        p.paths.state.write_text(json.dumps(raw))
+    history = list(events)
+    state = p.paths.state.read_bytes()
+    p.cleanup = True
+    result = await p.execute()
+    assert result.exit_code == 1 and not result.cleaned_up and not result.merge_allowed
+    assert "new task ID" in result.reason
+    assert events == history and p.paths.state.read_bytes() == state
+    apply.assert_called_once()
+
+
+@pytest.mark.parametrize("receipt_missing", [True, False])
+async def test_uncertain_apply_never_copies_again(reviewed, receipt_missing):
+    p, events, apply = reviewed
+    apply.side_effect = StopRun
+    with pytest.raises(StopRun):
+        await p.execute()
+    assert PipelineState.load(p.paths.state).applying
+    if receipt_missing:
+        p.paths.receipt.unlink()
+    before = p.paths.state.read_bytes()
+    p.cleanup = True
+    result = await p.execute()
+    assert result.exit_code == 1
+    assert ("receipt" if receipt_missing else "uncertain apply") in result.reason
+    assert not result.cleaned_up and p.paths.state.read_bytes() == before
+    assert events[-1]["type"] == "factory.run.sealed"
+    apply.assert_called_once()

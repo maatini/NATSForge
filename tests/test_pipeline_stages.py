@@ -118,8 +118,12 @@ async def test_empty_pytest_baseline_never_resumes_as_green(
             marks=pytest.mark.skipif(os.name == "nt", reason="POSIX signal exit status"),
         ),
         ((sys.executable, "-c", "raise SystemExit(1)"), None),
+        pytest.param(None, "pytest exit 4", id="invalid-addopts"),
+        pytest.param(None, None, id="failed-test"),
+        pytest.param(None, "pytest exit 2", id="unrelated-collection-error"),
+        pytest.param(None, "pytest exit 5", id="empty-suite"),
+        pytest.param(None, "pytest exit 0", id="green-suite"),
     ],
-    ids=["timeout", "missing-binary", "aborted", "test-failure"],
 )
 async def test_tester_command_must_confirm_red(
     pipeline, monkeypatch, strategy, command, diagnostic
@@ -129,7 +133,10 @@ async def test_tester_command_must_confirm_red(
     p.state.strategy_id = strategy
     p.state.classification = build_classification()
     p.state.effective_max_repairs = 0
-    p.contract = replace(p.contract, command=command)
+    if command is not None:
+        p.contract = replace(p.contract, command=command, builtin_pytest=False)
+    if diagnostic == "pytest exit 4":
+        (p.repo / "pytest.ini").write_text("[pytest]\naddopts = --unknown-project-setting\n")
     monkeypatch.setenv("FACTORY_SANDBOX", "process")
     if diagnostic == "timeout":
         monkeypatch.setattr(p, "_stage_timeout", lambda: 0)
@@ -142,7 +149,12 @@ async def test_tester_command_must_confirm_red(
     async def write_test(*_args):
         test = p.repo / "tests" / "test_new.py"
         test.parent.mkdir()
-        test.write_text("def test_new():\n    assert False\n")
+        source = {
+            "pytest exit 2": "import missing_dependency\n",
+            "pytest exit 5": "# no test\n",
+            "pytest exit 0": "def test_new(): assert True\n",
+        }.get(diagnostic, "def test_new():\n    assert False\n")
+        test.write_text(source)
         digest = hashlib.sha256(test.read_bytes()).hexdigest()
         entries.append(FileEntry("tests/test_new.py", digest, "write"))
         return 0, "", False

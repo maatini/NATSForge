@@ -12,11 +12,16 @@ from typing import Any
 from orchestrator.classification import Classification, RepoSignals
 from orchestrator.pipeline_state import PipelineState
 from orchestrator.pipeline_types import PipelinePaths, PipelineResult
+from orchestrator.run_spec import RunSpec
 from orchestrator.strategies import Strategy
 from orchestrator.target_contract import TargetContract, TriageDecision
 
 
 class PipelineContextBase:
+    completion_seen: bool = False
+    spec: RunSpec
+    original_ticket: Path
+    ticket_bytes: bytes | None
     apply: bool
     builder: str
     cleanup: bool
@@ -58,6 +63,19 @@ class PipelineContextBase:
 
     @property
     def worktree_path(self) -> Path:
+        raise NotImplementedError
+
+    def _configure(self, spec: RunSpec) -> None:
+        raise NotImplementedError
+
+    def _stage_events(self, history: list[dict]) -> list[dict]:
+        """Only evidence after the last checkpoint can satisfy a new stage."""
+        return history[len(self.state.evidence):]
+
+    async def _remember_history(self) -> None:
+        raise NotImplementedError
+
+    def _completion_event(self) -> dict[str, Any]:
         raise NotImplementedError
 
     async def _open_worktree(self) -> Path:

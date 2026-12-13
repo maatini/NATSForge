@@ -23,6 +23,20 @@ def role_of(event: dict[str, Any]) -> str:
     return "gate" if role == "verifier" else role
 
 
+def logical_events(events: list[dict]) -> list[dict]:
+    """Keep stream positions physical in the cache, collapse duplicate deliveries in views."""
+    seen: dict[str, dict] = {}
+    rows = []
+    for event in events:
+        key = event.get("eventId")
+        if event.get("type") == "factory.task.completed" and isinstance(key, str) and key:
+            if key in seen and seen[key] == event:
+                continue
+            seen[key] = event
+        rows.append(event)
+    return rows
+
+
 @dataclass
 class Verdicts:
     gate: str = "pending"
@@ -32,6 +46,8 @@ class Verdicts:
     sealed_hash: str = ""
     reason: str = ""
     artifacts: tuple[dict, ...] = ()
+    apply_error: str | None = None
+    retryable: bool = False
 
     def consume(self, event: dict[str, Any]) -> None:
         kind = event.get("type", "")
@@ -51,7 +67,9 @@ class Verdicts:
         elif kind == "factory.task.cancelled":
             self.reason = str(payload.get("reason") or "run cancelled")
         elif kind == "factory.task.completed":
-            self.reason = str(payload.get("reason") or "")
+            self.apply_error = str(payload["applyError"]) if payload.get("applyError") else None
+            self.retryable = payload.get("retryable") is True
+            self.reason = self.apply_error or str(payload.get("reason") or "")
             raw = payload.get("outputArtifacts")
             self.artifacts = tuple(raw) if isinstance(raw, list) else ()
             # Older histories may report the gate only at completion. Never
@@ -82,7 +100,12 @@ class Verdicts:
         self, events: list[dict], *, strategy_id: str, triage_outcome: str,
         completed: bool, cancelled: bool, role_state: dict[str, str],
     ) -> Outcome:
-        if strategy_id not in CATALOG:
+        ids = [e["eventId"] for e in events if e.get("type") == "factory.task.completed"
+               and isinstance(e.get("eventId"), str) and e["eventId"]]
+        if len(set(ids)) != len(ids):
+            self.reason = "Conflicting completion evidence"
+            return Outcome()
+        if strategy_id not in CATALOG or self.retryable:
             return Outcome()
         seal = verified_seal(events) if self.sealed_hash else None
         # A failed gate attempt may be repaired on a merge workflow. Output
@@ -94,5 +117,5 @@ class Verdicts:
             strategy_id=strategy_id, completed=completed, gate=self.gate, review=self.review,
             sealed=seal is not None, triage_outcome=triage_outcome, artifacts=self.artifacts,
             reason=self.reason, aborted=cancelled or output_failed or self.human in {"rejected", "invalid"},
-            human_approved=self.human == "approved",
+            human_approved=self.human == "approved", apply_error=self.apply_error,
         )

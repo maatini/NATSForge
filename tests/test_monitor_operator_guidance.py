@@ -90,10 +90,20 @@ def test_next_action_and_checklist_on_task_page(tmp_path: Path):
                    {"gate": "passed", "review": "needs_human"}),
     ]
     page = _client(_index_with(seal_events(events)), tmp_path).get(f"/tasks/{TID}").text
-    assert "Waiting for your decision" in page
-    assert 'href="#human-decision"' in page
+    assert "Cannot bind a decision" in page  # This fixture has no local receipt.
+    assert 'href="#human-decision"' not in page
     assert "stepper" in page
     assert "Planner" in page
+
+
+def test_apply_error_is_visible_alongside_passed_checks(tmp_path: Path):
+    events = seal_events(_passed_events())
+    events[-1]["payload"]["applyError"] = "target conflict"
+    client = _client(_index_with(events), tmp_path)
+    assert "Apply failed" in client.get("/").text
+    detail = client.get(f"/tasks/{TID}").text
+    assert "Apply failed" in detail and "target conflict" in detail
+    assert "Checks passed" in detail
 
 
 def test_changes_page_shows_checklist(tmp_path: Path):

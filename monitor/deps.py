@@ -48,11 +48,13 @@ from monitor.sidecars import read_sidecar
 from orchestrator.apply import (
     ApplyError,
     HumanApproval,
+    Receipt,
     apply_changes,
     incomplete_apply_tasks,
     load_receipt,
 )
 from orchestrator.changeset import changeset_hash
+from orchestrator.evidence import verified_seal
 from orchestrator.nats_client import connect_js, publish_event
 
 FACTORY_ROOT = Path(__file__).resolve().parent.parent
@@ -203,7 +205,29 @@ def apply_block_reason(deps: AppDeps,
     return ""
 
 
-def human_view(deps: AppDeps, 
+def decision_receipt(root: Path, task_id: str, events: list[dict]) -> Receipt:
+    """Bind both the displayed request and the posted response to the same seal."""
+    seal = verified_seal(events)
+    try:
+        receipt = load_receipt(receipt_path(root, task_id))
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise ApplyError("invalid review receipt") from exc
+    if (
+        not seal
+        or receipt.task_id != task_id
+        or receipt.review_verdict != "needs_human"
+        or seal.get("reviewVerdict") != receipt.review_verdict
+        or seal.get("reviewEventId") != receipt.review_event_id
+        or seal.get("gateEventId") != receipt.gate_event_id
+        or seal.get("changesetHash") != receipt.changeset_hash
+        or receipt.review_changeset_hash != receipt.changeset_hash
+        or changeset_hash(receipt.files) != receipt.changeset_hash
+    ):
+        raise ApplyError("receipt does not match the sealed review and changeset")
+    return receipt
+
+
+def human_view(deps: AppDeps,
     task_id: str,
     *,
     notice: str = "",
@@ -224,13 +248,14 @@ def human_view(deps: AppDeps,
     worktree = task_worktree(deps.root, events)
     repo = task_repo(events)
     file_count = len(worktree_entries(worktree) or ()) if worktree is not None else 0
-    changeset_short = ""
-    try:
-        changeset_short = str(
-            load_receipt(receipt_path(deps.root, task_id)).changeset_hash or ""
-        )[:12]
-    except (ApplyError, OSError, ValueError):
-        changeset_short = ""
+    digest = ""
+    if can_decide:
+        try:
+            digest = decision_receipt(deps.root, task_id, events).changeset_hash
+        except ApplyError as exc:
+            can_decide = False
+            notice = notice or f"Cannot bind a decision: {exc}"
+            notice_tone = "fail"
     return {
         "human": {
             "request": request,
@@ -240,7 +265,8 @@ def human_view(deps: AppDeps,
             "summary_human": summary.human if summary else "missing",
             "file_count": file_count,
             "repo_label": Path(repo).name if repo else "",
-            "changeset_short": changeset_short,
+            "changeset_short": digest[:12],
+            "changeset_hash": digest,
         },
         "human_notice": notice,
         "human_notice_tone": notice_tone,
@@ -485,6 +511,10 @@ def next_action(deps: AppDeps, task_id: str, changes: dict) -> dict | None:
     run = run_view(deps, task_id, completed=completed(deps, deps.index.events(task_id))).get("run")
     if summary.incomplete:
         return {"tone":"fail","text":"Incomplete evidence. Approval and apply are blocked.","links":[]}
+    if summary.completed and not summary.cancelled and summary.triage_action:
+        return {"tone": "fail", "text": summary.triage_action, "links": []}
+    if summary.apply_failed:
+        return {"tone": "fail", "text": f"Apply failed. {summary.reason}", "links": []}
     if summary.awaiting_human:
         return {
             "tone": "run",

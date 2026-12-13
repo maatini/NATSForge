@@ -137,6 +137,23 @@ def verify_worktree(worktree: Path, receipt: Receipt) -> tuple[FileEntry, ...]:
     return entries
 
 
+def confirmed_target(target: Path, receipt: Receipt) -> tuple[str, ...]:
+    """Resolve an interrupted apply only if every sealed path is already installed."""
+    _validate_dest_paths(target, receipt.files)
+    if receipt.task_id in incomplete_apply_tasks(target):
+        raise ApplyError("unfinished apply journal")
+    for item in receipt.files:
+        dest = target / item.path
+        present = dest.exists() or dest.is_symlink()
+        if item.action == "delete":
+            matches = not present
+        else:
+            matches = present and _digest_at(dest) == item.digest
+        if not matches:
+            raise ApplyError(f"unconfirmed target: {item.path}")
+    return tuple(item.path for item in receipt.files)
+
+
 def verify_target_conflicts(target: Path, receipt: Receipt) -> None:
     for item in receipt.files:
         dest = target / item.path

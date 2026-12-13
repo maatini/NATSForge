@@ -9,13 +9,13 @@ from typing import Any
 
 from monitor.activity import Activity, activity_view, derive_activity
 from monitor.flow import _duration, format_duration, format_relative, parse_timestamp
-from monitor.projection import REVIEW_EVENTS, Verdicts, role_of
+from monitor.projection import REVIEW_EVENTS, Verdicts, logical_events, role_of
 from monitor.strategies import (
     strategy_includes_researcher,
     strategy_output_terminal,
     strategy_roles,
 )
-from orchestrator.outcome import Outcome
+from orchestrator.outcome import Outcome, triage_guidance
 
 _ROLE_ORDER = ("planner", "tester", "builder", "gate", "reviewer")
 
@@ -74,6 +74,14 @@ class TaskSummary:
         return not self.incomplete and self.outcome.merge_allowed
 
     @property
+    def triage_action(self) -> str:
+        return triage_guidance(self.triage_outcome, self.triage_reason_code)
+
+    @property
+    def apply_failed(self) -> bool:
+        return self.merge_allowed and not self.outcome.success
+
+    @property
     def awaiting_human(self) -> bool:
         return (
             not self.incomplete and self.outcome.pending
@@ -125,6 +133,7 @@ def _roles(
 
 
 def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:  # noqa: C901 -- baseline; ratchet plan Phase 0
+    events = logical_events(events)
     created_at: str | None = None
     ticket_path: str | None = None
     repo: str | None = None
@@ -150,6 +159,12 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:  # noq
         payload = event.get("payload") or {}
         agent_id = str(event.get("agentId") or "")
         event_type = event.get("type", "")
+        if verdicts.retryable and event_type in ("factory.agent.started", "factory.verifier.started"):
+            completed = False
+            verdicts.reason = ""
+            verdicts.retryable = False
+            open_roles.clear()
+            role_state.pop("gate", None)
         verdicts.consume(event)
         if agent_id == "researcher" or payload.get("role") == "researcher":
             has_researcher = True
@@ -328,7 +343,7 @@ def progress_view(
     finished = sum(1 for role in summary.roles if role.state in {"ok", "failed"})
     awaiting = summary.awaiting_human
     settled = summary.completed and not awaiting
-    successful = settled and not summary.cancelled and (summary.output_terminal or summary.merge_allowed)
+    successful = settled and not summary.cancelled and not summary.incomplete and summary.outcome.success
     if successful:
         percent = 100
     elif total:

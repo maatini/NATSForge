@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from orchestrator.apply import done_apply_journals
+from orchestrator.pipeline_state import PipelineState
 from orchestrator.policy import is_valid_task_id
 from orchestrator.worktree import remove_worktree
 
@@ -61,16 +62,19 @@ def _registers(root: Path) -> dict[str, dict]:
 
 def _settled(root: Path, task_id: str, registers: dict[str, dict]) -> bool:
     register = registers.get(task_id)
-    if register is not None:
-        return str(register.get("state") or "") in SETTLED_STATES
+    if register is not None and register.get("state") not in SETTLED_STATES:
+        return False
     state_path = root / "_meta" / task_id / "state.json"
     if state_path.is_file():
         try:
             data = json.loads(state_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            if isinstance(data, dict) and ("checksums" in data or data.get("order")):
+                state = PipelineState.from_dict(data)
+                return state.stage == "done" and state.delivered and not state.applying
+        except (OSError, ValueError, TypeError):
             return False
-        return isinstance(data, dict) and data.get("stage") == "done"
-    return False
+        return register is not None or (isinstance(data, dict) and data.get("stage") == "done")
+    return register is not None
 
 
 def _is_old(path: Path, cutoff: float) -> bool:

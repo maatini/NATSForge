@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from events.schema import (
@@ -308,7 +309,8 @@ def test_decision_endpoint_publishes_bound_human_event(tmp_path: Path, monkeypat
 
     response = client.post(
         f"/tasks/{TASK_ID}/decision",
-        data={"token": token, "decision": "approved", "reason": "risk accepted"},
+        data={"token": token, "decision": "approved", "reason": "risk accepted",
+              "reviewEventId": REVIEW_EVENT_ID, "changesetHash": receipt.changeset_hash},
     )
     assert response.status_code == 204
     event = captured[0]
@@ -372,10 +374,14 @@ def test_task_page_shows_decision_form_and_recorded_decision(tmp_path: Path):
 
     page = client.get(f"/tasks/{TASK_ID}").text
     assert "Human decision" in page
+    assert "Waiting for your decision" in page
+    assert 'href="#human-decision"' in page
     assert "needs product sign-off" in page
     assert 'value="approved"' in page
     assert 'value="rejected"' in page
     assert "Approve" in page
+    assert f'name="reviewEventId" value="{REVIEW_EVENT_ID}"' in page
+    assert f'name="changesetHash" value="{receipt.changeset_hash}"' in page
 
     index.ingest(
         make_event(
@@ -395,3 +401,23 @@ def test_task_page_shows_decision_form_and_recorded_decision(tmp_path: Path):
     assert "Recorded by a human" in page
     assert "risk accepted" in page
     assert "Approve" not in page
+
+
+@pytest.mark.parametrize("field", ["reviewEventId", "changesetHash"])
+@pytest.mark.parametrize("source", ["receipt", "form"])
+def test_decision_rejects_mismatched_review_or_hash(tmp_path, monkeypatch, source, field):
+    root, _, _, index, receipt = _sealed(tmp_path)
+    captured = _capture_publish(monkeypatch)
+    client = TestClient(create_app(index=index, worktree_root=root))
+    data = {"token": client.app.state.control_token, "decision": "approved", "reason": "checked",
+            "reviewEventId": REVIEW_EVENT_ID, "changesetHash": receipt.changeset_hash}
+    if source == "receipt":
+        path = root / "_meta" / TASK_ID / "receipt.json"
+        path.write_text(json.dumps({**receipt.to_dict(), field: "stale"}))
+        page = client.get(f"/tasks/{TASK_ID}").text
+        assert 'class="decision-form"' not in page and "Decide now" not in page
+    else:
+        data[field] = "stale"
+    response = client.post(f"/tasks/{TASK_ID}/decision", data=data)
+    assert not captured
+    assert "Cannot bind a decision" in response.text

@@ -15,6 +15,21 @@ class Outcome:
     pending: bool = False
 
 
+def triage_guidance(outcome: str, reason_code: str) -> str:
+    """A stopped triage has no review, seal or decision to approve."""
+    if outcome != "needs_human":
+        return ""
+    action = {
+        "empty_repo": "Check the target repository and test contract",
+        "stack_mismatch_hint": "Check the target stack and test contract",
+        "scope_too_large": "Split the ticket into smaller tasks",
+        "no_testable_acceptance": "Add testable acceptance criteria",
+        "requires_external_state": "Specify the required external inputs",
+        "forbidden_action": "Remove the unsupported action",
+    }.get(reason_code, "Clarify the ticket")
+    return f"{action} and restart with a new task ID."
+
+
 _REQUIRED_ROLES = {
     "research-only": {"research", "plan"},
     "test-only": {"tester", "tester-lock"},
@@ -53,10 +68,8 @@ def decide_outcome(
 ) -> Outcome:
     """Callers validate seal references and any human approval against their evidence."""
     terminal = get_strategy(strategy_id).terminal
-    if aborted or terminal == "reject":
+    if aborted or terminal == "reject" or triage_outcome not in ("", "run"):
         return Outcome()
-    if triage_outcome not in ("", "run"):
-        return Outcome(pending=triage_outcome == "needs_human")
     if terminal == "output":
         # Gate defaults to "rejected" in checkpoints even when no gate ran.
         return Outcome(
@@ -65,6 +78,6 @@ def decide_outcome(
         )
     if not sealed or gate != "passed":
         return Outcome()
-    pending = review == "needs_human" and not human_approved
+    pending = completed and review == "needs_human" and not human_approved
     allowed = completed and (review == "passed" or (review == "needs_human" and human_approved))
     return Outcome(success=allowed and apply_error is None, merge_allowed=allowed, pending=pending)

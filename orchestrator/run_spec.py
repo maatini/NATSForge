@@ -64,6 +64,22 @@ class RunSpec:
     repo_name: str = ""
     requested: dict[str, Any] = field(default_factory=dict)
 
+    explicit: frozenset[str] | None = field(default=None, compare=False, repr=False)
+
+    def supplied(self, name: str) -> bool:
+        if self.explicit is not None:
+            return name in self.explicit
+        return getattr(self, name) != self.__dataclass_fields__[name].default
+
+    def order_options(self) -> dict[str, Any]:
+        """Only workload settings. Never persist URLs, queue payloads or credentials."""
+        fields = (
+            "max_turns", "timeout", "max_repairs", "apply", "review_mode",
+            "strategy", "research_mode", "researcher_module", "repair_reason", "repair_of",
+            *(attr for _, attr, _ in AGENT_MODULE_FLAGS),
+        )
+        return {key: getattr(self, key) for key in fields}
+
     def __post_init__(self) -> None:
         object.__setattr__(self, "ticket", Path(self.ticket))
         object.__setattr__(self, "repo", Path(self.repo))
@@ -89,12 +105,17 @@ class RunSpec:
         unknown = sorted(set(values) - known)
         if unknown:
             raise TypeError(f"unknown run parameters: {', '.join(unknown)}")
+        values.setdefault("explicit", frozenset(k for k, v in values.items() if v is not None))
         return cls(**values)
 
     @classmethod
     def from_namespace(cls, args: Any) -> RunSpec:
         """Build from the ``orchestrator.main`` argparse namespace."""
         return cls(
+            explicit=frozenset(
+                {"triage": "triage_agent", "researcher": "researcher_module"}.get(k, k)
+                for k in args.supplied
+            ) if hasattr(args, "supplied") else None,
             ticket=Path(args.ticket),
             repo=Path(args.repo),
             task_id=args.task_id,
@@ -154,7 +175,7 @@ class RunSpec:
             argv.append("--apply")
         for flag, attr, default in AGENT_MODULE_FLAGS:
             value = getattr(self, attr)
-            if value and value != default:
+            if value and (value != default or self.supplied(attr)):
                 argv += [flag, str(value)]
         # Researcher: the module flag only travels with an explicit
         # "on" (or an unresolved mode, which the pipeline resolves to
@@ -166,12 +187,14 @@ class RunSpec:
                 argv.append(self.researcher_module)
         if self.research_mode is not None and self.research_mode != "auto":
             argv += ["--research-mode", self.research_mode]
-        elif self.research_mode == "auto" and self.researcher_module:
+        elif self.research_mode == "auto" and (
+            self.researcher_module or (self.explicit and self.supplied("research_mode"))
+        ):
             # Monitor subprocess launches historically spelled this out;
             # keep it so "module available, classification decides"
             # stays distinct from "no researcher".
             argv += ["--research-mode", "auto"]
-        if self.strategy != "auto":
+        if self.strategy != "auto" or self.supplied("strategy"):
             argv += ["--strategy", self.strategy]
         if self.repair_reason:
             argv += ["--repair-reason", self.repair_reason]

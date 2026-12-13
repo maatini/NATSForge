@@ -28,6 +28,7 @@ from monitor.projection import (
     GATE_EVENTS,
     REVIEW_EVENTS,
     Verdicts,
+    logical_events,
     role_of,
 )
 from monitor.status import TaskSummary, summarize
@@ -191,6 +192,7 @@ class _FlowBuilder:
             self.open_runs.pop(run.role, None)
 
     def build(self, events: list[dict[str, Any]], summary: TaskSummary | None) -> Flow:
+        events = logical_events(events)
         self._reset(events)
         for index, event in enumerate(events):
             self.verdicts.consume(event)

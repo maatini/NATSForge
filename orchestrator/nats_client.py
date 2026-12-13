@@ -8,6 +8,8 @@ inspect another agent's in-process logs.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 from collections.abc import AsyncIterator
 from typing import Any
@@ -109,6 +111,31 @@ async def publish_event(
             await asyncio.sleep(retry_delay * (2**attempt))
     assert last_error is not None
     raise last_error
+
+
+def history_hashes(events: list[dict]) -> tuple[str, ...]:
+    return tuple(
+        hashlib.sha256(json.dumps(event, sort_keys=True).encode()).hexdigest()
+        for event in events
+    )
+
+
+def verify_history(events: list[dict], hashes: tuple[str, ...]) -> None:
+    """No prefix can silently disappear between checkpoints, even by interior deletion."""
+    if (not hashes or not any(e["type"] == "factory.task.created" for e in events)
+            or history_hashes(events[:len(hashes)]) != hashes):
+        raise ValueError("incomplete or changed task evidence since checkpoint")
+
+
+def completion_present(events: list[dict], expected: dict) -> bool:
+    """Check all copies, including those outside the broker's deduplication window."""
+    event_id = expected.get("eventId")
+    if not event_id or expected.get("type") != "factory.task.completed":
+        raise ValueError("invalid checkpoint completion event")
+    matches = [event for event in events if event.get("eventId") == event_id]
+    if any(event != expected for event in matches):
+        raise ValueError("conflicting evidence for completion eventId")
+    return bool(matches)
 
 
 def _task_subject(task_id: str) -> str:

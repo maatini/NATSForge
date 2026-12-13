@@ -77,3 +77,48 @@ async def test_research_command_uses_resolved_budget(tmp_path, monkeypatch, effo
     cmd, timeout, _, role = run.await_args.args
     assert role == "researcher" and timeout == 47
     assert researcher.parse_args(cmd[3:]).max_turns == expected
+
+
+async def test_real_parsers_receive_the_bound_order_across_resume(tmp_path, nats_url, monkeypatch):
+    from pathlib import Path
+
+    from orchestrator import stages_build, stages_plan, stages_review, stages_triage
+    from orchestrator.pipeline_events import _run_process
+    from tests.test_pipeline_resume import SAMPLE_TICKET, StopRun, _copy_target, _fakes
+    from tests.test_triage import FAKE_RESEARCHER
+
+    roles = {module.__name__.split(".")[-1]: module for module in
+             (triage, researcher, planner, tester, builder, reviewer)}
+    received = {}
+
+    async def record(cmd, timeout, env, role):
+        if role in roles:
+            assert role not in received
+            received[role] = (roles[role].parse_args(cmd[2:]), timeout)
+        return await _run_process(cmd, timeout, env, role)
+
+    for module in (stages_triage, stages_plan, stages_build, stages_review):
+        monkeypatch.setattr(module, "_run_process", record)
+    for role in roles:
+        monkeypatch.setenv(f"FACTORY_MODEL_{role.upper()}", "offline-model")
+        monkeypatch.setenv(f"FACTORY_EFFORT_{role.upper()}", "high")
+    params = dict(ticket=SAMPLE_TICKET, repo=_copy_target(tmp_path), worktree_root=tmp_path / "wt",
+                  task_id="all-roles", nats_url=nats_url)
+    first = Pipeline(**params, max_turns=80, timeout=46, **_fakes(researcher=str(FAKE_RESEARCHER)))
+    monkeypatch.setattr(first, "_plan", AsyncMock(side_effect=StopRun))
+    with pytest.raises(StopRun):
+        await first.execute()
+    second = Pipeline(**params)
+    result = await second.execute()
+    assert result.exit_code == 0, result.reason
+    assert set(received) == set(roles)
+    for role, (args, timeout) in received.items():
+        settings = second.state.roles[role]
+        assert settings["model"] == "offline-model"
+        assert settings["turns"] == args.max_turns == 80
+        assert settings["timeout"] == timeout == 46
+        assert settings["effort"] == args.effort == "high"
+        if role == "reviewer":
+            assert not hasattr(args, "ticket")
+        else:
+            assert Path(args.ticket) == second.paths.sidecar / "ticket.md"

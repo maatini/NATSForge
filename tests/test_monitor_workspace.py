@@ -67,6 +67,9 @@ def test_failed_and_cancelled_progress_does_not_count_unexecuted_roles():
 
 
 def test_live_action_panel_exists_before_and_after_a_human_request(tmp_path):
+    from orchestrator.apply import Receipt, write_receipt
+    from orchestrator.changeset import changeset_hash
+
     index = EventIndex()
     index.ingest(event("task.created", ticketPath="hello.md"))
     client = TestClient(create_app(index=index, worktree_root=tmp_path))
@@ -76,12 +79,19 @@ def test_live_action_panel_exists_before_and_after_a_human_request(tmp_path):
     assert 'data-view="activity"' in page
     assert page.count('role="progressbar"') == 1
     assert client.get("/tasks/missing/actions").status_code == 404
+    digest = changeset_hash(())
     for row in seal_events([
         event("gate.passed"),
         event("review.needs_human", reason="Check registration"),
         event("task.completed", gate="passed", review="needs_human"),
-    ]):
+    ], digest):
         index.ingest(row)
+    unavailable = client.get("/tasks/run1/actions").text
+    assert "Decide now" not in unavailable and 'class="decision-form"' not in unavailable
+    receipt = tmp_path / "_meta/run1/receipt.json"
+    receipt.parent.mkdir(parents=True)
+    write_receipt(receipt, Receipt("run1", digest, (), {}, "gate.passed",
+                                  "review.needs_human", "needs_human", "", digest))
     html = client.get("/tasks/run1/actions").text
     assert html.strip().startswith('<div id="run-actions"')
     assert "Check registration" in html and "Decide now" in html

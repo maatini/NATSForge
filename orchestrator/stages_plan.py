@@ -3,10 +3,8 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
-from typing import Any
 
 from agents.plan_schema import (
     format_plan_schema_reason,
@@ -19,13 +17,15 @@ from orchestrator.changeset import (
     lock_after_tester,
     snapshot_changes,
 )
+from orchestrator.delivery import collect_artifacts
 from orchestrator.nats_client import replay_task_events
 from orchestrator.pipeline_context import PipelineContextBase
 from orchestrator.pipeline_events import _command, _has_type, _run_process
+from orchestrator.target_contract import run_tester_command as run_command
 from orchestrator.target_contract import (
-    run_command,
     test_command_flags,
     tester_cli_flags,
+    write_allowed,
 )
 
 logger = logging.getLogger(__name__)
@@ -52,7 +52,7 @@ class PlanStageMixin(PipelineContextBase):
         if (
             timed_out
             or code != 0
-            or not _has_type(events, SUBJECTS["factory.research.published"])
+            or not _has_type(self._stage_events(events), SUBJECTS["factory.research.published"])
         ):
             await self._reject(
                 "timeout" if timed_out else f"researcher exit {code}",
@@ -81,7 +81,7 @@ class PlanStageMixin(PipelineContextBase):
         await self._echo(out)
         await self._record_output("planner", out, code, timed_out)
         events = await replay_task_events(self.js, self.task_id)
-        if timed_out or code != 0 or not _has_type(events, SUBJECTS["factory.plan.published"]):
+        if timed_out or code != 0 or not _has_type(self._stage_events(events), SUBJECTS["factory.plan.published"]):
             await self._reject(
                 "timeout" if timed_out else f"planner exit {code}",
                 role="planner",
@@ -132,52 +132,10 @@ class PlanStageMixin(PipelineContextBase):
         return True
 
     def _collect_output_artifacts(self) -> None:
-        artifacts: list[dict[str, Any]] = []
-        candidates = (
-            ("triage", self._paths().triage),
-            ("architecture", self._paths().architecture),
-            ("research", self._paths().research),
-            ("plan", self._paths().plan),
+        self.state.output_artifacts = collect_artifacts(
+            self._paths(), self.worktree_path, self.state.strategy_id,
+            snapshot_changes(self.worktree_path) if self.state.strategy_id == "test-only" else (),
         )
-        for role, path in candidates:
-            try:
-                text = path.read_text(encoding="utf-8")
-            except OSError:
-                continue
-            artifacts.append(
-                {
-                    "role": role,
-                    "path": str(path),
-                    "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
-                    "chars": len(text),
-                }
-            )
-        if self.state.strategy_id == "test-only":
-            # The tester changeset and its lock are the deliverable of this
-            # strategy: record file + digest per entry and the lock file.
-            entries = snapshot_changes(self.worktree_path)
-            for entry in entries:
-                artifacts.append(
-                    {
-                        "role": "tester",
-                        "path": entry.path,
-                        "sha256": entry.digest,
-                        "chars": 0,
-                        "action": entry.action,
-                    }
-                )
-            lock_path = self._paths().lock
-            if lock_path.is_file():
-                text = lock_path.read_text(encoding="utf-8")
-                artifacts.append(
-                    {
-                        "role": "tester-lock",
-                        "path": str(lock_path),
-                        "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
-                        "chars": len(text),
-                    }
-                )
-        self.state.output_artifacts = tuple(artifacts)
 
     async def _confirm_strategy(self, plan_text: str) -> None:
         """Catalog v3: classification already resolved the workflow.
@@ -236,20 +194,23 @@ class PlanStageMixin(PipelineContextBase):
                 status="timeout" if timed_out else "crash",
             )
             return False
-        result = run_command(
-            self.worktree_path, contract.command, timeout=self._stage_timeout()
-        )
-        if result.execution_error is not None:
-            await self._reject(f"tester test command failed to execute: {result.execution_error}")
-            return False
-        if not contract.confirms_red(result):
-            await self._reject("tester did not leave failing tests")
-            return False
+        new_tests = {
+            entry.path
+            for entry in snapshot_changes(self.worktree_path)
+            if entry.action == "write"
+            and entry.path not in existing_before
+            and write_allowed(entry.path, contract.write_roots)
+        } if contract.builtin_pytest else set()
+        result = run_command(self.worktree_path, contract, timeout=self._stage_timeout())
         existing_after = freeze_paths(self.worktree_path, contract.write_roots)
         for path in sorted(existing_before):
             if existing_after.get(path) != existing_before[path]:
                 await self._reject(f"tester modified existing tests: {path}")
                 return False
+        rejection = contract.red_rejection(result, new_tests)
+        if rejection:
+            await self._reject(rejection)
+            return False
         await self._publish_changeset("tester")
         lock = lock_after_tester(
             self.worktree_path,

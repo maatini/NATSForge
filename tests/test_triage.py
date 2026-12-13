@@ -402,7 +402,7 @@ async def test_deterministic_reject_publishes_three_event_chain(
     assert SUBJECTS["factory.agent.started"] not in types
 
 
-async def test_needs_human_triage_surfaces_awaiting_human(
+async def test_needs_human_triage_ends_without_an_open_decision(
     nats_url: str, tmp_path: Path
 ):
     repo = tmp_path / "empty-repo"
@@ -418,7 +418,7 @@ async def test_needs_human_triage_surfaces_awaiting_human(
     assert result.triage_reason_code == "stack_mismatch_hint"
     events = await _events(nats_url, result.task_id)
     completed = [e for e in events if e["type"] == SUBJECTS["factory.task.completed"]][-1]
-    assert completed["payload"].get("awaitingHuman") is True
+    assert completed["payload"]["awaitingHuman"] is False
     assert completed["payload"].get("triageOutcome") == "needs_human"
 
 
@@ -475,7 +475,7 @@ async def test_triage_reject_intent_escalates_to_needs_human(
     assert decided["payload"]["outcome"] == "needs_human"
     assert decided["payload"]["reasonCode"] == "scope_too_large"
     completed = [e for e in events if e["type"] == SUBJECTS["factory.task.completed"]][-1]
-    assert completed["payload"].get("awaitingHuman") is True
+    assert completed["payload"]["awaitingHuman"] is False
     assert completed["payload"].get("triageOutcome") == "needs_human"
     planner_starts = [
         e
@@ -740,7 +740,8 @@ async def test_triage_low_confidence_escalates_without_planner(
     ]
     assert planner_starts == []
     completed = [e for e in events if e["type"] == SUBJECTS["factory.task.completed"]][-1]
-    assert completed["payload"].get("awaitingHuman") is True
+    assert completed["payload"]["awaitingHuman"] is False
+    assert not result.pending and "new task ID" in result.reason
 
 
 async def test_invalid_triage_record_fails_closed(

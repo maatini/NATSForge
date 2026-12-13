@@ -50,7 +50,9 @@ that document the gap.
 
 `FACTORY_SANDBOX=docker` wraps **only** the frozen test command:
 
-- `docker run --network=none --read-only` plus a worktree bind mount
+- `docker run --network=none --read-only` plus a worktree bind mount.
+  The built-in pytest RED check also mounts a single writable temporary
+  report file outside the worktree.
 - `--cap-drop ALL`, `no-new-privileges`, non-root uid/gid
 - Image default `python:3.11-slim` (`FACTORY_SANDBOX_IMAGE`)
 
@@ -190,9 +192,11 @@ providers. A fully model-free run needs the explicit fake agents in the
 - Apply deletes are journaled like writes: the original is moved to
   the backup area first and only dropped when the journal reaches
   `done`; until then `--recover` restores it
-- Python default: Gate green only on pytest exit `0`. Empty collection
-  (exit `5`) is not a Gate pass. Tester-RED still treats `0` and `5` as
-  "already green" so the builder does not start
+- The Python default requires pytest exit `0` for Gate and refactor baseline.
+  Tester RED requires a fresh hook report linking a failed call (exit `1`)
+  or a missing local symbol during collection (exit `2`) to new tests.
+  The report runs in the test process. Its invocation ID rejects stale
+  reports, but target code in that process can tamper with the report.
 - A builder crash or timeout cannot produce a Gate pass: if Gate would
   otherwise pass, the orchestrator publishes `factory.gate.rejected`
   with reason `builder failed`
@@ -208,11 +212,24 @@ providers. A fully model-free run needs the explicit fake agents in the
 ## Resume and checkpoint
 
 `_meta/<taskId>/state.json` stores the last completed stage and the
-changeset hash. A restart requires retained task-origin evidence. A valid checkpoint with
-the same task id skips completed stages
-and refuses to continue when the worktree no longer matches the
-checkpoint (fail closed). A crash inside a stage can therefore block a
-resume until the worktree is restored or the checkpoint matches again.
+changeset hash. Version 1 binds the original ticket copy, target, base commit,
+resolved contract, role settings, stage files and retained evidence prefix.
+The origin event contains a digest of the order. The pipeline requires the
+same order on restart. A crash inside a stage can block resume until the
+worktree is restored. Older checkpoints are kept for inspection.
+
+Local checksums detect accidental changes. They provide no authentication
+against a writer who can replace local state and evidence. The ticket copy
+and the resolved test command may contain sensitive project data. Protect
+the metadata directory accordingly. Provider credentials and the runtime
+environment stay outside the checkpoint.
+
+The completion event is stored before publishing. Reconciliation checks its
+identity and content against retained events. Local acknowledgement, seal
+verification and apply recovery are separate checks. An interrupted apply
+requires a matching target and no unfinished journal. Ambiguity stops
+automatic copying and cleanup. This protocol assumes a single writer per
+task and target. Concurrent orchestrators are outside its guarantees.
 
 ## Out of scope (extensions)
 

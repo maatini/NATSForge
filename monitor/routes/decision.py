@@ -13,9 +13,13 @@ from fastapi.responses import (
 from events.schema import (
     SUBJECTS,
 )
-from monitor.deps import AppDeps, ctx, human_view, publish_run_event, token_matches
-from monitor.files import (
-    receipt_path,
+from monitor.deps import (
+    AppDeps,
+    ctx,
+    decision_receipt,
+    human_view,
+    publish_run_event,
+    token_matches,
 )
 from monitor.human import (
     DECISIONS,
@@ -24,7 +28,7 @@ from monitor.human import (
     latest_request,
     validate_reason,
 )
-from orchestrator.apply import ApplyError, load_receipt
+from orchestrator.apply import ApplyError
 
 
 def build_decision_router(deps: AppDeps) -> APIRouter:
@@ -111,9 +115,13 @@ def build_decision_router(deps: AppDeps) -> APIRouter:
                     ),
                 ),
             )
-        receipt_file = receipt_path(root, task_id)
         try:
-            receipt = load_receipt(receipt_file)
+            receipt = decision_receipt(root, task_id, events)
+            if (
+                form.get("reviewEventId") != receipt.review_event_id
+                or form.get("changesetHash") != receipt.changeset_hash
+            ):
+                raise ApplyError("review or changeset changed. Reload the task and check the diff.")
         except ApplyError as exc:
             return templates.TemplateResponse(
                 request,
@@ -135,7 +143,7 @@ def build_decision_router(deps: AppDeps) -> APIRouter:
             {
                 "decision": decision,
                 "reason": reason,
-                "reviewEventId": review_request.event_id,
+                "reviewEventId": receipt.review_event_id,
                 "changesetHash": receipt.changeset_hash,
                 "source": "monitor",
             },

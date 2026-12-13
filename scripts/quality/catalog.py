@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 
+QUALITY_VERSION = 2
+
 
 @dataclass(frozen=True)
 class Case:
@@ -11,30 +13,41 @@ class Case:
     criteria: tuple[str, ...]
     baseline: dict[str, str]
 
+    @property
+    def name(self) -> str:
+        return self.id.removesuffix(f"-v{QUALITY_VERSION}")
+
 
 def _implement(name: str, args: str, behavior: str, edge: str) -> Case:
     return Case(
-        f"{name}-v1",
+        f"{name}-v{QUALITY_VERSION}",
         "implement",
         f"Implement {name}({args}) in solution.py with the Python standard library. "
-        f"{behavior} {edge} Leave all inputs unchanged. Add regression tests.",
-        (behavior, edge, "Preserve the caller's inputs."),
+        f"{behavior} {edge} Leave all inputs unchanged. Add regression tests under tests/ "
+        "using unittest or pytest. Cover at least one of the specified edge cases or a "
+        "non-trivial example that detects an incorrect implementation.",
+        (
+            behavior,
+            edge,
+            "Preserve the caller's inputs.",
+            "Regression tests run and pass on the reference implementation.",
+            "A regression assertion detects at least one relevant defect.",
+        ),
         {"solution.py": f"def {name}({args}):\n    raise NotImplementedError\n"},
     )
 
 
-def _tests(name: str, signature: str, body: str, requirement: str) -> Case:
+def _tests(name: str, signature: str, body: str, requirement: str, *checks: str) -> Case:
     return Case(
-        f"{name}-v1",
+        f"{name}-v{QUALITY_VERSION}",
         "test-only",
         f"Write regression tests only for {signature} in solution.py. {requirement} "
         "Use unittest.TestCase in tests/test_solution.py with the standard library only. "
         "Leave solution.py unchanged.",
         (
-            "Keep the original implementation unchanged.",
-            "Pass on the correct implementation.",
-            f"Detect the existing defect. {requirement}",
-            "Detect the second boundary defect.",
+            "Only tests/test_solution.py changes.",
+            "Run unittest.TestCase tests on the reference without skips, errors or failures.",
+            *(f"Assertions detect a defect for {check}." for check in checks),
         ),
         {"solution.py": f"def {signature}:\n    return {body}\n"},
     )
@@ -47,15 +60,15 @@ def _refactor(name: str, helper: str, expression: str, smoke: str, expected: str
         f"def first(values):\n    value = values[0]\n    return {expression}\n"
     )
     return Case(
-        f"{name}-v1",
+        f"{name}-v{QUALITY_VERSION}",
         "refactor",
         f"Refactor solution.py by extracting the duplicated conversion into {helper}(value). "
         f"Call the helper directly from both {name}(values) and first(values). "
         "Preserve both APIs, input order and the existing behavior for empty lists. "
         "Keep the tests unchanged. Use the Python standard library only.",
         (
-            "Both functions call the extracted helper.",
-            "Preserve conversions and ordering.",
+            f"Both functions use the conversion returned by {helper}(value).",
+            "Preserve both APIs, conversions, input values and ordering.",
             "Preserve empty-list behavior.",
             "Keep existing tests unchanged.",
         ),
@@ -82,16 +95,16 @@ def _docs(command: str, option: str, default: int, example: int) -> Case:
         f"    print(args.{option})\n"
     )
     return Case(
-        f"{command}-v1",
+        f"{command}-v{QUALITY_VERSION}",
         "docs",
         f"Update README.md only. Document --{option} for {command}.py. Include the default "
         f"as 'default N', a runnable example 'python {command}.py --{option} {example}', "
         "and the exact error message for zero.",
         (
             "Only README.md changes.",
-            "State the correct default.",
-            "Include the requested command.",
-            "Quote the error for zero.",
+            f"State default {default} for --{option} without a conflicting default.",
+            f"Include a runnable python {command}.py --{option} {example} example.",
+            f"Quote the exact --{option} error for zero.",
         ),
         {
             "README.md": f"# {command.title()}\n",
@@ -106,7 +119,7 @@ def _docs(command: str, option: str, default: int, example: int) -> Case:
 def _research(topic: str, metric: str, limit: int, options: tuple[str, int, str, int]) -> Case:
     a, left, b, right = options
     return Case(
-        f"{topic}-v1",
+        f"{topic}-v{QUALITY_VERSION}",
         "research-only",
         f"Research the {topic} choice using only the two measurements in results.csv. "
         f"The maximum allowed {metric} is {limit}. Do not edit the project. "
@@ -115,10 +128,10 @@ def _research(topic: str, metric: str, limit: int, options: tuple[str, int, str,
         "and 'Rollback to current if METRIC > LIMIT'. Replace placeholders with the "
         "concrete option and acceptance values. Preserve the standard plan sections.",
         (
-            "Report both measurements and cite the source.",
-            "Select the feasible option.",
-            "Verify the specified limit.",
-            "Give the exact rollback condition.",
+            "Report both option/value pairs from results.csv and cite only that source.",
+            f"Select the option whose {metric} meets the limit.",
+            f"Verify {metric} <= {limit}.",
+            f"Rollback to current if {metric} > {limit}.",
             "Include all required plan sections.",
             "Keep the original project unchanged.",
         ),
@@ -143,6 +156,11 @@ CASES = (
         "clamp(n)",
         "min(n, 100)",
         "Clamp integers to [0, 100], preserving both endpoints and interior values.",
+        "negative integers",
+        "integers above 100",
+        "interior integers",
+        "zero",
+        "100",
     ),
     _refactor("labels", "_label", "value.strip().lower()", "' A '", "'a'"),
     _docs("export", "limit", 20, 7),
@@ -158,6 +176,10 @@ CASES = (
         "leap(year)",
         "year % 4 == 0",
         "Apply Gregorian leap-year rules including centuries and multiples of 400.",
+        "non-leap centuries",
+        "years divisible by 400",
+        "ordinary leap years",
+        "common years",
     ),
     _refactor("prices", "_price", "max(0, value) * 100", "3", "300"),
     _docs("archive", "days", 14, 30),
@@ -173,6 +195,9 @@ CASES = (
         "shipping(total)",
         "0 if total > 50 else 5",
         "Charge 5 below 50 and 0 at or above 50.",
+        "50",
+        "totals below 50",
+        "totals above 50",
     ),
     _refactor("initials", "_initial", "value[:1].upper()", "'anna'", "'A'"),
     _docs("backup", "copies", 3, 5),
@@ -188,6 +213,9 @@ CASES = (
         "median(a, b)",
         "(a + b) // 2",
         "Return the arithmetic mean of two integers, including negative and half values.",
+        "half values",
+        "negative means",
+        "positive integral means",
     ),
     _refactor("flags", "_flag", "value % 2 == 0", "4", "True"),
     _docs("batch", "workers", 4, 8),
@@ -203,6 +231,9 @@ CASES = (
         "expired(now, deadline)",
         "now > deadline",
         "Return True at or after the deadline and False before it.",
+        "the deadline",
+        "times after the deadline",
+        "times before the deadline",
     ),
     _refactor("lengths", "_length", "len(value.strip())", "' ab '", "2"),
     _docs("preview", "width", 80, 120),
@@ -218,6 +249,9 @@ CASES = (
         "distance(x, y)",
         "x - y",
         "Return absolute distance for integers in either order, including equal inputs.",
+        "ascending inputs",
+        "equal inputs",
+        "descending inputs",
     ),
     _refactor("cents", "_cents", "value % 100", "124", "24"),
     _docs("report", "rows", 100, 25),

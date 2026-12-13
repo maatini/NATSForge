@@ -427,3 +427,110 @@ def test_memory_sample_is_optional():
     rss = resident_mib()
     assert rss is None or rss > 0
     assert "Process RSS" in TestClient(create_app(index=EventIndex())).get("/").text
+
+
+@pytest.mark.parametrize("limit", ["max_msgs", "max_bytes", "max_age"])
+async def test_retention_during_disconnect_blocks_partial_tasks(nats_url, monkeypatch, limit):
+    """Expire four interleaved origins while the monitor is disconnected."""
+    import asyncio
+
+    def reviewed(task):
+        return seal_events([
+            event(task), event(task, "gate.passed"), event(task, "review.passed"),
+            event(task, "task.completed"),
+        ])
+
+    # A sealed run with its completion still held back and a complete positive control.
+    pending = reviewed("pend")
+    completion = pending.pop()
+    hashes = bus.history_hashes(pending)
+    runs = [
+        [event("live"), event("live", "agent.started")],
+        awaiting_events("open"),
+        pending,
+        reviewed("done"),
+    ]
+    monkeypatch.setenv("FACTORY_MONITOR_EVENT_CACHE_TASKS", "1")
+    monitor, js = await bus.connect_js(nats_url)
+    writer = await bus.connect(nats_url)
+    source = writer.jetstream()
+    try:
+        # Keep the other two limits well outside this dataset. Ages are seconds
+        # on the throwaway server. The operator setting accepts whole days only.
+        cfg = (await js.stream_info(STREAM_NAME)).config
+        cfg = cfg.evolve(max_msgs=1000, max_bytes=1_000_000, max_age=86400)
+        if limit == "max_age":
+            cfg = cfg.evolve(max_age=2, duplicate_window=0.1)
+        await js.update_stream(config=cfg)
+        for rows in runs:
+            await bus.publish_event(js, rows[0])
+        if limit == "max_age":
+            await asyncio.sleep(1.3)
+        for rows in runs:
+            for item in rows[1:]:
+                await bus.publish_event(js, item)
+        idx = EventIndex()
+        await idx.rebuild(js)
+        assert not idx.summary("live").completed
+        assert idx.summary("open").awaiting_human
+        assert not idx.summary("pend").completed
+        bus.verify_history(idx.events("pend"), hashes)
+        assert idx.summary("done").merge_allowed
+        await monitor.close()
+
+        if limit == "max_age":
+            async with asyncio.timeout(5):
+                while (await source.stream_info(STREAM_NAME)).state.first_seq < 5:
+                    await asyncio.sleep(0.025)
+        else:
+            state = (await source.stream_info(STREAM_NAME)).state
+            cap = state.bytes if limit == "max_bytes" else state.messages
+            await source.update_stream(config=cfg.evolve(**{limit: cap}))
+            # Same encoded length as each of the four displaced origins.
+            for task in ("new1", "new2", "new3", "new4"):
+                await bus.publish_event(source, event(task))
+
+        assert (await source.stream_info(STREAM_NAME)).state.first_seq == 5
+        monitor = await bus.connect(nats_url)
+        js = monitor.jetstream()
+        await idx.synchronize(js)
+        fresh = EventIndex()
+        await fresh.rebuild(js)
+        assert idx.tasks() == fresh.tasks()
+        for rows in runs:
+            task = rows[0]["taskId"]
+            summary = idx.summary(task)
+            assert summary.incomplete and not summary.merge_allowed and not summary.awaiting_human
+            async with idx.details(task), fresh.details(task):
+                assert idx.events(task) == fresh.events(task) == rows[1:]
+        history = await bus.replay_task_events(js, completion["taskId"])
+        assert not bus.completion_present(history, completion)
+        with pytest.raises(ValueError, match="incomplete"):
+            bus.verify_history(history, hashes)
+    finally:
+        await monitor.close()
+        await writer.close()
+
+
+def test_retention_reaches_first_limit_with_burst_reserve():
+    from tests.bench_stream import retention
+
+    # 120 tasks = two days. Size hits the limit at 16 days, or 12.8 with reserve.
+    sizing = retention(tasks=120, events=12_000, stored_bytes=2**28)
+    assert sizing["daily_messages"] == 6000
+    assert sizing["daily_bytes"] == 2**27
+    assert sizing["days"] == 16
+    assert sizing["burst_days"] == 12.8
+    assert retention(tasks=120, events=12_000, stored_bytes=2**20)["burst_days"] == 30
+    assert retention(tasks=120, events=50_000, stored_bytes=2**25)["days"] == 20
+
+
+def test_mixed_profile_measures_ten_outputs_per_task():
+    from tests.bench_stream import sample
+
+    for task, size in enumerate([256] * 5 + [4096] * 4 + [131072]):
+        rows = [sample(task * 100 + offset, 100, "mixed") for offset in range(100)]
+        assert rows[0]["type"] == "factory.task.created"
+        assert rows[-1]["type"] == "factory.task.completed"
+        outputs = [e["payload"]["output"] for e in rows if e["type"] == "factory.agent.finished"]
+        assert [len(text.encode()) for text in outputs] == [size] * 10

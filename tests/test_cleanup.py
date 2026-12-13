@@ -189,3 +189,15 @@ def test_explicit_cleanup_never_removes_active_ticket_with_shared_prefix(tmp_pat
     _write_register(root, 'task-2', 'paused')
     cleanup(root, 30, execute=True, include_receipts=True)
     assert (root / '_tickets/task-2-ticket.md').is_file()
+
+
+def test_pending_delivery_overrides_settled_register(tmp_path):
+    from orchestrator.pipeline_state import PipelineState
+
+    root = tmp_path / "wt"
+    _settled_task(root)
+    _write_register(root, "old-task", "exited")
+    state = PipelineState(task_id="old-task", stage="done", order={"version": 1},
+                          completion={"eventId": "pending"})
+    state.save(root / "_meta/old-task/state.json")
+    assert cleanup(root, 30, include_receipts=True) == []

@@ -72,7 +72,7 @@ Sie teilen kein Gedächtnis. Gate und Reviewer bekommen das Ticket nicht als Ein
 
 Die gemeinsame Evidence-Quelle ist **NATS JetStream**, Stream `FACTORY`. Er enthält unter anderem protokollierte Werkzeugaufrufe, Dateiänderungen, Prüfergebnisse und Hashes. Diese Ereignisse dokumentieren den Ablauf; sie ersetzen weder die Dateien noch ein dauerhaftes Archiv.
 
-Am Ende stehen **Gate** (`passed` / `rejected`) und **Review** (`passed` / `rejected` / `needs_human`; ohne gültiges Urteil `unavailable`). Ein `needs_human` versiegelt den Stand und wartet auf eine menschliche Entscheidung. Ein erfolgreicher `merge`-Lauf lässt die Änderungen im Worktree und schreibt ein Receipt. Die [Output-Strategien](#strategiekatalog-v3) liefern stattdessen Plan oder Tests. Mit `--apply` kopiert der Orchestrator genau diesen geprüften Stand nach `--repo` (ohne Commit); ohne das Flag zeigt die CLI den passenden Befehl für einen freigegebenen und erhaltenen Worktree. Der Exit-Code ist `0` (erfolgreich), `1` (Lauf fehlgeschlagen) oder `2` (Vertragsfehler vor dem Start, siehe „Testlauf ohne KI“ unten).
+Am Ende stehen **Gate** (`passed` / `rejected`) und **Review** (`passed` / `rejected` / `needs_human`, ohne gültiges Urteil `unavailable`). Nur ein versiegeltes Review mit `needs_human` wartet auf eine menschliche Entscheidung. Ein erfolgreicher `merge`-Lauf lässt die Änderungen im Worktree und schreibt ein Receipt. Die [Output-Strategien](#strategiekatalog-v3) liefern Plan oder Tests. Mit `--apply` kopiert der Orchestrator genau diesen geprüften Stand nach `--repo` (ohne Commit). Ohne das Flag zeigt die CLI den passenden Befehl für einen freigegebenen und erhaltenen Worktree. Der Exit-Code ist `0` (erfolgreich), `1` (Lauf fehlgeschlagen) oder `2` (Vertragsfehler vor dem Start, siehe „Testlauf ohne KI“ unten).
 
 ### Die wichtigen Wörter
 
@@ -157,7 +157,7 @@ Grenzen unter **System health**. [Betrieb, Migration, Lasttest](docs/OPERATIONS.
 
 Das Zielprojekt ist `examples/target`. Dort fehlt `add()`. Das Sample-Ticket verlangt `add(a, b)` plus einen Test.
 
-Der Testvertrag gehört ins Zielprojekt. Für den Einstieg reicht der eingebaute Python-Standard: `python -m pytest -q`, Tester unter `tests/`. Exit `0` oder `5` belegt keine rote Ausgangslage. Im Gate zählt nur `0`.
+Der Testvertrag gehört ins Zielprojekt. Der eingebaute Python-Standard verwendet `python -m pytest -q` und Tests unter `tests/`. Nach dem Tester prüft ein pytest-Hook die fehlgeschlagenen Tests. Im Gate zählt nur Exit `0`.
 
 Für eigene Projekte siehe [Zielprojekt und Testvertrag](docs/TARGET-CONTRACT.md). **Create new target** erzeugt unter `examples/` ein Gerüst; vor einem Lauf Testbefehl und Werkzeuge prüfen. Weitere Beispiele:
 
@@ -363,7 +363,7 @@ Gekürzte Auswahl eines erfolgreichen `implement`-Laufs. Maßgeblich ist `type` 
 | `--nats-url` | Default `nats://127.0.0.1:4222` bzw. `NATS_URL` |
 | `--max-turns` | Optionaler Operator-Wert (Untergrenze pro Stufe). Ohne Wert leitet die Triage-Klassifikation die Budgets aus der Aufwand-Klasse ab (`lean`/`standard`/`thorough`); Env `FACTORY_MAX_TURNS` wirkt als gesetzter Wert |
 | `--timeout` | Timeout **pro Stufe** in Sekunden, auch Repair-Builder. Optional; ohne Wert Faktor der Aufwand-Klasse auf 600 s (0,5× / 1× / 1,5×) |
-| `--cleanup` | Worktree und `_meta/{taskId}` nach dem Lauf entfernen |
+| `--cleanup` | Worktree und `_meta/{taskId}` nach endgültigem, bestätigtem Abschluss entfernen |
 | `--apply` | Nach `gate: passed` und `review: passed` den **versiegelten** Stand (Receipt) nach `--repo` kopieren |
 | `--review-mode` | `strict` (Default, `FACTORY_REVIEW_MODE`) oder `demo` (Opt-in, Ergebnis `passed (demo)`) |
 | `--planner` | Default `agents.planner` |
@@ -409,7 +409,7 @@ Beispiel-Record (Auszug aus `triage.json`):
 
 Aus dem Record leitet die Pipeline deterministisch ab:
 
-- **Workflow**: `workIntent` → Katalog-ID 1:1. `reject`-Intent oder `confidence: low` eskalieren immer zu `needs_human` (das LLM rejectet nie terminal).
+- Der **Workflow** folgt der Katalog-ID aus `workIntent`. Bei `reject` oder `confidence: low` beendet die Triage den Lauf mit `needs_human`. Das Ticket präzisieren und mit neuer Task-ID starten.
 - **Aufwandsklasse**. Hohes Risiko, großer Umfang oder eine neue Web-App bzw. ein neuer Service ab mittlerem Umfang führen zu `thorough`. Kleine oder triviale Aufgaben mit niedrigem Risiko erhalten `lean`, die übrigen `standard`.
 - **Denkbudget**. Nach der Triage gilt bei `lean` mindestens `medium` und bei `thorough` mindestens `high`. Höhere Rollenwerte bleiben erhalten. Bei `standard` und für die Triage selbst gilt der konfigurierte Wert oder der SDK-Standard.
 - **Laufzeit**. Die Klassen `lean`, `standard` und `thorough` erlauben je Stufe 300, 600 bzw. 900 Sekunden und insgesamt 1, 2 bzw. 3 Reparaturrunden. `--timeout` und `--max-repairs` ersetzen diese Werte. `--max-turns` kann die Mindestzahl der Turns pro Rolle erhöhen. Für `standard` sind es nach der Triage 30 für Researcher, je 20 für Planner, Tester und Builder sowie 12 für Reviewer.
@@ -440,9 +440,10 @@ Bei `refactor` ohne Lock-Schutz (`write_roots` auf `"."` gesetzt, was den ganzen
 |---|---:|---|---|
 | Recherche und Plan oder Tests und Lock vollständig | 0 | no | Output prüfen. Es gibt keinen Apply-Schritt. |
 | Output fehlt, Prozessfehler oder Ablehnung durch Preflight, Gate oder Review | 1 | no | Grund und letzte Stufe prüfen. |
+| Triage mit `needs_human` | 1 | no | Ticket oder Ziel anhand des Grunds korrigieren und mit neuer Task-ID starten. Der Monitor bietet keine Freigabe an. |
 | Prozess abgebrochen | prozessabhängig | keine Freigabe | Abbruch im Monitor prüfen. |
 | Gate und Review bestanden, Siegel fehlt oder ist ungültig | 1 | no | Die Nachweise reichen für eine Übernahme nicht aus. |
-| Versiegeltes Review mit `needs_human` | 1 | pending | Entscheidung im Monitor abwarten. |
+| Versiegeltes Review mit `needs_human` | 1 | pending | Bei passendem lokalem Receipt im Monitor über den konkreten Änderungsstand entscheiden. |
 | Freigegeben, kein Apply angefordert | 0 | yes | Bei erhaltenem Worktree später übernehmbar. |
 | Freigegeben, Apply fehlgeschlagen | 1 | yes | Freigabe bleibt erhalten. Ursache vor dem nächsten Versuch klären. |
 | Freigegeben und erfolgreich übernommen | 0 | yes | Die CLI meldet die Anzahl der kopierten oder gelöschten Dateien. |
@@ -476,7 +477,7 @@ python -m orchestrator.apply --worktree "$WT/$TASK_ID" --repo examples/target --
 
 Apply ist eine Kopie, kein git merge. Staging unter `{ziel}/.factory-apply-staging/{taskId}/` arbeitet mit Journal und Backups: Ein Absturz hinterlässt ein Journal, das `python -m orchestrator.apply --recover <taskId> --repo <ziel>` auf den vorherigen Stand zurückrollt (nicht crash-atomar über viele Dateien, aber wiederherstellbar). Ein `needs_human`-Receipt lässt sich nicht über die Standalone-CLI anwenden: Die Freigabe ist an Review-Event und Changeset-Hash gebunden und wird nur im Monitor aus den Stream-Events gelesen.
 
-Der Testbefehl muss nach dem Tester regulär enden und einen Fehler gemäß [Testvertrag](docs/TARGET-CONTRACT.md) melden. Ein Timeout, ein Startfehler oder ein Signalabbruch sperrt den Builder. Python schließt `0` und `5` als RED aus und erlaubt `2` für Collection-Fehler wie ein noch fehlendes `add()`.
+Der Testbefehl muss nach dem Tester regulär enden und einen Fehler gemäß [Testvertrag](docs/TARGET-CONTRACT.md) melden. Ein Timeout, ein Startfehler oder ein Signalabbruch sperrt den Builder. Der Python-Standard verlangt einen nachgewiesenen fehlgeschlagenen neuen Test (Exit `1`). Exit `2` zählt nur, wenn die Sammlung ausschließlich am direkten Import eines fehlenden Symbols aus einem vorhandenen lokalen Modul in neuen Tests scheitert.
 
 Repair läuft nur nach einem Gate-Reject, und nur wenn der Builder schon einmal gelaufen ist. Reviewer-Reject beendet den Lauf ohne Repair.
 
@@ -503,7 +504,7 @@ Das ist **Prozess-Policy**, keine vollständige Sandbox. Details und Grenzen: [d
 | Reviewer | JSON-Urteil als letzte Zeile: `{"verdict":"passed\|rejected\|needs_human","reason":"…","changesetHash":"…"}`. Der Hash muss dem letzten `gate.passed` entsprechen, sonst `unavailable`. Prompt max. 256K Zeichen Diff (Kopf+Ende, Mitte gekürzt), 200 Events / 64K Zeichen Event-Text. `FACTORY_REVIEW_MODE=demo` ist Opt-in. |
 | Review-Bindung | Der Orchestrator prüft den Review-Hash gegen den letzten Gate-Hash und schreibt beide ins Receipt (`changesetHash`, `reviewChangesetHash`). Apply lehnt Receipts ohne `reviewChangesetHash` oder mit abweichendem Hash ab. |
 | Monitor | Ticket-Sidecar nur aus erlaubten Wurzeln; `TrustedHostMiddleware` prüft `FACTORY_ALLOWED_HOSTS` gegen DNS-Rebinding. Die Prozess-Tokens an Apply-/Command-/Control-Endpunkten sind CSRF-Schutz, keine Authentifizierung. |
-| Resume | `_meta/{taskId}/state.json` hält die letzte abgeschlossene Stage und den Changeset-Hash. Resume überspringt abgeschlossene Stages und verweigert die Fortsetzung, wenn der Worktree nicht mehr zum Checkpoint passt (fail closed). Ein Crash innerhalb einer Stage kann einen Resume blockieren. |
+| Resume | Der [versionierte Checkpoint](docs/OPERATIONS.md#einen-unterbrochenen-auftrag-fortsetzen) bindet Auftrag, Rollenbudgets, Dateien und Event-Historie. Ausgelassene Optionen bleiben erhalten. Offene Abschlüsse werden vor einer weiteren Stufe mit JetStream abgeglichen. Altstände ohne Auftragsbindung erfordern eine neue Task-ID. |
 | Apply | An die Receipt des Laufs gebunden. `reviewChangesetHash` ist Pflicht; Hash, Konflikte und Symlinks werden vor der Kopie geprüft. Ein `needs_human`-Receipt braucht zusätzlich eine passende `factory.human.decision` (approved, gleicher Changeset-Hash, gleiches Review-Event). Kein git merge; Apply ist journaliert und per `--recover` zurückrollbar, aber nicht crash-atomar über viele Dateien. |
 
 Design: [docs/superpowers/specs/2026-12-05-multi-agent-pipeline-design.md](docs/superpowers/specs/2026-12-05-multi-agent-pipeline-design.md), Hardening: [docs/superpowers/specs/2026-12-06-hardening-design.md](docs/superpowers/specs/2026-12-06-hardening-design.md).

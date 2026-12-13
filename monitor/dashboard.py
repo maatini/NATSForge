@@ -113,6 +113,10 @@ def task_status(task: TaskSummary) -> str:
 def failure_label(task: TaskSummary) -> str:
     if task.incomplete:
         return "Incomplete evidence"
+    if task.apply_failed:
+        return "Apply failed"
+    if task.triage_action:
+        return task.triage_action
     if task.triage_reason_code:
         outcome = task.triage_outcome or "reject"
         return f"triage {outcome} {task.triage_reason_code}"

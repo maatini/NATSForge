@@ -42,6 +42,8 @@
         hx-target="#human-decision"
         hx-swap="outerHTML">
     <input type="hidden" name="token" value="{{ control_token }}">
+    <input type="hidden" name="reviewEventId" value="{{ human.request.event_id }}">
+    <input type="hidden" name="changesetHash" value="{{ human.changeset_hash }}">
     <label class="wide">
       <span>Reason (required, recorded as evidence)</span>
       <textarea name="reason" rows="3" required

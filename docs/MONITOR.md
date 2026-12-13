@@ -63,7 +63,10 @@ bedeutet, dass die gewählte Strategie ausgeführt werden soll.
 | `Output incomplete` | Fehlergrund und letzte Stufe prüfen. Auch bei älteren Läufen ohne Artefaktliste bleibt der Erfolg unbelegt. |
 | `Cancelled` | Abbruchgrund prüfen. Der abgebrochene Lauf erhält keine Freigabe. |
 | `Seal missing or invalid` | Auch nach bestandenem Gate und Review bleibt die Freigabe gesperrt. In den Events den Task-Ursprung, die Verweise auf Gate und Review und die Hashes in `factory.run.sealed` prüfen. |
-| `Needs decision` | Diff und Begründung des versiegelten Reviews mit `needs_human` prüfen. **Approve** oder **Reject** begründen. Die Genehmigung gilt nur für die referenzierte Review-ID und den versiegelten Änderungsstand. Sie ändert die Anzeige im Monitor. Der ursprüngliche CLI-Exit bleibt bestehen. |
+| Preflight abgelehnt oder Klassifikation ungültig | Ursache in den Events prüfen und zuerst den Fehler im Ziel oder bei der Triage beheben. Eine Freigabe ist ausgeschlossen. |
+| Triage mit `needs_human` | Der Lauf ist beendet. Bei `ambiguous_ticket` die Anforderungen präzisieren und mit neuer Task-ID starten. Die CLI meldet Exit `1` und `Merge allowed: no`. |
+| `Needs decision` | Diff und Begründung des versiegelten Reviews mit `needs_human` prüfen. Bei passendem lokalem Receipt **Approve** oder **Reject** begründen. Die Genehmigung gilt nur für die referenzierte Review-ID und den versiegelten Änderungsstand. Ein veraltetes Formular wird abgelehnt. Die Seite neu laden und den Diff erneut prüfen. Der ursprüngliche CLI-Exit bleibt bestehen. |
+| `Apply failed` | Die Freigabe bleibt bestehen. Den angegebenen Fehler und den Zielstand vor dem nächsten Übernahmeversuch prüfen. |
 | `Checks passed` | Bei vorhandenem Worktree und passendem Receipt unter **Changes → Dry run** das Ziel prüfen und bei Bedarf **Apply** bestätigen. Nach Cleanup kann der Worktree bereits fehlen. |
 | `rejected` / `unavailable` | Ursache und Testausgabe prüfen. Bei Bedarf **Repair as new run** mit konkreter Begründung; neue ID, keine automatische Übernahme des alten Diffs. |
 | `Incomplete evidence` | Fehlende Freigaben nicht aus Logs ableiten. Verbindung, [Retention](OPERATIONS.md#jetstream) und Lauf prüfen; bei Verlust neu starten. |

@@ -127,11 +127,7 @@ def _triage_line(payload: dict[str, Any], *, rejected: bool) -> EventLine:
     head = first_line(reason)
     if head:
         bits.append(head)
-    if rejected:
-        tone = "fail"
-    elif outcome == "needs_human":
-        tone = "run"
-    elif outcome == "reject":
+    if rejected or outcome in {"reject", "needs_human"}:
         tone = "fail"
     else:
         tone = "ok"

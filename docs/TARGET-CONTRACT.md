@@ -21,7 +21,34 @@ Ergänze Regressionstests. Ändere weder die HTTP-API noch das Datenmodell.
 
 ## `factory.toml` im Zielstamm
 
-Ohne Datei gilt für Python der eingebaute pytest-Vertrag. Nicht-Python-Marker wie `go.mod`, `pom.xml`, `build.gradle`, `package.json` oder `Cargo.toml` erfordern normalerweise einen expliziten Vertrag. Die Abschnitte `[gate]` und `[tester]` gehören zusammen. Beispiel für ein Python-Ziel:
+Ohne Datei gilt für Python der eingebaute pytest-Vertrag. Nicht-Python-Marker wie `go.mod`, `pom.xml`, `build.gradle`, `package.json` oder `Cargo.toml` erfordern normalerweise einen expliziten Vertrag.
+
+### Eingebauter Python-Vertrag
+
+Nach dem Tester prüft die Fabrik mit pytest und einem Hook, ob ein neuer Test unter `tests/` das fehlende Verhalten belegt (RED). Jeder Aufruf schreibt seinen eigenen Bericht außerhalb des Worktrees. Die Fabrik gleicht Aufrufkennung, Exitcode und gemeldete Testdateien ab. Fehlende Berichte, frühere Befunde und Textausgaben reichen für RED nicht aus.
+
+| pytest-Exit | Entscheidung nach dem Tester |
+|---|---|
+| `0` | Tests grün, kein RED |
+| `1` | RED bei nachgewiesenem Fehler im Aufruf eines neuen Tests. Fehler in Setup, Teardown oder Sammlung sperren die Lieferung. |
+| `2` | RED nur bei der unten beschriebenen Ausnahme für fehlende Implementierungen |
+| `3`, `4` | Interner Fehler oder fehlerhafter Aufruf, etwa `addopts = --unknown-project-setting` in `pytest.ini` |
+| `5` oder unbekannter Code | Keine Tests oder unklarer Befund, kein RED |
+
+Die Ausnahme für Exit `2` greift, wenn pytest die Sammlung wegen eines fehlenden Symbols aus einem vorhandenen lokalen Modul unterbricht. Beispielsweise existiert `utils.py` bereits, aber `add` fehlt. Eine neue Datei `tests/test_utils.py` kann diesen Fall belegen.
+
+```python
+from utils import add
+
+def test_add():
+    assert add(2, 3) == 5
+```
+
+Jeder Sammelfehler muss auf einen direkten Import eines einzelnen fehlenden Namens in einer neuen Testdatei zurückgehen. Eine Testfunktion muss diesen Namen verwenden. Fehlende Module, indirekte Abhängigkeiten, Syntaxfehler, andere Sammelfehler und manuelle Abbrüche stoppen den Lauf. Bei einem ganz neuen Modul lässt sich der Import in den Testaufruf verlegen. Für Gate und Refactor-Baseline gilt weiterhin ausschließlich Exit `0`.
+
+### Eigene Kommandos
+
+Die Abschnitte `[gate]` und `[tester]` gehören zusammen. Ein expliziter Vertrag verwendet die eigenen Exitcode-Regeln auch dann, wenn er pytest aufruft. Das folgende Beispiel schließt die bekannten pytest-Codes außer `1` aus. Die Prüfung per Hook entfällt.
 
 ```toml
 [gate]
@@ -30,18 +57,18 @@ green_exit_codes = [0]
 
 [tester]
 write_roots = ["tests"]
-tester_red_exit_codes = [0, 5]
+tester_red_exit_codes = [0, 2, 3, 4, 5]
 ```
 
 - `command` ist eine Argumentliste, keine Shell-Zeile. Im Worktree müssen Testwerkzeug und Zielabhängigkeiten verfügbar sein. `mise run install` installiert nur die Fabrikabhängigkeiten.
 - `green_exit_codes` benennt erfolgreiche Ergebnisse. Bei pytest darf Exit `5` (keine Tests) das Gate und die Refactor-Baseline nie bestehen.
-- `tester_red_exit_codes` schließt diese Exitcodes vom Nachweis eines fehlgeschlagenen Tests (RED) aus. Ohne explizite Angabe im eigenen Vertrag gelten die `green_exit_codes`. Beim Python-Standard belegt Exit `1` RED. Auch Exit `2` ist zulässig, etwa wenn die Tests wegen einer noch fehlenden Implementierung nicht geladen werden können. Exit `0` und `5` sind ausgeschlossen. Für einen eigenen pytest-Vertrag daher `5` zusätzlich angeben.
+- `tester_red_exit_codes` schließt diese Exitcodes vom RED-Nachweis aus. Ohne explizite Angabe gelten die `green_exit_codes`. Jeder regulär zurückgegebene Code außerhalb der Ausschlussliste zählt als RED, auch ein unbekannter Code.
 - `write_roots` begrenzt die Schreiborte des Testers. Bestehende Tests sind standardmäßig eingefroren. Nur bei fachlich notwendiger Änderung einzelne vorhandene Dateien mit `mutable_existing = ["tests/test_protocol.py"]` unter `[tester]` benennen. Danach gilt der Tester-Lock für die neue Fassung. `.` ist breit und verändert die Lock-Semantik; engere Verzeichnisse bevorzugen.
 - `[gate].ignored_allow` erlaubt gezielt ignorierte Build-Ausgaben wie `target/`. Es fügt sie nicht zum Changeset hinzu. Unerwartete ignorierte Dateien können einen Gate-Reject auslösen.
 
 Bei einem ungültigen Vertrag oder einer fehlenden Gate-Binary lehnt der deterministische Preflight den Auftrag vor dem ersten Agenten ab. Die CLI meldet dann regulär Exit `1`. Die Kombination einer expliziten Output-Strategie mit `--apply` führt bereits vor dem Start zu Exit `2`. Werkzeuge im selben Umfeld prüfen, in dem UI bzw. Worker starten. Wenn der Testbefehl nach dem Tester nicht startet, ein Timeout erreicht oder durch ein Signal beendet wird, endet der Lauf mit Exit `1` und einer Diagnose. `implement` startet dann keinen Builder. `test-only` liefert erst nach bestätigtem RED die Tests und ihren Lock. Die Ausführungsdiagnose ist unabhängig vom Exitcode des Testwerkzeugs. Ein eigenes Werkzeug kann zum Beispiel die Codes `124` und `127` regulär zurückgeben.
 
-`FACTORY_SANDBOX=docker` führt den eingefrorenen Testbefehl im konfigurierten Image aus. Das Image braucht seine eigenen Abhängigkeiten. Die Fabrik erfasst Startfehler, Timeout und Signalabbruch des Docker-Prozesses. Für reguläre Docker-Exits steht ihr nur der Exitcode des Docker-CLI zur Verfügung. Docker kann Fehler beim Start im Container über dieselben Codes melden wie ein Testwerkzeug.
+`FACTORY_SANDBOX=docker` führt den eingefrorenen Testbefehl im konfigurierten Image aus. Das Image braucht seine eigenen Abhängigkeiten. Beim eingebauten Python-Vertrag bindet die Fabrik für den RED-Nachweis zusätzlich eine temporäre Berichtsdatei schreibbar ein. Die Fabrik erfasst Startfehler, Timeout und Signalabbruch des Docker-Prozesses. Für eigene Kommandos steht ihr bei regulären Docker-Exits nur der Exitcode der Docker-CLI zur Verfügung. Docker kann Fehler beim Start im Container über dieselben Codes melden wie ein Testwerkzeug.
 
 ## Mitgelieferte Beispiele
 

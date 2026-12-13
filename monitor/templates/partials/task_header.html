@@ -9,6 +9,7 @@
   {% elif summary.awaiting_human %}<span class="badge result-human">Needs decision</span>
   {% elif summary.completed %}
     {% if summary.output_terminal %}<span class="badge gate-passed">Output ready</span>
+    {% elif summary.apply_failed %}<span class="badge result-failed">Apply failed</span>
     {% elif summary.merge_allowed %}<span class="badge gate-passed">Checks passed</span>
     {% else %}<span class="badge result-failed">Checks failed</span>{% endif %}
   {% else %}<span class="badge stage-{{ summary.stage }}">{{ 'Paused' if summary.paused else summary.stage }}{% if summary.attempt > 1 %} · attempt {{ summary.attempt }}{% endif %}</span>

@@ -9,6 +9,7 @@ import sys
 from typing import Any
 
 from events.schema import AGENT_ORCHESTRATOR, SUBJECTS, make_event
+from orchestrator.checkpoint import model_settings, resolve_roles
 from orchestrator.classification import (
     EFFORT_FLOOR,
     Classification,
@@ -28,8 +29,10 @@ from orchestrator.classification import (
 )
 from orchestrator.models import agent_effort
 from orchestrator.nats_client import publish_event, replay_task_events
+from orchestrator.outcome import triage_guidance
 from orchestrator.pipeline_context import PipelineContextBase
 from orchestrator.pipeline_events import _command, _has_type, _run_process
+from orchestrator.pipeline_state import StateError
 from orchestrator.strategies import (
     CATALOG_VERSION,
     get_strategy,
@@ -93,7 +96,7 @@ class TriageStageMixin(PipelineContextBase):
         await self._echo(out)
         await self._record_output("triage", out, code, timed_out)
         events = await replay_task_events(self.js, self.task_id)
-        assessed = _has_type(events, SUBJECTS["factory.triage.assessed"])
+        assessed = _has_type(self._stage_events(events), SUBJECTS["factory.triage.assessed"])
 
         cls: Classification | None = None
         errors: list[str] = []
@@ -122,12 +125,12 @@ class TriageStageMixin(PipelineContextBase):
         self._apply_classification(cls)
         # Render the human-readable decision record next to the machine
         # record; both are sidecar evidence, never worktree files.
-        try:
-            self._paths().architecture.write_text(
-                render_architecture_md(cls), encoding="utf-8"
+        self._paths().architecture.write_text(render_architecture_md(cls), encoding="utf-8")
+        if self.state.order:
+            resolve_roles(self)
+            self.state.research_required = (
+                self.state.strategy_id == "research-only" or self._research_required_now()
             )
-        except OSError:
-            pass
         await self._publish_triage_decided(
             # The event source mirrors the resolved strategySource so the
             # evidence chain and the checkpoint never disagree: an
@@ -141,6 +144,8 @@ class TriageStageMixin(PipelineContextBase):
             suggested=self.state.strategy_id,
         )
         if self.state.triage_outcome == "needs_human":
+            await self._remember_history()
+            self._advance("triage")
             self._advance("done")
             return False
         return True
@@ -178,10 +183,7 @@ class TriageStageMixin(PipelineContextBase):
         if escalation:
             self.state.triage_outcome = "needs_human"
             self.state.triage_reason_code = escalation
-            self.state.triage_reason = (
-                f"triage agent escalated the ticket ({escalation}); "
-                "a human decides whether this run should continue"
-            )
+            self.state.triage_reason = triage_guidance("needs_human", escalation)
             self.strategy_source = self.state.strategy_source = "triage-agent"
             self.state.reason = self.state.triage_reason
             return
@@ -215,6 +217,8 @@ class TriageStageMixin(PipelineContextBase):
             return None
 
     def _classification_signals(self) -> RepoSignals:
+        if self.state.order:
+            return RepoSignals(**self.state.order["signals"])
         root = self.repo
         try:
             entries = [entry for entry in root.iterdir() if entry.name != ".git"]
@@ -238,6 +242,11 @@ class TriageStageMixin(PipelineContextBase):
         )
 
     def _effort_flag(self, role: str) -> list[str]:
+        settings = getattr(self.state, "roles", {}).get(role)
+        if settings is not None:
+            if model_settings() != self.state.order["models"]:
+                raise StateError("models changed during run. Use a new task ID.")
+            return ["--effort", settings["effort"]] if settings["effort"] else []
         # Without a class floor the agent resolves its own configuration.
         floor = EFFORT_FLOOR.get(self.state.effort_class)
         if floor is None:
@@ -266,25 +275,7 @@ class TriageStageMixin(PipelineContextBase):
                     },
                 ),
             )
-        payload: dict[str, Any] = {
-            "gate": "rejected",
-            "review": "missing",
-            "reason": decision.reason,
-            "strategyId": self.state.strategy_id,
-            "triageOutcome": decision.outcome,
-            "reasonCode": decision.reason_code,
-        }
-        if decision.outcome == "needs_human":
-            payload["awaitingHuman"] = True
-        await publish_event(
-            self.js,
-            make_event(
-                self.task_id,
-                AGENT_ORCHESTRATOR,
-                SUBJECTS["factory.task.completed"],
-                payload,
-            ),
-        )
+        await self._remember_history()
         self._advance("done")
 
     async def _publish_triage_decided(

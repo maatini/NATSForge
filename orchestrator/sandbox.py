@@ -200,14 +200,18 @@ def run_command(
     command: Sequence[str],
     timeout: int | None = None,
     sandbox_mode: str | None = None,
+    *,
+    report_file: Path | None = None,
 ) -> CommandResult:
-    """Run the frozen test command under process policy or Docker confinement."""
+    """Optionally pass a private report file as the final command argument."""
     mode = sandbox_mode if sandbox_mode is not None else (os.environ.get("FACTORY_SANDBOX") or "process")
     mode = mode.strip().lower()
     if mode == "docker":
-        return _run_docker(worktree, command, timeout)
+        return _run_docker(worktree, command, timeout, report_file)
     if mode != "process":
         raise SandboxError(f"unknown FACTORY_SANDBOX={mode!r} (process|docker)")
+    if report_file is not None:
+        command = [*command, str(report_file.resolve())]
     return _run_host(worktree, command, timeout)
 
 
@@ -252,7 +256,12 @@ def _run_host(worktree: Path, command: Sequence[str], timeout: int | None) -> Co
     return CommandResult(code, out or "")
 
 
-def _run_docker(worktree: Path, command: Sequence[str], timeout: int | None) -> CommandResult:
+def _run_docker(
+    worktree: Path,
+    command: Sequence[str],
+    timeout: int | None,
+    report_file: Path | None = None,
+) -> CommandResult:
     if shutil.which("docker") is None:
         raise SandboxError("FACTORY_SANDBOX=docker but docker is not on PATH")
     image = os.environ.get("FACTORY_SANDBOX_IMAGE") or "python:3.11-slim"
@@ -260,6 +269,11 @@ def _run_docker(worktree: Path, command: Sequence[str], timeout: int | None) -> 
     argv = list(command)
     if argv and Path(argv[0]).resolve() == Path(sys.executable).resolve():
         argv[0] = "python"
+    mounts = []
+    if report_file is not None:
+        report = "/natsforge-report.json"
+        mounts = ["-v", f"{report_file.resolve()}:{report}:rw"]
+        argv.append(report)
     uid = os.getuid() if hasattr(os, "getuid") else 0
     gid = os.getgid() if hasattr(os, "getgid") else 0
     docker_cmd = [
@@ -278,6 +292,7 @@ def _run_docker(worktree: Path, command: Sequence[str], timeout: int | None) -> 
         f"{uid}:{gid}",
         "-v",
         f"{worktree}:/work:rw",
+        *mounts,
         "-w",
         "/work",
         image,

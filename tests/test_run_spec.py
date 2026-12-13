@@ -166,3 +166,26 @@ async def test_same_run_spec_through_all_launchers(tmp_path, monkeypatch, mode, 
         assert p.strategy_hint == spec.strategy
         assert p.research_mode == spec.research_mode
         assert (p.operator_max_turns, p.operator_timeout, p.operator_max_repairs) == (turns, timeout, None)
+
+
+def test_identity_distinguishes_explicit_defaults_and_omissions(tmp_path, monkeypatch):
+    from orchestrator.main import parse_args
+
+    monkeypatch.setenv("FACTORY_MAX_TURNS", "20")
+    argv = ["--ticket", str(tmp_path / "ticket")]
+    for flags in ([], ["--max-turns", "20", "--strategy", "auto", "--review-mode", "strict"]):
+        spec = RunSpec.from_namespace(parse_args(argv + flags))
+        for field in ("max_turns", "strategy", "review_mode"):
+            assert spec.supplied(field) == bool(flags)
+        assert not spec.supplied("cleanup")
+
+
+def test_explicit_auto_survives_argv_roundtrip():
+    from orchestrator.main import parse_args
+
+    original = RunSpec.from_namespace(parse_args([
+        "--ticket", "ticket.md", "--strategy", "auto", "--research-mode", "auto",
+        "--builder", "agents.builder",
+    ]))
+    replay = RunSpec.from_namespace(parse_args(original.to_argv()))
+    assert all(replay.supplied(key) for key in ("strategy", "research_mode", "builder"))

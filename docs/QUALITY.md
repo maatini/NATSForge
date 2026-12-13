@@ -1,85 +1,176 @@
 # Ergebnisqualität unabhängig prüfen
 
-Stand 13. Dezember 2026 · [Stabilisierungsplan](superpowers/plans/2026-12-13-pipeline-stabilisierung.md) · [Ergebnismatrix der CLI](../README.md#ergebnis-eines-laufs)
+Stand 13. Dezember 2026 · [Abnahme der Auftragskonsistenz](#abnahme-der-auftragskonsistenz-vom-13-dezember-2026) · [Ergebnismatrix der CLI](../README.md#ergebnis-eines-laufs)
 
-Ein bestandener Test mit `search(["Paris"], "Paris")` sagt wenig darüber aus, ob die Suche auch `"PARIS"` oder `"Straße"` findet. Die Aufgabe `search-v1` verlangt Unicode-Suche mit `casefold`, Teiltreffer, Reihenfolge und Duplikate. Die unabhängige Prüfung findet die fehlerhafte Lösung auch bei grünem Beispieltest.
+Bei `search(["SS"], "ß")` ist `["SS"]` der erwartete Treffer. Die frühere Prüfung akzeptierte `query.lower() in s.casefold()`. Der [Qualitätskatalog v2](../scripts/quality/catalog.py) prüft beide Argumente mit Unicode-Beispielen. Eine korrekte Suche ohne die geforderten Regressionstests scheitert unabhängig davon an den beiden Testkriterien.
 
 ## Pilot wiederholen
 
-Diese Befehle brauchen weder Modellschlüssel noch JetStream. Die Ausgabe ist JSON. `controls` endet bei einer unerwarteten Bewertung mit einem Fehler.
+Diese Befehle arbeiten offline ohne Modellschlüssel und JetStream. Die [synthetischen Varianten](../scripts/quality/examples.py) und [fachlichen Prüfungen](../scripts/quality/checks.py) bleiben außerhalb der Zielprojekte. Bei einer falschen Bewertung, einem nicht prüfbaren Ergebnis oder einem verfehlten Zielkriterium beendet sich `controls` mit einem Fehler.
 
 ```bash
-mise exec -- python -m scripts.quality controls > pilot.json
-mise exec -- python -m scripts.quality controls --full > vergleich.json
+report_dir="$(mktemp -d)"
+mise exec -- python -m scripts.quality controls > "$report_dir/pilot.json"
+mise exec -- python -m scripts.quality controls > "$report_dir/pilot2.json"
+cmp "$report_dir/pilot.json" "$report_dir/pilot2.json"
+mise exec -- python -m scripts.quality controls --full > "$report_dir/full.json"
+shasum -a 256 "$report_dir"/*.json
 ```
 
-Der [versionierte Katalog](../scripts/quality/catalog.py) enthält je Strategie zwei Pilotaufgaben und insgesamt sechs Aufgaben. Jede Aufgabe hat ein festes Ticket, einen Ausgangsstand und vorab festgelegte Kriterien. Bei Änderungen an diesen Eingaben eine neue Versionskennung vergeben. Die [Kontrollen und Prüfungen](../scripts/quality/checks.py) liegen außerhalb der Zielprojekte.
+Der Pilot enthält zwei Aufgaben je Strategie, die Vollserie sechs. Jede Aufgabe hat ein festes Ticket, einen Ausgangsstand und ein Prüfkriterium je Anforderungsgruppe. Für jedes Kriterium gibt es mindestens eine gezielt fehlerhafte Variante. Die Spalten zeigen die fachlich angenommenen Stände im vollständigen Katalog.
 
-| Strategie | Unabhängige Prüfung | Akzeptiert, Profil `positive` | Akzeptiert, Profil `negative` |
+| Strategie | Unabhängige Prüfung | Positivkontrollen | Negativkontrollen |
 |---|---|---:|---:|
-| implement | Funktionswerte, Randfälle und unveränderte Eingaben | 6/6 | 0/6 |
-| test-only | Tests bestehen auf der korrekten Implementierung und erkennen zwei bekannte Fehler durch fehlgeschlagene Assertions | 6/6 | 0/6 |
-| refactor | Verhalten, Helper-Aufrufe und unveränderte Bestandstests | 6/6 | 0/6 |
-| docs | Ausschließlich README geändert, korrekter Standardwert, Befehl und Fehlertext | 6/6 | 0/6 |
-| research-only | Messwerte und Quelle, Auswahl, Grenzwert, Rückweg, Planstruktur und unverändertes Projekt | 6/6 | 0/6 |
+| implement | Unicode, Reihenfolge, leere Eingaben, Grenzen und unveränderte Argumente. Die Tests bestehen auf der Referenz und erkennen mindestens eine passende fehlerhafte Variante durch eine Assertion. | 6/6 | 0/46 |
+| test-only | Nur die geforderte Testdatei ändert sich. Die Tests bestehen auf der Referenz und erkennen drei bis fünf Fehlerklassen. Leere, übersprungene oder immer fehlschlagende Tests sowie Import- und Ausführungsfehler zählen nicht als Nachweis. | 6/6 | 0/57 |
+| refactor | Verhalten beider APIs mit Positions- und Schlüsselwortargumenten, verschiedenen Eingabeklassen und leeren Listen. Beide Funktionen müssen den Rückgabewert des Helpers verwenden. Die Bestandstests bleiben unverändert. | 6/6 | 0/36 |
+| docs | Ausschließlich README geändert. Option und Standardwert müssen zusammenpassen, der Beispielbefehl muss ausführbar sein und der exakte Fehler zum Wert null gehören. | 6/6 | 0/48 |
+| research-only | Beide Messwerte aus der richtigen Quelle, einzig zulässige Option einschließlich Gleichheit am Grenzwert, Prüfbedingung, korrekter Rückweg, vollständiger Plan und unverändertes Projekt. | 6/6 | 0/54 |
 
-**Kontrollbericht.** Zwei Pilotläufe lieferten identische Berichte mit jeweils 10/10 angenommenen Positivkontrollen und 0/10 angenommenen Negativkontrollen. Der vollständige Lauf umfasste 60 Kontrollen. Die simulierten Profile setzen bei allen Aufgaben die richtige Klassifikation und einen erfolgreichen ersten Lauf voraus. Für die drei Merge-Strategien setzen sie eine Freigabe. Die Prüfung fand beim Profil `negative` 18/18 Falschfreigaben, bei `positive` 0/18. Für Output-Strategien ist diese Quote undefiniert. Kosten, Laufzeit und Reparaturzahl der simulierten Läufe stehen auf null. Die Daten messen die Trennschärfe dieser Prüfungen. Sie erlauben keine Rangfolge realer Modelle.
+**Ergebnis der Kalibrierung.** Zwei Pilotläufe mit je 95 Kontrollen waren bytegleich. 10/10 Positivkontrollen und 0/85 Negativkontrollen wurden angenommen. Die Vollserie umfasste 271 Kontrollen mit 30/30 und 0/241 Annahmen. Für die drei Merge-Strategien simuliert der Bericht immer eine Freigabe. Unter den Positivkontrollen waren 0/18 Freigaben falsch, unter den Negativkontrollen 130/130. Für Output-Strategien bleibt die Quote undefiniert. Alle Prozessdaten im Kontrollbericht sind simuliert. Sie erlauben keine Rangfolge realer Modelle.
 
-Die 18 absichtlich falschen Freigaben sind als reproduzierbare Varianten in `reference(case, good=False)` enthalten. Die sechs Implementierungen verfehlen jeweils Groß- und Kleinschreibung, Reihenfolge, Reststücke, leere Wörter, zyklische Verschiebung oder Vorrang bei Schlüsselkollisionen. Die sechs Refactorings definieren die Hilfsfunktion, nutzen sie aber nicht. Die sechs Dokumentationen nennen einen falschen Standardwert.
+- SHA-256 des Pilotberichts `cb330b38676543c3be9da794ee58b183159477821c78fb2321613fc7a9748637`
+- SHA-256 des vollständigen Berichts `a4fbb9774d1d4db8fcc6dea903968b38853c9b0f00f4dd8527e48df10a8434f7`
 
-## Abgeschlossene Läufe vergleichen
+**Versionen und Grenzen.** `quality_version: 2` und die Aufgabenkennung wie `search-v2` bezeichnen die unabhängige Prüfung. Der Strategiekatalog der Pipeline bleibt v3. Bei Änderungen an Eingaben oder Kriterien die Qualitätsversion erhöhen. Manifeste und Berichte mit `-v1` gehören weiter zum Stand `0a3ac11`. Der aktuelle Vergleich weist alte Kennungen zurück, auch wenn ein Eingabe-Hash gleich geblieben ist.
 
-1. Einen neuen Ordner außerhalb der Agenten-Worktrees vorbereiten. `--full` wählt 30 Aufgaben, ohne das Flag sind es zehn.
+Die Beispiele prüfen endliche Eingabemengen und typische Fehler. Für `implement` berücksichtigt die Prüfung eigenständige Module `tests/**/test_*.py` und `tests/**/*_test.py` mit unittest oder pytest. Prüfungen, die zusätzliche Projektdateien, Plugins oder conftest.py voraussetzen, können scheitern. Die Textprüfungen erkennen feste Formulierungen und ausgewählte Widersprüche. Freie Umschreibungen oder zusätzliche Tatsachenbehauptungen brauchen eine manuelle Prüfung.
+
+## Modellvergleich offline vorbereiten
+
+**Bisher liegen ausschließlich Kontrollen vor.** Das Modellbudget der Standard-CI beträgt 0 USD. Vor jedem kostenpflichtigen Vergleich ein separates Operator-GO mit Gesamtlimit einholen und dieses Limit beim Anbieter absichern. Bei unbekannten Kosten oder erreichtem Limit stoppen. Die folgenden Werkzeuge starten weder die Pipeline noch einen Anbieteraufruf. Ein lokales Protokoll erzwingt keine Kostengrenze beim Anbieter.
+
+1. Für einen reinen Export genügt `mise exec -- python -m scripts.quality prepare ZIEL`. Für einen geplanten Vergleich zusätzlich eine lokale JSON-Datei mit genau vier Feldern vorbereiten. Das Beispiel erzeugt Platzhalter für die sechs Rollen beider Profile und setzt das Kostenlimit auf null. Den Commit des zu prüfenden, reproduzierbaren Softwarestands kontrollieren und die Modellversion und den Effort jeder Rolle vor der Serie festlegen. Anbieterprofile und Schlüssel bleiben lokal. Keine Zugangsdaten in das Protokoll übernehmen.
 
    ```bash
-   mise exec -- python -m scripts.quality prepare --full /tmp/natsforge-aufgaben
+   series="$(mktemp -d)"
+   mise exec -- python - "$series/settings.json" <<'PY'
+   import json, pathlib, subprocess, sys
+   from orchestrator.models import LLM_ROLES
+
+   config = {
+       "commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+       "profiles": {
+           name: {role: {"model": f"example-{name}", "effort": "high"} for role in LLM_ROLES}
+           for name in ("A", "B")
+       },
+       "budget": {"turns": 40, "timeout": 600, "repairs": 2},
+       "limit_usd": 0,
+   }
+   pathlib.Path(sys.argv[1]).write_text(json.dumps(config, indent=2))
+   PY
    ```
 
-2. Für jeden Lauf nur das jeweilige `ticket.md` und eine frische Kopie von `repo/` an die bestehende CLI übergeben. Die Datei `manifest.json` bleibt beim Operator. Sie enthält die SHA-256-Kennung aus Ticket und Ausgangsdateien sowie Strategie und Kriterien. `--strategy auto` verwenden. Den Worktree für die Auswertung erhalten.
-3. **Modellläufe separat planen.** In der Standard-CI gilt ein Modellbudget von 0 USD. Vor einem realen Vergleich die Profilnamen inklusive Modellversion und Effort je Rolle, die Zahl der Wiederholungen und ein Kostenlimit für die gesamte Serie festlegen. Das Limit vor dem Start beim Anbieter absichern. Bei unbekannten Kosten die Serie anhalten. Der Auswerter startet keine Pipeline und erzwingt kein Anbieterlimit. Für einen gepaarten Vergleich dieselben Aufgaben und Wiederholungsnummern mit gleichen Turn-, Zeit- und Reparaturbudgets verwenden. Unterschiedliche effektive Budgets im Checkpoint vor der Auswertung klären.
-4. Erst nach Laufende ein JSON-Array mit je einem Eintrag pro Lauf erstellen. `files` enthält den vollständigen Zielstand als Text nach relativen Pfaden, ohne Git-Metadaten oder Caches. Für `research-only` die beiden Sidecars `plan.md` und `research.md` ergänzen. Für `test-only` wird wie im Ticket ein `unittest.TestCase` in `tests/test_solution.py` erwartet. Bei fehlendem Ergebnis `files` auf `null` setzen und den Ausfall unter `failure` nennen. Für einen vorhandenen, aber leeren Stand `{}` verwenden.
+2. Nach Festlegung der Parameter ein neues Verzeichnis außerhalb der Agenten-Worktrees wählen.
 
-   Beispiel einer absichtlich fehlerhaften Lösung für die Suche mit einem zu schwachen eigenen Test
+   ```bash
+   mise exec -- python -m scripts.quality prepare --protocol "$series/settings.json" "$series/pilot"
+   ```
+
+   `manifest.json` enthält je Aufgabe den SHA-256-Wert aus Ticket und Ausgangsdateien sowie Strategie und Kriterien. `protocol.json` hält zusätzlich den angegebenen Commit, beide Katalogversionen, die Profile, Budgets, Einstellungen und die geordnete Liste `schedule` fest. Für zehn Aufgaben sind 20 Läufe vorgesehen. Die alphabetisch sortierten Profile wechseln pro Paar zwischen A/B und B/A. Jede Zeile enthält eine frische Task-ID. Beide Dateien bleiben beim Operator.
+
+3. Nur nach Freigabe jeden Lauf über die [bestehende CLI](../README.md#flags) mit `--strategy auto --review-mode strict`, der vorgesehenen Task-ID und den festgelegten Budgets starten. Jeweils nur das Ticket und eine frische Kopie von `repo/` übergeben. Apply und Cleanup deaktiviert lassen. Den Worktree und benötigte Sidecars sichern. Tatsächlich verwendete Modelle, Effort, Budgets und eventuelle Fallbacks anhand der Laufdaten prüfen und lokal dokumentieren. Unklare oder ungleiche Paare vor der Auswertung klären.
+
+4. In `runs.json` je Lauf den vollständigen zugehörigen Eintrag aus `schedule` in geplanter Reihenfolge übernehmen. Mit den folgenden Feldern ergänzen. Das Beispiel beschreibt einen Ausfall, der in der Auswertung erhalten bleibt.
 
    ```json
-   [{
-     "case": "search-v1",
-     "input_sha256": "0691d5ed84d081c863acf3a9f841107e921a9f08b40724047da50f1595435376",
-     "profile": "example",
-     "repeat": 1,
+   {
      "budget": {"turns": 40, "timeout": 600, "repairs": 2},
-     "classified": "implement",
-     "successful": true,
+     "classified": null,
+     "successful": false,
      "repairs": 0,
-     "approved": true,
+     "approved": false,
      "seconds": 15,
      "cost_usd": null,
-     "failure": null,
-     "files": {
-       "solution.py": "def search(items, query):\n    return [s for s in items if query in s]\n",
-       "tests/test_solution.py": "from solution import search\ndef test_exact():\n    assert search(['Paris'], 'Paris') == ['Paris']\n"
-     }
-   }]
+     "failure": "snapshot unavailable",
+     "files": null
+   }
    ```
 
-5. Nur vertrauenswürdige lokale Ergebnisse auswerten. Die Python-Prüfungen führen eingereichten Code in frischen temporären Verzeichnissen mit separatem Interpreter, leerer Umgebung und Zeitlimit aus. Die Prozesse haben weiterhin die Rechte des lokalen Benutzers. Für fremden Code ist eine zusätzliche Betriebssystem-Isolation erforderlich.
+   `runs.json` ist ein JSON-Array. `classified` entspricht dem erkannten Arbeitsauftrag, bei fehlender Klassifikation `null`. `successful` bezeichnet den ursprünglichen Erfolg des Laufs, `approved` die Freigabe. Bei verfügbarem Ergebnis enthält `files` den vollständigen Worktree-Stand als Text nach relativen Pfaden, ohne Git-Metadaten oder Caches. Für `research-only` die Sidecars `plan.md` und `research.md` ergänzen. Für `test-only` wird ein `unittest.TestCase` in `tests/test_solution.py` erwartet. Einen vorhandenen leeren Stand als `{}` eintragen. Ohne Ausfall ist `failure` gleich `null`.
+
+5. **Nur vertrauenswürdige lokale Stände auswerten.** Die Python-Prüfungen führen eingereichten Code in frischen temporären Verzeichnissen mit separatem Interpreter, leerer Umgebung und Zeitlimit aus. Die Prozesse haben weiterhin die Rechte des lokalen Benutzers. Für fremden Code ist zusätzliche Betriebssystem-Isolation erforderlich.
 
    ```bash
-   mise exec -- python -m scripts.quality compare runs.json > bericht.json
+   mise exec -- python -m scripts.quality compare runs.json \
+     --protocol "$series/pilot/protocol.json" > "$series/report.json"
    ```
 
-`classified` entspricht dem erkannten Arbeitsauftrag, bei fehlender Klassifikation `null`. `successful` bezeichnet den ursprünglichen Erfolg des Laufs, `approved` die Freigabe des geprüften Stands. Die Angaben zu Herkunft, Status, Kosten und Budget stammen vom Operator. Der Vergleich prüft die Kennung gegen den Katalog und lehnt doppelte oder ungleich gepaarte Daten ab.
+   Der Vergleich prüft vor der Ausführung die Aufgaben-Hashes, Paare, Wiederholungen und Budgets. Mit `--protocol` prüft er zusätzlich den vollständigen Umfang, Task-IDs, Reihenfolge und Übereinstimmung mit dem geplanten Budget. Ohne Protokoll sind Teilserien mit denselben Aufgaben und Wiederholungen je Profil möglich. Angaben zu Commit, Modellen, tatsächlich eingesetzten Rollen, Laufstatus und Kosten stammen vom Operator. Der Bericht weist bei hinterlegtem Protokoll bekannte Kosten und `cost_status` als `unknown`, `exhausted` oder `below_limit` aus.
+
+6. Nach dem Pilot Vollständigkeit, Kosten, Prüfbarkeit und Vergleichbarkeit prüfen. Erst bei gedecktem Budget und belastbaren Paaren mit `prepare --full --protocol "$series/settings.json" "$series/full"` die 180 Läufe für 30 Aufgaben, zwei Profile und drei Wiederholungen vorbereiten. Die Vollserie erhält eigene Task-IDs. Pilotdaten werden nicht automatisch angerechnet. Eine Anrechnung setzt identische Eingaben und Konfiguration sowie eine dokumentierte Zuordnung ohne Doppelzählung voraus. Bei unzureichender Datenlage bleibt die Profilentscheidung offen.
 
 ## Bericht lesen
 
-`profiles` gruppiert nach Profil und erwarteter Strategie. `by_case` zeigt die Streuung je Aufgabe mit Minimum und Maximum der Laufzeit sowie Populationsstandardabweichungen für Laufzeit und fachliche Abnahme. Quoten haben die Form `[Zähler, Nenner]`. Ein Nenner von null bedeutet, dass es keine Beobachtungen gibt.
+`profile_totals` gruppiert nach Profil, `profiles` zusätzlich nach erwarteter Strategie, `by_case` nach Aufgabe. Jede Gruppe weist Laufzeit, Minimum, Maximum und Populationsstandardabweichungen für Laufzeit und fachliche Abnahme aus. Quoten haben die Form `[Zähler, Nenner]`. Bei Nenner null ist die Quote undefiniert.
 
-- `first_pass` zählt Erfolge ohne Reparatur. `final_pass` zählt alle Erfolge einschließlich reparierter Läufe. `rework` erfasst Läufe mit Reparaturen und `repair_count` die Zahl der Reparaturrunden.
-- `acceptance` bezieht sich auf fachlich geprüfte Stände. `false_approvals` zählt fachlich gescheiterte Freigaben unter allen geprüften Freigaben. Fehlende Stände werden bei `unchecked_approvals` ausgewiesen.
+- `first_pass` zählt Erfolge ohne Reparatur, `final_pass` alle Erfolge. `rework` erfasst Läufe mit Reparaturen und `repair_count` die Zahl der Reparaturrunden. `classification_errors` zählt falsche und fehlende Klassifikationen.
+- `acceptance` bezieht sich auf fachlich geprüfte Stände. `failed_criteria` nennt pro Lauf die verletzten Kriterien und pro Gruppe die Zahl der Verstöße je Kriterium. Bei fehlendem Stand, Timeout oder fehlendem Prüfergebnis ist die Liste `null`. `unchecked_reason` nennt die Ursache und `unchecked` zählt die betroffenen Läufe.
+- `false_approvals` teilt fachlich gescheiterte Freigaben durch alle fachlich geprüften Freigaben. `unchecked_approvals` zählt ungeprüfte Freigaben separat.
 - `failures` zählt gemeldete Ausfälle. `cost_usd` summiert bekannte Kosten und `unknown_costs` zählt fehlende Beträge.
-- Für jede Falschfreigabe nennt die Liste `false_approvals` auf oberster Ebene Aufgabe, Profil, Wiederholung und verletzte Kriterien. Den betroffenen Stand zusammen mit der Eingabe lokal sichern, die Ursache isolieren und eine minimierte fehlerhafte Variante mit passender Positivkontrolle in den Katalog aufnehmen. Die fachliche Prüfung ändert keine Events, Receipts oder Freigaben.
+- Für jede Falschfreigabe nennt die Liste `false_approvals` auf oberster Ebene Aufgabe, Profil, Wiederholung und verletzte Kriterien. Den betroffenen Stand lokal sichern, die Ursache isolieren und eine minimierte fehlerhafte Variante mit passender Positivkontrolle in die nächste Katalogversion aufnehmen. Die fachliche Prüfung ändert keine Events, Receipts oder Freigaben.
 
-## Abnahme der Stabilisierung
+## Abnahme der Auftragskonsistenz vom 13. Dezember 2026
+
+Geprüft wurde der gemeinsame Arbeitsstand auf Basis von `0a3ac11` unter
+macOS mit Python 3.11.18. Die Abnahme verwendet Testagenten und einen
+isolierten JetStream. Sie umfasst keinen produktiven Versionswechsel.
+
+### Meilenstein A · Auftrag und Abschluss
+
+- [Wiederaufnahme](../tests/test_pipeline_resume.py) und
+  [Rollenparser](../tests/test_agent_effort.py) prüfen die unveränderte
+  Ticketkopie und die wirksamen Parameter. Der Builder behält 80 Turns.
+  Änderungen an Ticket, Modellkonfiguration, Testvertrag, Budgets und
+  gebundenen Dateien stoppen die Fortsetzung.
+- [15 Prozessabbrüche](../tests/test_checkpoint_process.py) prüfen die
+  Stufenübergänge und die Zustellung vor und nach der Bestätigung. Der
+  Test erzeugt die Argumente über CLI, Worker und eine eingespeiste
+  Monitor-App und beendet echte Pipeline-Kindprozesse mit SIGKILL.
+  Die Wiederaufnahme erfolgt nach Ablauf des verkürzten
+  Deduplizierungsfensters. Bei einem Apply-Konflikt bleiben die lokale
+  Änderung und die erteilte Freigabe erhalten. CLI und Replay zeigen
+  den fehlgeschlagenen Lauf. Der Test ersetzt den dauerhaft laufenden
+  Worker und den Host-Monitor durch deren Startlogik.
+- [Echtes pytest](../tests/test_pipeline_projection.py) lehnt ungültige
+  `addopts` vor der Lieferung und vor dem Builder ab. Ein zusätzlicher
+  manueller Docker-Test prüfte sechs Fälle ohne Netzwerk mit dem lokalen
+  Image `python:3.12-slim` und den pytest-9.2.0-Paketen der Projektumgebung
+  im temporären Ziel. Nur ein fehlgeschlagener Test und ein belegtes
+  fehlendes Symbol erfüllten RED. Syntaxfehler, fehlerhafte Konfiguration,
+  grüne und leere Testsammlungen wurden abgelehnt. Andere Images müssen
+  die [Voraussetzungen des Testvertrags](TARGET-CONTRACT.md) erfüllen.
+
+### Meilenstein B · Auslieferung und fachliche Prüfung
+
+Die [Checkpoint-Tests](../tests/test_checkpoint_integrity.py) prüfen
+ausstehende Zustellungen. Eine veränderte oder fehlende Datei verhindert
+die erneute lokale Erfolgsmeldung. Die [Entscheidungstests](../tests/test_monitor_human.py)
+prüfen Review-ID und Changeset-Hash. Bei unklarer Triage bleibt die
+Entscheidung gesperrt. Die [Pilot- und Vollkontrollen](#pilot-wiederholen)
+prüfen beide früheren Fehler der Suche getrennt. Ihre Aussagekraft
+beschränkt sich auf die dokumentierten Aufgaben und Varianten.
+
+### Meilenstein C · Grenzen der Messungen
+
+Die [Betriebsanalyse](RETENTION.md) enthält fünf Referenzgrößen bis
+eine Million Events, vier Nutzlastprofile mit je zwei Messungen und
+alle drei Verdrängungsarten. Die Kaltstartziele der Nutzlastprofile
+wurden verfehlt. Vor einer Limitänderung die tatsächliche Last prüfen.
+Der [Modellvergleich](#modellvergleich-offline-vorbereiten) wurde nur
+offline vorbereitet und mit synthetischen Daten geprüft. Ohne separates
+GO und anbieterseitig abgesicherte Kostenobergrenze bleiben die realen
+Läufe und die Profilentscheidung offen.
+
+**Gemeinsame Prüfungen.** `mise run lint` und `mise run typecheck`
+bestanden. `mise run test` ergab 1.282 bestandene Tests,
+`mise run test:integration` weitere 137. Der getrennte Coverage-Lauf
+der schnellen Suite erreichte 89,42 %. Der Bericht lag außerhalb des
+Repositorys. `scripts/check_ratchets.py` bestätigte alle Modulgrenzen
+und Größenlimits. Vor einem Wechsel die [Bestandsaufnahme und den
+Rückweg](OPERATIONS.md#versionswechsel-und-rücknahme) beachten.
+
+## Historische Abnahme der Stabilisierung mit Qualitätskatalog v1
 
 | Fehler vor der Änderung | Regressionstest | Geprüftes Verhalten |
 |---|---|---|

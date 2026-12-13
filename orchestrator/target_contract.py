@@ -6,9 +6,12 @@ the worktree. Without a factory.toml the Python pytest default applies.
 
 from __future__ import annotations
 
+import json
 import re
+import secrets
 import shutil
 import sys
+import tempfile
 import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -25,6 +28,11 @@ _DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
 
 
 @dataclass(frozen=True)
+class _PytestResult(CommandResult):
+    observed_tests: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True)
 class TargetContract:
     command: tuple[str, ...]
     green_exit_codes: tuple[int, ...]
@@ -32,10 +40,35 @@ class TargetContract:
     tester_red_exit_codes: tuple[int, ...] = ()
     ignored_allow: tuple[str, ...] = ()
     mutable_existing: tuple[str, ...] = ()
+    builtin_pytest: bool = False
 
-    def confirms_red(self, result: CommandResult) -> bool:
-        excluded = self.tester_red_exit_codes or self.green_exit_codes
-        return result.completed and not is_green(result.exit_code, excluded)
+    def confirms_red(self, result: CommandResult, new_tests: set[str] | None = None) -> bool:
+        return not self.red_rejection(result, new_tests)
+
+    def red_rejection(self, result: CommandResult, new_tests: set[str] | None = None) -> str:
+        if not result.completed:
+            detail = result.execution_error or (
+                "timeout" if result.timed_out else f"process terminated by signal {-result.exit_code}"
+            )
+            return f"tester test command failed to execute: {detail}"
+        code = result.exit_code
+        if not self.builtin_pytest:
+            excluded = self.tester_red_exit_codes or self.green_exit_codes
+            return "tester did not leave failing tests" if code in excluded else ""
+        if isinstance(result, _PytestResult) and result.observed_tests and new_tests:
+            if code == 1 and result.observed_tests.intersection(new_tests):
+                return ""
+            if code == 2 and result.observed_tests <= new_tests:
+                return ""
+        detail = {
+            0: "tests passed",
+            1: "no verified failed call in a new test",
+            2: "interrupted or no verified missing implementation in a new test",
+            3: "internal error",
+            4: "invalid invocation or configuration (check pytest addopts)",
+            5: "no tests collected",
+        }.get(code, "unexpected status")
+        return f"tester did not leave failing tests (pytest exit {code}: {detail})"
 
 
 class ContractError(ValueError):
@@ -52,6 +85,7 @@ def _python_default() -> TargetContract:
         green_exit_codes=(0,),
         write_roots=("tests",),
         tester_red_exit_codes=(0, 5),
+        builtin_pytest=True,
     )
 
 
@@ -427,6 +461,59 @@ def run_command(
         return run_sandboxed(worktree, command, timeout=timeout, sandbox_mode=sandbox_mode)
     except SandboxError as exc:
         return CommandResult(1, execution_error=str(exc))
+
+
+def _observed_tests(data: bytes, invocation: str, code: int) -> frozenset[str]:
+    try:
+        report = json.loads(data)
+    except (ValueError, RecursionError):
+        return frozenset()
+    if (
+        not isinstance(report, dict)
+        or report.get("invocation") != invocation
+        or report.get("exit") != code
+        or report.get("other_error") is not False
+    ):
+        return frozenset()
+    errors = report.get("collection_errors")
+    if code == 1 and errors == 0 and report.get("interrupt") == "":
+        paths = report.get("failed_calls")
+    elif code == 2 and report.get("interrupt") == "collection":
+        paths = report.get("missing_imports")
+        if not isinstance(paths, list) or errors != len(paths):
+            return frozenset()
+    else:
+        return frozenset()
+    if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
+        return frozenset()
+    return frozenset(paths)
+
+
+def run_tester_command(
+    worktree: Path,
+    contract: TargetContract,
+    timeout: int | None = None,
+    sandbox_mode: str | None = None,
+) -> CommandResult:
+    """Run the built-in pytest with a fresh report outside the changeset."""
+    if not contract.builtin_pytest:
+        return run_command(worktree, contract.command, timeout, sandbox_mode)
+    invocation = secrets.token_hex(16)
+    try:
+        hook = Path(__file__).with_name("_pytest_hook.py").read_text(encoding="utf-8")
+        command = [contract.command[0], "-c", hook, *contract.command[3:], invocation]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.json"
+            with path.open("w+b") as report:
+                result = run_sandboxed(
+                    worktree, command, timeout=timeout, sandbox_mode=sandbox_mode, report_file=path
+                )
+                if not result.completed or result.exit_code not in (1, 2):
+                    return result
+                observed = _observed_tests(report.read(1_048_576), invocation, result.exit_code)
+    except (SandboxError, OSError) as exc:
+        return CommandResult(1, execution_error=str(exc))
+    return _PytestResult(result.exit_code, result.output, observed_tests=observed)
 
 
 def is_green(exit_code: int, green_exit_codes: Sequence[int]) -> bool:

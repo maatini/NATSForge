@@ -137,3 +137,41 @@ def test_docker_mode_without_docker_raises(tmp_path: Path, monkeypatch):
     monkeypatch.setattr("orchestrator.sandbox.shutil.which", lambda _name: None)
     with pytest.raises(SandboxError):
         run_command(tmp_path, [sys.executable, "-c", "print(1)"], timeout=5, sandbox_mode="docker")
+
+
+def test_docker_pytest_uses_private_report_and_rejects_stale_data(tmp_path, monkeypatch):
+    from orchestrator import sandbox
+    from orchestrator.target_contract import load_contract, run_tester_command
+
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_fail.py").write_text("def test_wrong(): assert False\n")
+    original_host = sandbox._run_host
+    monkeypatch.setattr(sandbox.shutil, "which", lambda _: "docker")
+    monkeypatch.setenv("FACTORY_SANDBOX_IMAGE", "local-pytest")
+    reports = []
+
+    def docker_run(cwd, command, timeout):
+        assert cwd == Path("/")
+        assert "--network=none" in command and "--read-only" in command
+        assert f"{tmp_path.resolve()}:/work:rw" in command
+        argv = command[command.index("local-pytest") + 1:]
+        assert argv[0] == "python"
+        suffix = f":{argv[-1]}:rw"
+        report = Path(next(arg.removesuffix(suffix) for arg in command if arg.endswith(suffix)))
+        assert report.is_file() and not report.is_relative_to(tmp_path)
+        assert not report.read_bytes()
+        if reports:
+            # Replay a previous invocation into the fresh mount.
+            report.write_bytes(reports[0])
+            return sandbox.CommandResult(1)
+        result = original_host(tmp_path, [sys.executable, *argv[1:-1], str(report)], timeout)
+        reports.append(report.read_bytes())
+        return result
+
+    monkeypatch.setattr(sandbox, "_run_host", docker_run)
+    contract = load_contract(tmp_path)
+    new = {"tests/test_fail.py"}
+    first = run_tester_command(tmp_path, contract, sandbox_mode="docker")
+    assert contract.confirms_red(first, new), first.output
+    second = run_tester_command(tmp_path, contract, sandbox_mode="docker")
+    assert not contract.confirms_red(second, new)

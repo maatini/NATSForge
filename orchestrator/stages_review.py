@@ -12,6 +12,7 @@ from orchestrator.apply import (
     ApplyError,
     Receipt,
     apply_changes,
+    confirmed_target,
     load_receipt,
     write_receipt,
 )
@@ -78,9 +79,10 @@ class ReviewStageMixin(PipelineContextBase):
                 ),
             )
         events = await replay_task_events(self.js, self.task_id)
-        review, review_reason = _latest_review(events)
-        self.state.review_hash = _latest_review_hash(events)
-        self.state.review_mode = _latest_review_mode(events)
+        current = self._stage_events(events)
+        review, review_reason = _latest_review(current)
+        self.state.review_hash = _latest_review_hash(current)
+        self.state.review_mode = _latest_review_mode(current)
         if review in {"passed", "needs_human"} and (
             not self.state.review_hash
             or self.state.review_hash != gate_approved_hash(events)
@@ -191,6 +193,16 @@ class ReviewStageMixin(PipelineContextBase):
             or self.state.apply_error is not None
         ):
             return
+        if self.state.applying:
+            try:
+                self.state.applied = confirmed_target(self.repo, load_receipt(self._paths().receipt))
+            except (ApplyError, OSError) as exc:
+                raise StateError(f"uncertain apply, inspect target and receipt: {exc}") from exc
+            self.state.applying = False
+            self.state.save(self._paths().state)
+            return
+        self.state.applying = True
+        self.state.save(self._paths().state)
         try:
             receipt = load_receipt(self._paths().receipt)
             self.state.applied = tuple(
@@ -202,18 +214,21 @@ class ReviewStageMixin(PipelineContextBase):
             # ValueError) or CalledProcessError. All of them are an apply
             # failure, not an orchestrator crash after sealing.
             self.state.apply_error = str(exc) or exc.__class__.__name__
+        self.state.applying = False
         self.state.save(self._paths().state)
 
-    async def _publish_completed(self) -> None:
+    def _completion_event(self) -> dict[str, Any]:
         strategy = get_strategy(self.state.strategy_id)
         payload: dict[str, Any] = {
             "gate": self.state.gate,
             "review": self.state.review,
             "reason": self.state.reason,
-            "awaitingHuman": self.state.review == "needs_human"
-            or self.state.triage_outcome == "needs_human",
+            "awaitingHuman": self.state.review == "needs_human" and self._paths().receipt.is_file(),
+            "retryable": self.state.stage != "done",
             "strategyId": self.state.strategy_id,
         }
+        if self.state.apply_error is not None:
+            payload["applyError"] = self.state.apply_error
         if strategy.terminal == "output":
             payload["outputArtifacts"] = [
                 dict(item) for item in self.state.output_artifacts
@@ -226,12 +241,17 @@ class ReviewStageMixin(PipelineContextBase):
             payload["classification"] = summary
             payload["effortClass"] = summary.get("effortClass", "")
             payload["architectureShape"] = summary.get("architectureShape", "")
-        await publish_event(
-            self.js,
-            make_event(
-                self.task_id,
-                AGENT_ORCHESTRATOR,
-                SUBJECTS["factory.task.completed"],
-                payload,
-            ),
+        return make_event(
+            self.task_id, AGENT_ORCHESTRATOR, SUBJECTS["factory.task.completed"], payload
         )
+
+    async def _publish_completed(self) -> None:
+        if self.state.delivered:
+            return
+        if self.state.completion is None:
+            self.state.completion = self._completion_event()
+            self.state.save(self._paths().state)
+        if not self.completion_seen:
+            await publish_event(self.js, self.state.completion)
+        self.state.delivered = True
+        self.state.save(self._paths().state)
