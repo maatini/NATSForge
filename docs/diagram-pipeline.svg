@@ -75,7 +75,7 @@
   <rect x="40" y="420" width="1040" height="160" rx="20" fill="url(#natsbar)" stroke="#7FE8FF" stroke-width="1.4"/>
   <text x="72" y="462" fill="#7FE8FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="18" font-weight="700">NATS JetStream · Stream FACTORY</text>
   <text x="72" y="490" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15">Einzige Evidence-Quelle. Plan und Research liegen als Sidecar neben dem Worktree.</text>
-  <text x="72" y="516" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14">Gate und Reviewer erhalten weder Ticket noch Plan als Eingabe.</text>
+  <text x="72" y="516" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14">Ohne Ticketdatei: Das Gate erhält mechanische Prüfwerte, der Reviewer die Kriterien im Wortlaut.</text>
   <rect x="860" y="452" width="190" height="76" rx="14" fill="#0E2233" stroke="#FFC457" stroke-width="1.4"/>
   <text x="955" y="484" text-anchor="middle" fill="#FFC457" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="14" font-weight="700">Monitor</text>
   <text x="955" y="506" text-anchor="middle" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12">Replay und Live-Follow</text>

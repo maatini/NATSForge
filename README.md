@@ -22,8 +22,8 @@ Eine kleine Software-Fabrik. Du schreibst, was gebaut werden soll. Getrennte Age
 </p>
 
 **Abnahmeregeln für Merge-Aufträge:** Vor dem Start den Wortlaut prüfen. Im
-[Vertragsentwurf v1](docs/superpowers/specs/2026-12-13-acceptance-v1.md) gilt
-jede nicht leere Ticketzeile als Pflichtaussage. Ein abschließender JSON-Block
+[Abnahmevertrag v1](docs/TARGET-CONTRACT.md#ticket-formulieren) gilt
+jede nicht leere Freitextzeile als Pflichtaussage, auch Überschriften. Ein abschließender JSON-Block
 kann explizite Kriterien, Nachweise und Pfadrechte ergänzen. Unklare Docs-Ziele
 vor dem Start konkretisieren. Ein Demo-Review ohne echte Kriterienprüfung
 reicht nicht zur Freigabe. Alte Aufträge nicht unter neuer Version fortsetzen;
@@ -44,14 +44,15 @@ mise run nats     # NATS JetStream lokal auf 127.0.0.1:4222
 
 1. Führe den vollständigen [Fake-Lauf](#3-testlauf-ohne-ki) aus und notiere die ausgegebene `taskId`. Dieser Befehl nutzt das Beispielziel und keine Sprachmodelle. Ohne Docker den NATS-Schritt durch `mise run nats:native` in einem eigenen Terminal ersetzen.
 2. Mit `mise run ui` den [Monitor](http://127.0.0.1:8765/) öffnen und die Aufgabe anhand ihrer ID suchen. **Changes** zeigt den Diff, **Events** den Stream. Für die Demo ist kein Apply nötig.
-3. Für [echte Aufträge](#4-lauf-mit-echtem-modell) den Provider konfigurieren und **New run** oder `mise run run` nutzen. Diese Wege starten keine Fake-Agenten. **Demo** simuliert nur das Review.
+3. Für [echte Aufträge](#4-lauf-mit-echtem-modell) den Provider konfigurieren und **New run** oder `mise run run` nutzen. Diese Wege starten keine Fake-Agenten. **Auch `demo` kann kostenpflichtige Modellaufrufe auslösen.**
 
-**Zum Mitnehmen:** [Monitor & mise (PDF)](docs/cheatsheet.pdf) · [Projekt verwenden (PDF)](docs/cheatsheet-verwendung.pdf) · [Alle Anleitungen und HTML-Versionen](docs/README.md)
+**Zum Mitnehmen:** [Monitor & mise](docs/cheatsheet.html) · [Projekt verwenden](docs/cheatsheet-verwendung.html) · [Alle Anleitungen und Hinweise zu den Druckfassungen](docs/README.md#spickzettel)
 
 ## Wo finde ich was?
 
 | Ich will … | Abschnitt |
 | --- | --- |
+| Stärken, Grenzen und offene Nachweise beurteilen | [Kritische Projektbewertung: 79/100, Stand `268d23a`](docs/ANALYSE.md) |
 | NATSForge im Team vorstellen | [Filmkapitel und passende Folien](docs/video/README.md) |
 | in wenigen Minuten ohne KI ausprobieren | [Schnellstart](#schnellstart--ohne-ki-in-wenigen-minuten) |
 | Begriffe und Pipeline verstehen | [101 — so funktioniert es](#101--so-funktioniert-es) |
@@ -74,9 +75,9 @@ Die Triage klassifiziert das Ticket und bestimmt den Ablauf. Beim Standardablauf
 2. Der **Tester** schreibt zuerst die Tests. Nur unter den `write_roots` aus `factory.toml` (Default `tests/`).
 3. Der **Builder** schreibt den Code, der die Tests grün macht.
 4. Das **Gate** prüft deterministisch: den konfigurierten Testbefehl und den gehashten Änderungsstand (kanonische Pfade + sha256), nicht nur Event-Pfade.
-5. Der **Reviewer** bewertet Qualität. Standard ist fail-closed: nur ein tatsächlich durchgeführtes `passed` gibt frei. Er antwortet mit einem JSON-Urteil (`passed` / `rejected` / `needs_human`) und bindet es an den Changeset-Hash des letzten Gate-Passes. Ohne Key, Timeout oder gültiges Urteil gilt `unavailable`.
+5. Der **Reviewer** bewertet die Abnahmekriterien und bindet sein JSON-Urteil (`passed` / `rejected` / `needs_human`) an den Changeset-Hash des letzten Gate-Passes. Nur ein `passed` mit bestätigten Pflichtkriterien erlaubt die automatische Freigabe. Fehlt der Key oder ein gültiges Urteil, oder läuft die Zeit ab, gilt `unavailable`.
 
-Sie teilen kein Gedächtnis. Gate und Reviewer bekommen das Ticket nicht als Eingabe. Den Chat der anderen Agenten sehen sie nicht; der Reviewer liest aber die Event-Kette aus NATS.
+Die Agenten teilen weder Gedächtnis noch Chat. Gate und Reviewer erhalten keine Ticketdatei. Das Gate erhält Pfadvorgaben und mechanische Prüfwerte, der Reviewer die Kriterien im Wortlaut, den Diff und den letzten Gate-Pass. Die Kriterien können den gesamten Tickettext enthalten.
 
 Die gemeinsame Evidence-Quelle ist **NATS JetStream**, Stream `FACTORY`. Er enthält unter anderem protokollierte Werkzeugaufrufe, Dateiänderungen, Prüfergebnisse und Hashes. Diese Ereignisse dokumentieren den Ablauf; sie ersetzen weder die Dateien noch ein dauerhaftes Archiv.
 
@@ -93,8 +94,8 @@ Am Ende stehen **Gate** (`passed` / `rejected`) und **Review** (`passed` / `reje
 | Planner | Schreibt den Plan. Kennt das Ticket. Schreibt keinen Code. |
 | Tester | Schreibt zuerst die Tests. Nur unter den `write_roots` aus `factory.toml`. |
 | Builder | Schreibt den Code in dieser Kopie. Kennt Ticket und Plan. |
-| Gate | Deterministische Prüfung: Testbefehl, gehashter Changeset, Tester-Lock. Bekommt kein Ticket als Input. |
-| Reviewer | Qualitätsblick. Bekommt kein Ticket als Input, sieht aber die Event-Kette. Fail-closed: JSON-Urteil `passed` / `rejected` / `needs_human`; sonst `unavailable`. |
+| Gate | Deterministische Prüfung von Testbefehl, Changeset, ggf. Tester-Lock, Pfaden und mechanischen Kriterien. |
+| Reviewer | Bewertet die Kriterien am geprüften Stand. Ein fehlendes oder ungültiges Urteil führt zu `unavailable`. |
 | Researcher | Optional. Einziger Agent mit Web. Schreibt Research als Sidecar. |
 | Sidecar | Plan und Research unter `_meta/{taskId}/`. Nicht im git Diff. |
 | Repair | Nach Gate-Reject nur Builder+Gate nochmal, je nach Aufwand ein-, zwei- oder dreimal, sofern `--max-repairs` nichts anderes festlegt. |
@@ -103,15 +104,15 @@ Am Ende stehen **Gate** (`passed` / `rejected`) und **Review** (`passed` / `reje
 
 ### Prozess-Policy und Grenzen
 
-Planner, Tester und Builder kennen das Ticket; Gate und Reviewer bekommen weder Ticket noch Plan oder Research als Eingabe. Ticket, Plan, Research und Repair-Grund erreichen die Agenten in markierten Daten-Blöcken (Fencing) — das kennzeichnet Daten als solche, garantiert aber keine sichere Interpretation durch das Modell; der Repair-Grund ist gefencet, und der Builder bekommt den eingefrorenen Testbefehl zur Selbstprüfung vor Abschluss. Der Reviewer liest nur die Event-Kette aus NATS und den Worktree über `Read`/`Glob`/`Grep` (`Bash` ist gesperrt). `git commit`, `git push` und `git merge` sind im Builder-Bash blockiert. Das ist **Prozess-Policy, keine OS-Sandbox**: Host-Bash kann weiterhin außerhalb des Worktrees schreiben und das Netz nutzen.
+Triage, Researcher, Planner, Tester und Builder bekommen die Ticketdatei. Gate und Reviewer erhalten weder Plan noch Research als Eingabe. Ticket, Plan, Research und Repair-Grund erreichen die Agenten in markierten Daten-Blöcken (Fencing) — das kennzeichnet Daten als solche, garantiert aber keine sichere Interpretation durch das Modell; der Repair-Grund ist gefencet, und der Builder bekommt den eingefrorenen Testbefehl zur Selbstprüfung vor Abschluss. Der Reviewer kann zusätzlich mit `Read`/`Glob`/`Grep` den Worktree lesen (`Bash` ist gesperrt). `git commit`, `git push` und `git merge` sind im Builder-Bash blockiert. Das ist **Prozess-Policy, keine OS-Sandbox**: Host-Bash kann weiterhin außerhalb des Worktrees schreiben und das Netz nutzen.
 
 <p align="center">
-  <img src="docs/diagram-isolation.svg" alt="Ticketzugriff nach Rolle: Gate und Reviewer sehen Worktree und Events, nicht den ursprünglichen Auftrag als Eingabe." width="100%">
+  <img src="docs/diagram-isolation.svg" alt="Ohne Ticketdatei: Das Gate erhält mechanische Prüfwerte, der Reviewer die Kriterien im Wortlaut." width="100%">
 </p>
 
 Plan und Research liegen als Sidecars neben dem Worktree, nicht darin. Die vollständige Grenz-Tabelle steht unter [Isolation im Detail](#isolation-im-detail); das Angreifermodell dazu: [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md).
 
-> **Spickzettel zum Ausdrucken:** [UI-Nutzung + MISE-Umgebung — PDF](docs/cheatsheet.pdf) · [HTML](docs/cheatsheet.html) (Monitor-UI, `mise run`-Tasks, Ports, Stolperfallen) und [Projekt-Verwendung — PDF](docs/cheatsheet-verwendung.pdf) · [HTML](docs/cheatsheet-verwendung.html) (Projekt initialisieren, Folgetickets anlegen, Fortschritt verfolgen, harte Regeln).
+> **Spickzettel zum Ausdrucken** (für Review und RED die aktuellen HTML-Fassungen wählen): [UI-Nutzung + MISE-Umgebung — PDF](docs/cheatsheet.pdf) · [HTML](docs/cheatsheet.html) (Monitor-UI, `mise run`-Tasks, Ports, Stolperfallen) und [Projekt-Verwendung — PDF](docs/cheatsheet-verwendung.pdf) · [HTML](docs/cheatsheet-verwendung.html) (Projekt initialisieren, Folgetickets anlegen, Fortschritt verfolgen, harte Regeln).
 
 ## Dein erster Lauf
 
@@ -233,7 +234,9 @@ umgeht die Providerbindung und den Fallback für diese Rolle.
 
 Ohne Datei bleibt alles wie oben: ein globaler Upstream aus `.env`. Für gemischte Upstreams pro Rolle (z. B. OpenRouter für alle Agenten, DeepSeek als Fallback) `models.example.toml` nach `models.toml` kopieren. Jeder Provider nennt `base_url` und die Env-Variante mit seinem Key (`OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY` in `.env`); jede Rolle bindet `provider` + `model` und optional `fallback_provider` + `fallback_model` + `effort` (`low`|`medium`|`high`|`xhigh`|`max`, das SDK-Denkenbudget pro Stufe). Der Key wandert nie in die TOML-Datei, sondern wird dem SDK-Prozess der Rolle als `ANTHROPIC_API_KEY` injiziert. Das Muster in `models.example.toml` routet alle sechs LLM-Rollen (inkl. Triage) auf OpenRouter (`meta/muse-ember-1.1:free`, Anthropic-kompatible API unter `https://openrouter.ai/api`) mit DeepSeek (`deepseek-flash`) als Fallback in einer neuen SDK-Sitzung. Reihenfolge: `FACTORY_MODEL_<ROLE>` schlägt die TOML-Datei, diese schlägt `FACTORY_MODEL`; für `effort` gilt analog `FACTORY_EFFORT_<ROLE>` > TOML > `FACTORY_EFFORT` (ein ungültiger Wert bricht den Start ab). Pfad per `FACTORY_MODELS` setzbar (Default `./models.toml`); eine ungültige Datei bricht den Start mit Fehler ab statt still den falschen Upstream zu nutzen. `factory.agent.started` publiziert `model`, `provider` und `effort`.
 
-Das Gate braucht keinen Key. Es entscheidet nur über den Testbefehl und den gehashten Änderungsstand. Triage, Planner, Tester, Builder und der Live-Reviewer brauchen den Key (oder die Fake-Module aus Schritt 3). Bei aktiviertem Research benötigt auch der Researcher einen Provider. Ohne Key endet der Live-Reviewer im Default `FACTORY_REVIEW_MODE=strict` mit `unavailable` und Exit `1`. Für einen Demo-Lauf ohne Modell bleibt Schritt 3 (Fakes); `--review-mode demo` ist ein explizites Opt-in und kennzeichnet das Ergebnis als `passed (demo)`.
+Das Gate braucht keinen Key. Triage, Planner, Tester, Builder und der Live-Reviewer benötigen einen konfigurierten Anbieter, bei aktivierter Recherche auch der Researcher.
+
+**Review-Modus:** Für `implement`, `docs` und `refactor` mit Abnahmevertrag gilt auch bei `--review-mode demo`: Mit konfiguriertem Reviewer-Key wird ein Live-Review versucht, ohne Key folgt `unavailable` (Exit `1`). Nur beim separaten Reviewer-Aufruf ohne Vertrag und ohne Key kann `demo` ein simuliertes `passed` liefern. Das reicht nicht für eine Vertragsfreigabe. Für einen modellfreien Lauf ausschließlich [Schritt 3](#3-testlauf-ohne-ki) nutzen.
 
 Researcher läuft automatisch, wenn die Triage-Klassifikation `needsResearch` setzt (`--research-mode auto`, Default); `--research-mode on` schaltet ihn immer an, `off` immer aus (`research-only` ausgenommen). `--researcher` wählt weiterhin das Modul (ohne Wert: `agents.researcher`) und setzt ohne explizites `--research-mode` den Modus auf `on`.
 
@@ -264,7 +267,7 @@ Neue Läufe starten, Fortschritt und Stufen live verfolgen, Human-Entscheidungen
 
 ## Monitor-UI
 
-Die UI liest JetStream `FACTORY` (plus Ticket/Plan/Research, wenn die Dateien noch da sind). Die normale Beweiskette bleibt unverändert. Zusätzlich kann die Startseite unter **New run** einen Lauf anstoßen: Ticket-Markdown einfügen oder aus einer Datei laden, Repo aus der Allowlist wählen, Review-Modus wählen und bei Bedarf **Advanced options** (Strategie, Research, Max Turns und Timeout) öffnen. Demo simuliert nur das Review, nicht die anderen Agenten. Die UI schreibt das Ticket nach `{worktree-root}/_tickets` und veröffentlicht `factory.command.requested`. Prozessausgabe landet in `{worktree-root}/_runs/<taskId>.log` und ist auf der Task-Seite unter **Console** (durchsuchbarer letzter Logabschnitt) sichtbar. Erlaubte Repos sind die Verzeichnisse unter `examples/` plus optional `FACTORY_UI_REPOS` (pfadgetrennte Liste).
+Die UI liest JetStream `FACTORY` (plus Ticket/Plan/Research, wenn die Dateien noch da sind). Die normale Beweiskette bleibt unverändert. Zusätzlich kann die Startseite unter **New run** einen Lauf anstoßen: Ticket-Markdown einfügen oder aus einer Datei laden, Repo aus der Allowlist wählen, Review-Modus wählen und bei Bedarf **Advanced options** (Strategie, Research, Max Turns und Timeout) öffnen. Auch bei **demo** können alle Modellrollen live laufen. Die UI schreibt das Ticket nach `{worktree-root}/_tickets` und veröffentlicht `factory.command.requested`. Prozessausgabe landet in `{worktree-root}/_runs/<taskId>.log` und ist auf der Task-Seite unter **Console** (durchsuchbarer letzter Logabschnitt) sichtbar. Erlaubte Repos sind die Verzeichnisse unter `examples/` plus optional `FACTORY_UI_REPOS` (pfadgetrennte Liste).
 
 Zwei Betriebsarten stehen zur Wahl:
 
@@ -299,7 +302,7 @@ Die Run console steuert den Lauf: **Pause** und **Resume** schicken `SIGSTOP`/`S
 
 **Checks passed** allein bestätigt keine Übernahme. Unter **Changes** zuerst Ziel und versiegelten Stand prüfen und **Dry run** ausführen. **Apply** schreibt erst nach Bestätigung über `orchestrator.apply` in das aufgezeichnete `--repo`. Bei abweichendem Worktree oder **Recovery required** bleiben die Schaltflächen gesperrt. Siehe [Betriebsanleitung](docs/OPERATIONS.md).
 
-**Human-in-the-Loop:** Der Reviewer kann das JSON-Urteil `{"verdict":"needs_human","reason":"…","changesetHash":"…"}` liefern (letzte Zeile seiner Antwort). Dann erscheint auf der Detailseite eine Sektion **Human decision** mit dem Reviewer-Grund und einem Formular für **Approve** oder **Reject** samt Pflicht-Begründung. Der Reviewer berechnet den Hash des Worktrees und vergleicht ihn mit dem letzten `gate.passed`; der Orchestrator prüft die Gleichheit erneut und versiegelt den Stand bereits bei `needs_human` (`factory.run.sealed` mit `awaitingHuman: true`), kopiert aber nichts. Die Entscheidung wird als `factory.human.decision` (Agent `human`) protokolliert und nennt das Review-Event sowie den Changeset-Hash. Das Receipt hält Gate- und Review-Hash (`changesetHash`, `reviewChangesetHash`). Apply bleibt receipt-gebunden: Es akzeptiert ein `needs_human`-Receipt nur mit einer dazu passenden, genehmigenden Entscheidung; eine abweichende Bindung wird abgelehnt.
+**Human-in-the-Loop:** Bei `needs_human` und gültigem Siegel erscheint auf der Detailseite eine Sektion **Human decision** mit dem Reviewer-Grund und einem Formular für **Approve** oder **Reject** samt Pflicht-Begründung. Der Reviewer berechnet den Hash des Worktrees und vergleicht ihn mit dem letzten `gate.passed`; der Orchestrator prüft die Gleichheit erneut und versiegelt den Stand bereits bei `needs_human` (`factory.run.sealed` mit `awaitingHuman: true`), kopiert aber nichts. Die Entscheidung wird als `factory.human.decision` (Agent `human`) protokolliert und nennt das Review-Event sowie den Changeset-Hash. Das Receipt hält Gate- und Review-Hash (`changesetHash`, `reviewChangesetHash`). Apply bleibt receipt-gebunden: Es akzeptiert ein `needs_human`-Receipt nur mit einer dazu passenden, genehmigenden Entscheidung; eine abweichende Bindung wird abgelehnt.
 
 **Notifications:** `mise run notify` startet einen durablen Consumer `factory-notifier`, der `gate.*`, `review.*` und `factory.human.decision` als Desktop-, Webhook- und Log-Nachricht ausgibt. Der Webhook ist opt-in über `FACTORY_NOTIFY_WEBHOOK`; der Consumer schreibt nur in den Stream-Konsum, nie in Worktrees oder Repos.
 
@@ -373,7 +376,7 @@ Gekürzte Auswahl eines erfolgreichen `implement`-Laufs. Maßgeblich ist `type` 
 | `--timeout` | Timeout **pro Stufe** in Sekunden, auch Repair-Builder. Optional; ohne Wert Faktor der Aufwand-Klasse auf 600 s (0,5× / 1× / 1,5×) |
 | `--cleanup` | Nach bestätigtem Abschluss verwerfen; Lieferdateien, offene Entscheidungen und Recovery behalten. Kein späteres Apply nach Löschung. |
 | `--apply` | Nach `gate: passed` und `review: passed` den **versiegelten** Stand (Receipt) nach `--repo` kopieren |
-| `--review-mode` | `strict` (Default, `FACTORY_REVIEW_MODE`) oder `demo` (Opt-in, Ergebnis `passed (demo)`) |
+| `--review-mode` | `strict` (Default, `FACTORY_REVIEW_MODE`) oder `demo`. Mit Abnahmevertrag kein simuliertes Review. |
 | `--planner` | Default `agents.planner` |
 | `--tester` | Default `agents.tester` |
 | `--builder` | Default `agents.builder` |
@@ -391,7 +394,7 @@ Gekürzte Auswahl eines erfolgreichen `implement`-Laufs. Maßgeblich ist `type` 
 
 ### Autonome Klassifikation (Katalog v3)
 
-Bevor Researcher oder Planner Turns verbrauchen, läuft der **Triage-Agent** (`agents/triage.py`, erste Stage jeder ausführbaren Strategie). Er klassifiziert das Ticket read-only und schreibt einen strukturierten Record nach `_meta/{taskId}/triage.json`; die Pipeline validiert ihn mechanisch gegen geschlossene Enums und Repo-Signale (`orchestrator/classification.py`), leitet Workflow und Aufwand ab und rendert den Decision Record nach `_meta/{taskId}/architecture.md`. Die deterministische Preflight-Triage (Schicht 0) bleibt unverändert davor und besitzt die harten Rejects. Der Planner wählt keine Strategie mehr: Er übernimmt `task_class:` (artifactType) und `architecture:` (shape) aus der Klassifikation im Plan; Abweichungen sind Plan-Schema-Fehler. Der Reviewer bekommt nur die Shape als String — kein Ticket, kein Plan, keine Triage-Datei.
+Bevor Researcher oder Planner Turns verbrauchen, läuft der **Triage-Agent** (`agents/triage.py`, erste Stage jeder ausführbaren Strategie). Er klassifiziert das Ticket read-only und schreibt einen strukturierten Record nach `_meta/{taskId}/triage.json`; die Pipeline validiert ihn mechanisch gegen geschlossene Enums und Repo-Signale (`orchestrator/classification.py`), leitet Workflow und Aufwand ab und rendert den Decision Record nach `_meta/{taskId}/architecture.md`. Die deterministische Preflight-Triage (Schicht 0) bleibt unverändert davor und besitzt die harten Rejects. Der Planner wählt keine Strategie mehr: Er übernimmt `task_class:` (artifactType) und `architecture:` (shape) aus der Klassifikation im Plan; Abweichungen sind Plan-Schema-Fehler. Aus der Triage bekommt der Reviewer nur die Architekturform, nicht die Triage-Datei. Die Abnahmekriterien stammen aus dem Ticket.
 
 Beispiel-Record (Auszug aus `triage.json`):
 
@@ -499,7 +502,7 @@ Der Testbefehl muss nach dem Tester regulär enden und einen Fehler gemäß [Tes
 
 Repair läuft nur nach einem Gate-Reject, und nur wenn der Builder schon einmal gelaufen ist. Reviewer-Reject beendet den Lauf ohne Repair.
 
-Planner, Tester und Builder bekommen `--ticket`. Gate und Reviewer **nicht**. Das Gate prüft den Worktree deterministisch; der Reviewer liest Worktree-Dateien (`Read`/`Glob`/`Grep`, kein Bash) und die Event-Kette aus NATS.
+Das Gate prüft den Worktree deterministisch. Für die fachliche Abnahme erhält der Reviewer die Kriterien und den Diff. Aus dem JetStream-Replay übernimmt der Reviewer mit Abnahmevertrag nur das letzte `factory.gate.passed` in den Modellkontext.
 
 ## Isolation im Detail
 
@@ -514,12 +517,12 @@ Das ist **Prozess-Policy**, keine vollständige Sandbox. Details und Grenzen: [d
 | Sidecar | Plan und Research unter `{worktree_root}/_meta/{taskId}/`. Nicht im git Diff, nicht im Gate. Ticket-Sidecars nur aus `{worktree_root}`, `FACTORY_ROOT/examples` und `FACTORY_TICKET_ROOTS`. |
 | Prozesse | Orchestrator startet jede Stufe in einer neuen Session. Timeout killt die Prozessgruppe. Env-Allowlist; `AWS_*`, `GITHUB_TOKEN`, `SSH_AUTH_SOCK` entfallen. |
 | Testbefehl | Default `FACTORY_SANDBOX=process`. Opt-in `FACTORY_SANDBOX=docker`: nur der Testbefehl in `docker run --network=none` mit Worktree-Mount. Agenten bleiben auf dem Host. |
-| Kontext | Gate und Reviewer haben kein `--ticket`, kein `--plan`, kein `--research`. Der Reviewer sieht aber die Event-Kette inklusive `ticketPath`; `Read`/`Glob`/`Grep` sind auf den Worktree begrenzt, `Bash` ist gesperrt. |
+| Kontext | Gate und Reviewer haben kein `--ticket`, kein `--plan`, kein `--research`. Der Reviewer sieht den Wortlaut der Kriterien; `Read`/`Glob`/`Grep` sind auf den Worktree begrenzt, `Bash` ist gesperrt. |
 | Evidence | Stream `FACTORY` ist ein lokales Best-Effort-Log (LIMITS, discard old, **kein Auth, keine Signatur**, kein WORM). Publish mit `Nats-Msg-Id` = `eventId`. |
 | Evidence-Subjects | Neue Events unter `factory.<taskId>.<typ-ohne-factory-Präfix>`; `type` im Payload bleibt autoritativ. Verifier, Reviewer und Orchestrator replayen nur `factory.<taskId>.>`; Alt-Events unter globalen Subjects nur als Fallback, wenn keine gescopten Events existieren. `factory.command.requested` bleibt global. |
 | Gate | Deterministisch: Testbefehl grün, Changeset-Hash stimmt, Tester-Lock intakt. Kein LLM. Leere pytest-Collection (Exit `5`) ist im Python-Default kein Gate-Pass. |
 | Ignorierte Dateien | `git status --ignored=matching`: jede nicht-ephemere ignorierte Datei führt zu `gate.rejected`, außer `[gate].ignored_allow`-Mustern (z. B. `target/` bei Spring). `snapshot_changes` bleibt unverändert; ignorierte Dateien sind nicht im Changeset. |
-| Reviewer | JSON-Urteil als letzte Zeile: `{"verdict":"passed\|rejected\|needs_human","reason":"…","changesetHash":"…"}`. Der Hash muss dem letzten `gate.passed` entsprechen, sonst `unavailable`. Prompt max. 256K Zeichen Diff (Kopf+Ende, Mitte gekürzt), 200 Events / 64K Zeichen Event-Text. `FACTORY_REVIEW_MODE=demo` ist Opt-in. |
+| Reviewer | Letzte Zeile: JSON mit `verdict`, `reason`, `changesetHash` und bei `passed` oder `needs_human` mit `results` für alle Kriterien. Der Hash muss dem Gate-Pass entsprechen. Der Diff wird auf 256 Ki Zeichen begrenzt (Kopf und Ende). [Entscheidungsregeln](docs/MONITOR.md#review-mit-abnahmevertrag) |
 | Review-Bindung | Der Orchestrator prüft den Review-Hash gegen den letzten Gate-Hash und schreibt beide ins Receipt (`changesetHash`, `reviewChangesetHash`). Apply lehnt Receipts ohne `reviewChangesetHash` oder mit abweichendem Hash ab. |
 | Monitor | Ticket-Sidecar nur aus erlaubten Wurzeln; `TrustedHostMiddleware` prüft `FACTORY_ALLOWED_HOSTS` gegen DNS-Rebinding. Die Prozess-Tokens an Apply-/Command-/Control-Endpunkten sind CSRF-Schutz, keine Authentifizierung. |
 | Resume | Der [versionierte Checkpoint](docs/OPERATIONS.md#einen-unterbrochenen-auftrag-fortsetzen) bindet Auftrag, Rollenbudgets, Dateien und Event-Historie. Ausgelassene Optionen bleiben erhalten. Offene Abschlüsse werden vor einer weiteren Stufe mit JetStream abgeglichen. Altstände ohne Auftragsbindung erfordern eine neue Task-ID. |
@@ -555,7 +558,7 @@ Die CLI-Flags des Orchestrators stehen unter [Flags](#flags); diese Tabelle list
 | `FACTORY_WORKTREE_ROOT` | `.factory-worktrees/` | Ablage der Worktrees (`--worktree-root`) |
 | `FACTORY_SANDBOX` | `process` | `docker` nur für den eingefrorenen Testbefehl (Docker nötig). |
 | `FACTORY_SANDBOX_IMAGE` | `python:3.11-slim` | Image für den Test-Container. |
-| `FACTORY_REVIEW_MODE` / `--review-mode` | `strict` | `demo` ist Opt-in und wird als `passed (demo)` gedruckt. |
+| `FACTORY_REVIEW_MODE` / `--review-mode` | `strict` | `demo` ist kein Offline-Modus. Für modellfreie Tests [Fake-Agenten](#3-testlauf-ohne-ki) verwenden. |
 | `FACTORY_TICKET_ROOTS` | `{worktree_root}` + `FACTORY_ROOT/examples` | Zusätzliche erlaubte Wurzeln für Ticket-Sidecars (pfadgetrennte Liste). |
 | `FACTORY_ALLOWED_HOSTS` | `127.0.0.1`, `localhost`, `[::1]`, `testserver` | Erlaubte `Host`-Header der Monitor-UI (TrustedHost, DNS-Rebinding). `testserver` ist der TestClient-Host von FastAPI für Tests. |
 | `MONITOR_PORT` | `8765` | Port der Monitor-UI; der Bind bleibt immer `127.0.0.1` |

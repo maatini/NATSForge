@@ -57,7 +57,7 @@ mise run nats</pre>
 <h2>04   Ein prüfbares Ticket</h2>
 <p><b>Auftrag:</b> „Erweitere search(query). Leere Eingaben und reine Leerzeichen liefern eine leere Liste.“</p>
 <p><b>Grenzen:</b> „Reihenfolge anderer Suchergebnisse und HTTP-API bleiben gleich. Ergänze Tests für beide Fälle.“</p>
-<p>Unter <b>New run</b> einfügen oder als Markdown-Datei ablegen. Keine Zugangsdaten ins Ticket schreiben.</p>
+<p>Bei Merge zählt jede nicht leere Freitextzeile als Pflichtkriterium. Eine Aussage pro Zeile, keine Zugangsdaten.</p>
 </article>
 <article class="">
 <h2>05   Vertrag im Ziel · factory.toml</h2>
@@ -66,14 +66,14 @@ command = [&quot;python&quot;, &quot;-m&quot;, &quot;pytest&quot;, &quot;-q&quot
 green_exit_codes = [0]
 [tester]
 write_roots = [&quot;tests&quot;]
-tester_red_exit_codes = [0, 5]</pre>
-<p>Python-Beispiel. Werkzeuge im Ziel bereitstellen. Exit 0 oder 5 belegt hier kein RED. Das Gate verlangt Exit 0.</p>
+tester_red_exit_codes = [0, 2, 3, 4, 5]</pre>
+<p>Eigener Vertrag ohne RED-Hook. Für den Python-Standard mit Hook keine factory.toml anlegen.</p>
 </article>
 <article class="wide">
 <h2>06   Mit Modell arbeiten</h2>
 <p><code>ANTHROPIC_API_KEY</code> für den gewählten Endpunkt in <code>.env</code> setzen. Bei Routing über <code>models.toml</code> die dort benannten Provider-Variablen verwenden. Nur vertrauenswürdige lokale Umgebung nutzen; Agenten laufen auf dem Host.</p>
 <pre>mise exec -- python -m orchestrator.main --ticket ticket.md --repo ./mein-ziel</pre>
-<p>Datei und Ziel anpassen. <code>mise run run</code> nutzt das mitgelieferte Sample mit Live-Agenten. Review-Demo ist kein vollständiger Fake-Lauf.</p>
+<p>Datei und Ziel anpassen. <code>mise run run</code> nutzt das mitgelieferte Sample mit Live-Agenten. Auch demo kann ein Live-Review auslösen.</p>
 </article>
 </section>
 <footer><span>NATSForge · 12.12.2026 · Projekt verwenden · 1 / 2</span><span>Lokaler Betrieb &nbsp; / &nbsp; docs/README.md</span></footer>

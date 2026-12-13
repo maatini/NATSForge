@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 560" role="img" aria-labelledby="t d">
   <title id="t">NATSForge Isolation</title>
-  <desc id="d">Planner, Tester und Builder kennen das Ticket. Gate und Reviewer nicht. Die Evidence ist NATS JetStream. Plan liegt als Sidecar, nicht im Diff.</desc>
+  <desc id="d">Das Gate bekommt mechanische Prüfwerte, der Reviewer die Kriterien im Wortlaut. Beide erhalten keine Ticketdatei. Die Evidence ist NATS JetStream. Plan liegt als Sidecar, nicht im Diff.</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#07141F"/>
@@ -23,7 +23,7 @@
   <text x="48" y="76" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="24" font-weight="700">Wer erhält das Ticket? Was prüfen Gate und Review?</text>
 
   <rect x="40" y="108" width="420" height="268" rx="22" fill="#0E2233" stroke="#FFC457" stroke-width="1.6"/>
-  <text x="250" y="148" text-anchor="middle" fill="#FFC457" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="18" font-weight="700">Mit Ticket</text>
+  <text x="250" y="148" text-anchor="middle" fill="#FFC457" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="18" font-weight="700">Mit Ticketdatei</text>
   <text x="70" y="186" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15">Triage · Klassifikation / Planner · Plan</text>
   <text x="70" y="216" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15">Tester · schreibt nur unter write_roots</text>
   <text x="70" y="246" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15">Builder · Code, kein Web, kein git commit</text>
@@ -32,10 +32,10 @@
   <text x="70" y="342" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13">Plan/Research liegen unter _meta/, nicht im Diff</text>
 
   <rect x="660" y="108" width="420" height="268" rx="22" fill="#0E2233" stroke="#7FE8FF" stroke-width="1.6"/>
-  <text x="870" y="148" text-anchor="middle" fill="#7FE8FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="18" font-weight="700">Ohne Ticket</text>
-  <text x="690" y="186" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15">Gate · Testvertrag, Changeset, Events</text>
-  <text x="690" y="216" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15">Reviewer · Qualität und Hashbindung</text>
-  <text x="690" y="246" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15">kein --ticket, kein --plan, keine Research</text>
+  <text x="870" y="148" text-anchor="middle" fill="#7FE8FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="18" font-weight="700">Ohne Ticketdatei</text>
+  <text x="690" y="186" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15">Gate · Tests, Changeset, mechanische Kriterien</text>
+  <text x="690" y="216" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15">Reviewer · Kriterien, Diff und Gate-Pass</text>
+  <text x="690" y="246" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15">kein --ticket, kein Plan, keine Recherche</text>
   <text x="690" y="276" fill="#E8F4FF" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15">kein Import von builder/tester/planner</text>
   <text x="690" y="318" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13">Repair wiederholt nur Builder+Gate</text>
   <text x="690" y="342" fill="#8BA3B5" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13">Reviewer-Reject beendet den Lauf</text>

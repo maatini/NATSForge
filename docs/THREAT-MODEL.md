@@ -161,13 +161,20 @@ Verdicts: `passed`, `rejected`, `unavailable`, `needs_human`.
 - Default `FACTORY_REVIEW_MODE=strict` (`--review-mode strict`): only a
   conducted `factory.review.passed` releases the run. Missing API key,
   timeout, crash, or a missing/invalid verdict → `unavailable` → exit 1
-- `FACTORY_REVIEW_MODE=demo` is explicit opt-in. The pipeline prints
-  `passed (demo)` and the event payload includes `mode=demo`
+- With an acceptance contract, `FACTORY_REVIEW_MODE=demo` still attempts
+  live review if the reviewer has a key; without one it reports `unavailable`.
+  The simulated pass requires both a missing key and no acceptance contract.
+  It cannot release a contract-bound run.
 - Verdict is the last JSON line:
   `{"verdict":"passed|rejected|needs_human","reason":"...","changesetHash":"..."}`.
-  Missing or invalid JSON -> `unavailable`
+  For `passed` and `needs_human` with a contract, the object must also
+  include `results` mapping every criterion ID to `VERIFIED`, `FAILED` or
+  `NOT_VERIFIED`. Missing or invalid results block approval.
 - The reviewer has no `Bash`. `Read`/`Glob`/`Grep` are bounded to the
-  worktree. It sees the event chain (including `ticketPath`) and the diff
+  worktree. With a contract, the reviewer process replays task events but
+  sends only the last gate pass from that history to the model, along with
+  the diff, architecture shape and criteria. The literal criteria can
+  contain the full ticket text even though no ticket file is passed.
 - The verdict hash must equal the last `factory.gate.passed` hash; a
   mismatch -> `unavailable`. Receipts store gate and review hashes;
   apply refuses receipts without `reviewChangesetHash`
@@ -186,7 +193,7 @@ changeset hash. Only an approved, correctly bound decision releases the
 receipt-bound apply. The monitor's decision endpoint requires the
 per-process control token and binds the payload to the receipt.
 
-Demo simulates the review only. Other model roles can still use live
+The review mode does not affect other roles. They can still use live
 providers. A fully model-free run needs the explicit fake agents in the
 [quick start](../README.md#3-testlauf-ohne-ki).
 

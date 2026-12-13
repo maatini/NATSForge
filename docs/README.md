@@ -19,6 +19,7 @@ Für eine Vorstellung im Team gibt es die [Präsentation (PDF, 12 Folien)](video
 | Bestand migrieren, Kapazität einschätzen | [JetStream](OPERATIONS.md#jetstream) · [Messverfahren](OPERATIONS.md#reproduzierbarer-lasttest) |
 | Abbruch beheben oder Platz schaffen | [Recovery](OPERATIONS.md#abgebrochenes-apply) · [Cleanup](OPERATIONS.md#alte-laufartefakte-aufräumen) |
 | Grenzen der lokalen Installation verstehen | [Threat Model (EN)](THREAT-MODEL.md) |
+| Projektstand bewerten | [Kritische Analyse: 79/100 für den lokalen Einzelplatzbetrieb](ANALYSE.md) · 14 Funktionsblöcke, Prüfergebnisse und offene Nachweise |
 | Ergebnisse unabhängig prüfen | [Aufgabenkatalog, Auswertung und Abnahmebericht](QUALITY.md) |
 | Am Projekt arbeiten | [Entwicklungsregeln](../AGENTS.md) · [Tests](../README.md#tests) · [Designarchiv](superpowers/README.md) |
 
@@ -28,6 +29,8 @@ Für eine Vorstellung im Team gibt es die [Präsentation (PDF, 12 Folien)](video
 |---|---|---|
 | Monitor bedienen, Dienste starten, Limits prüfen | [Monitor & mise](cheatsheet.html) | [PDF](cheatsheet.pdf) |
 | Vom ersten Ticket bis zu Apply, Recovery und Folgeticket | [Projekt verwenden](cheatsheet-verwendung.html) | [PDF](cheatsheet-verwendung.pdf) |
+
+**Für Review-Modus und RED die aktualisierten HTML-Fassungen verwenden.** Die PDFs enthalten noch die älteren Demo- und pytest-Hinweise.
 
 Die HTML-Dateien sind die Quellen und funktionieren offline. Nach Änderungen in Chromium als PDF speichern: A4, Hochformat, 100 %, CSS-Seitenränder, Hintergrundgrafiken an, Browser-Kopf- und Fußzeilen aus. Beide Seiten auf vollständige Befehle und Seitenzahlen prüfen. Die PDFs sind Momentaufnahmen; bei abweichenden Werten die installierte Version, `mise tasks` und **System health · FACTORY** prüfen.
 

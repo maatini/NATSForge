@@ -1,6 +1,6 @@
 # Zielprojekt und Testvertrag
 
-[Dokumentation](README.md) · [Projekt verwenden als PDF](cheatsheet-verwendung.pdf)
+[Dokumentation](README.md) · [Projekt verwenden](cheatsheet-verwendung.html)
 
 ## Welcher Stand wird bearbeitet?
 
@@ -10,14 +10,27 @@ Ein Apply kopiert geprüfte Dateiveränderungen ohne Commit. Vor einem Folgetick
 
 ## Ticket formulieren
 
-Ein prüfbares Ticket nennt Ziel, bestehende Schnittstelle, Beispiele und Nicht-Ziele. Beispiel:
+Für `implement`, `docs` und `refactor` gilt im [Vertragsentwurf v1](superpowers/specs/2026-12-13-acceptance-v1.md) **jede nicht leere Freitextzeile als Pflichtkriterium**. Das betrifft auch Überschriften und Zeilen mit „Optional:“. Mehrere Anforderungen in einer Zeile erhalten gemeinsam nur einen Review-Status. Deshalb pro Zeile eine prüfbare Aussage formulieren und vor dem Start den Wortlaut prüfen. Keine vertraulichen Daten aufnehmen: Der Reviewer erhält die Kriterien im Wortlaut. `research-only` und `test-only` folgen ihren eigenen Lieferregeln.
 
 ```text
-# Leere Suchanfragen
-Die vorhandene Funktion search(query) soll bei leerer Eingabe [] liefern.
-Auch search("   ") liefert []. Für search("abc") bleibt die Reihenfolge gleich.
-Ergänze Regressionstests. Ändere weder die HTTP-API noch das Datenmodell.
+Die vorhandene Funktion search(query) liefert für eine leere Eingabe [].
+Auch search("   ") liefert [].
+Für search("abc") bleibt die Reihenfolge gleich.
+Ergänze Regressionstests für beide leeren Eingaben.
+Ändere die HTTP-API nicht.
+Ändere das Datenmodell nicht.
 ```
+
+Für stabile IDs oder optionale Wünsche am Ticketende genau einen `acceptance-v1`-Block ergänzen. Der Block **ergänzt** die Freitextkriterien. Ein optionaler Wunsch darf daher nicht zusätzlich als Freitext stehen. Vollständiges Beispiel:
+
+````markdown
+Die vorhandene Funktion search(query) liefert für eine leere Eingabe [].
+```acceptance-v1
+{"criteria":[{"id":"empty-test","statement":"Ein Regressionstest prüft die leere Eingabe.","required":true,"proof":"review"},{"id":"example","statement":"Die README zeigt einen Beispielaufruf.","required":false,"proof":"review"}]}
+```
+````
+
+`proof: "review"` verlangt eine fachliche Bewertung. `proof: "contains"` verlangt zusätzlich ein `literal` in der geänderten Datei unter `path`. Ein Texttreffer allein belegt kein korrektes Verhalten. [Auswertung im Monitor](MONITOR.md#review-mit-abnahmevertrag).
 
 ## `factory.toml` im Zielstamm
 
@@ -88,7 +101,7 @@ Bei einem ungültigen Vertrag oder einer fehlenden Gate-Binary lehnt der determi
 | Ziel | Vertrag | Besonderheit |
 |---|---|---|
 | [target](../examples/target) | Python-Standard | [Fake-Demo](../README.md#3-testlauf-ohne-ki) ohne Modell |
-| [pomodoro](../examples/pomodoro/factory.toml) | `python3 -m pytest -q` | Tester unter `tests/` |
+| [pomodoro](../examples/pomodoro/factory.toml) | `python3 -m pytest -q` | Ältere Vorlage: Exit 4 zählt als RED. [Vergleich zum Standard](ANALYSE.md#drei-reproduzierte-befunde) |
 | [invaders-go](../examples/invaders-go/factory.toml) | `go test ./...` | Go-Toolchain erforderlich; Beispiel mit `mutable_existing` |
 | [web-app](../examples/web-app/factory.toml) | `mvn test` | Maven im `PATH`; Frontend-Tests separat nach [Projektanleitung](../examples/web-app/README.md) |
 

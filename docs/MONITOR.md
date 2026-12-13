@@ -1,6 +1,6 @@
 # Monitor und Events
 
-[Dokumentation](README.md) · [Monitor & mise als PDF](cheatsheet.pdf)
+[Dokumentation](README.md) · [Monitor & mise](cheatsheet.html)
 
 ## Start und Auftrag
 
@@ -15,7 +15,7 @@ NATS mit JetStream muss erreichbar sein. Im Projektstamm **eine** Betriebsart w�
 
 1. Unter **New run → Configure run** Markdown eingeben, Datei laden oder Beispielticket auswählen.
 2. **Repository** und Testhinweis prüfen. **Create new target** schreibt ein Gerüst unter `examples/`; [Testvertrag prüfen](TARGET-CONTRACT.md).
-3. **strict** für echtes Review wählen. **demo** ersetzt nur den Reviewer. Unter **Advanced options** bei Bedarf Strategie, Research, Turns und Timeout anpassen.
+3. **strict** wählen. Trotz der Beschriftung „simulated review only“ kann **demo** auch den Reviewer live aufrufen. [Details zum Review](#review-mit-abnahmevertrag). Unter **Advanced options** bei Bedarf Strategie, Research, Turns und Timeout anpassen.
 4. Lauf starten und Task-ID notieren. Bei Queue-Betrieb müssen Worker und Monitor dieselben Verzeichnisse, erlaubten Repos und `NATS_URL` verwenden.
 
 ## Die richtige Ansicht finden
@@ -50,6 +50,16 @@ mise run monitor -- --task-id "$TASK_ID" --live
 | `timestamp`, `payload` | ISO-Zeit, JSON-Objekt | Zeitpunkt und typspezifische Details wie Grund oder Hash |
 
 SSE meldet Änderungen; HTMX lädt betroffene Bereiche nach. Bei einer Unterbrechung zuerst **System health · FACTORY** prüfen. Ein großer Erstbestand kann den Indexaufbau verzögern. Bei **Disconnected** sind angezeigte Zahlen der letzte bekannte Stand. [Messwerte und Grenzen](OPERATIONS.md#betrieb-und-diagnose).
+
+## Review mit Abnahmevertrag
+
+Bei `implement`, `docs` und `refactor` versucht der Reviewer mit konfiguriertem Key auch im Modus `demo` ein Live-Review. Ohne Key meldet er `unavailable`. Andere Modellrollen laufen unabhängig vom Review-Modus. Für einen modellfreien Test den [Fake-Aufruf](../README.md#3-testlauf-ohne-ki) verwenden.
+
+Im Tab **Events** das zugehörige `factory.gate.passed` mit dem Review vergleichen. `changesetHash` bezeichnet den geprüften Stand, `acceptance.contractHash` den Abnahmevertrag. Das Gate berichtet in `acceptance.results` nur mechanische Prüfungen. Bei `passed` oder `needs_human` muss der Reviewer alle [Kriterien](TARGET-CONTRACT.md#ticket-formulieren) bewerten.
+
+- `FAILED` bei einem Pflichtkriterium sperrt die Freigabe.
+- `NOT_VERIFIED` bei einem Pflichtkriterium erfordert bei ansonsten positivem Review eine menschliche Entscheidung. Erst auf ein gültiges Siegel warten.
+- Nur `VERIFIED` für alle Pflichtkriterien **und** ein ausdrückliches `passed` erlauben die automatische Freigabe nach Versiegelung. Ein fehlendes Ergebnis ist kein `NOT_VERIFIED`: Unvollständige Bewertungsdaten erlauben keine Freigabe.
 
 ## Entscheidung und Folgelauf
 
