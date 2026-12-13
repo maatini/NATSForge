@@ -344,14 +344,46 @@ def test_docs_scope_checks_all_entries_including_deletions():
     extra = _entry("docs/extra.md")
     for scope in ("", None, "utils.py"):
         assert verdict(scope, readme) == "rejected"
+    general = documentation_scope("Update the documentation")
     for invalid in (_entry("utils.py"), _entry("docs/tool.py"), _entry("utils.py", action="delete"),
                     _entry("docs/link.md", action="symlink"), _entry("docs/../other.md")):
-        assert verdict("*", readme, invalid) == "rejected"
-    assert verdict("*", readme, extra) == "passed"
+        assert verdict(general, readme, invalid) == "rejected"
+    assert verdict(general, readme, extra) == "passed"
     for ticket in ("Ausschließlich die README ändern.", "Update `README.md` only."):
         scope = documentation_scope(ticket)
         assert verdict(scope, readme) == "passed"
         assert verdict(scope, readme, extra) == "rejected"
-    assert documentation_scope("Update docs/extra.md") == "docs/extra.md"
-    assert documentation_scope("Only change files in the release folder") == ""
-    assert documentation_scope("Update the documentation") == "*"
+    assert documentation_scope("Update docs/extra.md")["required_changes"] == ["docs/extra.md"]
+    assert documentation_scope("Only change files in the release folder") is None
+    assert general["allowed_directories"] == ["docs"]
+
+
+def test_path_contract_matrix():
+    from orchestrator.changeset import documentation_scope
+
+    directory = (
+        "Überarbeite die Markdown-Dateien in docs/ und lasse den Rest unverändert."
+    )
+    link = "Ergänze in README.md einen Link auf docs/setup.md."
+    both = "Ändere docs/a.md und docs/b.md."
+    for ticket, paths, expected in (
+        (directory, ["README.md"], "rejected"),
+        (directory, ["docs/setup.md", "docs/guide.md"], "passed"),
+        (link, ["README.md"], "passed"),
+        (link, ["README.md", "docs/setup.md"], "rejected"),
+        (both, ["docs/a.md"], "rejected"),
+        (both, ["docs/a.md", "docs/b.md"], "passed"),
+    ):
+        entries, digest, event = _changeset_event(*map(_entry, paths))
+        assert (
+            decide_gate(
+                True,
+                entries,
+                digest,
+                [event],
+                None,
+                strategy="docs",
+                docs_scope=documentation_scope(ticket),
+            )[0]
+            == expected
+        ), ticket

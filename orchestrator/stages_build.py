@@ -7,7 +7,8 @@ import logging
 from pathlib import Path
 
 from events.schema import AGENT_ORCHESTRATOR, SUBJECTS, make_event
-from orchestrator.changeset import freeze_paths
+from orchestrator.acceptance import gate_proof, verifier_input
+from orchestrator.changeset import changeset_hash, freeze_paths, snapshot_changes
 from orchestrator.checkpoint import bind_files
 from orchestrator.nats_client import publish_event, replay_task_events
 from orchestrator.pipeline_context import PipelineContextBase
@@ -66,7 +67,9 @@ class BuildGateMixin(PipelineContextBase):
                 self.worktree_path, contract.command, timeout=self._stage_timeout()
             )
             if result.execution_error is not None:
-                await self._reject(f"baseline test command failed to execute: {result.execution_error}")
+                await self._reject(
+                    f"baseline test command failed to execute: {result.execution_error}"
+                )
                 return False
             self.state.baseline_exit_code = result.exit_code
             self.state.save(self._paths().state)
@@ -168,8 +171,8 @@ class BuildGateMixin(PipelineContextBase):
                 str(self._paths().outputs),
             ]
         )
-        if self.state.strategy_id == "docs":
-            v_cmd += ["--docs-scope", self.state.order["docsScope"]]
+        if self.state.acceptance:
+            v_cmd += ["--acceptance", json.dumps(verifier_input(self.state.acceptance))]
         if lock_path is not None:
             v_cmd += ["--tester-lock", str(lock_path)]
         v_code, v_out, v_timeout = await _run_process(
@@ -190,8 +193,20 @@ class BuildGateMixin(PipelineContextBase):
 
         events = self._stage_events(await replay_task_events(self.js, self.task_id))
         self.state.gate, self.state.reason = _latest_gate(events)
-        if self.state.gate == "passed" and builder_failed:
-            self.state.reason = "builder failed"
+        failure = "builder failed" if builder_failed else ""
+        if self.state.gate == "passed" and self.state.acceptance and not failure:
+            try:
+                gate_proof(
+                    self.state.acceptance,
+                    events,
+                    changeset_hash(snapshot_changes(self.worktree_path)),
+                )
+            except ValueError as exc:
+                failure = str(exc)
+            if v_timeout or v_code:
+                failure = "verifier did not finish successfully"
+        if self.state.gate == "passed" and failure:
+            self.state.reason = failure
             await publish_event(
                 self.js,
                 make_event(

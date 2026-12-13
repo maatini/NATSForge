@@ -66,6 +66,7 @@ class PipelineState:
     effective_timeout: int | None = None
     effective_max_repairs: int | None = None
 
+    acceptance: dict[str, Any] = field(default_factory=dict)
     order: dict[str, Any] = field(default_factory=dict)
     roles: dict[str, dict[str, Any]] = field(default_factory=dict)
     files: dict[str, str] = field(default_factory=dict)
@@ -77,6 +78,7 @@ class PipelineState:
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
             "order": self.order,
+            "acceptance": self.acceptance,
             "roles": self.roles,
             "files": self.files,
             "evidence": list(self.evidence),
@@ -174,6 +176,7 @@ class PipelineState:
                 raise StateError(f"pipeline state '{key}' must be an integer or null")
             effective_counts[key] = value
         return cls(
+            acceptance=data.get("acceptance", {}),
             order=data.get("order", {}),
             roles=data.get("roles", {}),
             files=data.get("files", {}),
@@ -265,7 +268,7 @@ def _validate_checkpoint(data: Mapping[str, Any]) -> str:
         stage = stage[3:]
     if stage not in STAGES:
         raise StateError(f"unknown pipeline stage: {stage!r}")
-    for key in ("order", "roles", "files"):
+    for key in ("order", "roles", "files", "acceptance"):
         if not isinstance(data.get(key, {}), dict):
             raise StateError(f"invalid checkpoint {key}")
     for key in ("delivered", "applying"):

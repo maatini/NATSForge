@@ -238,3 +238,15 @@ Alle Zeit- und RAM-Ziele wurden auf dieser Umgebung erreicht. Die Reichweite
 bleibt bei großen Ausgaben (21,18 Tage) und 500 Events pro Task (13,33 Tage)
 unter den gewünschten 30 Tagen. Vor einer Betriebsfreigabe die Messung mit
 realer Last auf dem Zielgerät wiederholen; kein Anlass für pauschal höhere Limits.
+
+### Noch ausstehende Abnahme auf dem Mac Studio
+
+Die Linux-Referenz ist **kein Zielgerätenachweis**. M1 Max mit 32 GiB, Commit,
+Versionen, Batchgröße, Cache und Hintergrundlast vorab notieren. Nur isoliert
+mit `mise run bench:stream`; die fünf Größen (2.000 bis 1.000.000 Events) und
+vier Profile je zweimal messen. Je Profil zählt der schlechtere Lauf. Kaltstart
+höchstens 5 s je angefangene 100.000 Events bzw. 2 s je Profil, Wiederverbindung
+inklusive 100 Events höchstens 500 ms. p95 Dashboard und Task-Replay jeweils
+höchstens 100 ms, Publish 5 ms, warmer Zugriff 1 ms; Spitzen-RSS höchstens
+1 GiB. Abweichungen und Reichweiten unter 30 Tagen gesondert dokumentieren,
+keine pauschale Limiterhöhung. Vor dem Dauerlauf Befunde klären.

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from agents.harness import role_max_turns
-from orchestrator.changeset import documentation_scope
+from orchestrator.acceptance import contract_for
 from orchestrator.classification import (
     EFFORT_FLOOR,
     effort_at_least,
@@ -24,15 +24,19 @@ from orchestrator.pipeline_types import PipelinePaths
 from orchestrator.run_spec import RunSpec
 from orchestrator.strategies import CATALOG_VERSION, STAGES, get_strategy
 
-VERSION = 1
+VERSION = 2
 
 
 def fingerprint(data: Any) -> str:
-    return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return hashlib.sha256(
+        json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
 
 
 def _head(path: Path) -> str:
-    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=path, text=True).strip()
+    return subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=path, text=True
+    ).strip()
 
 
 def model_settings() -> dict[str, Any]:
@@ -51,23 +55,30 @@ def model_settings() -> dict[str, Any]:
 
 
 def order_record(
-    p: PipelineContextBase, worktree: Path, *, signals: dict[str, bool] | None = None,
+    p: PipelineContextBase,
+    worktree: Path,
+    *,
+    signals: dict[str, bool] | None = None,
 ) -> dict[str, Any]:
     ticket = p.ticket_bytes
     if ticket is None and p.triage.outcome == "run":
         raise StateError(f"ticket unreadable: {p.original_ticket}")
     record = {
         "version": VERSION,
-        "docsScope": documentation_scope((ticket or b"").decode("utf-8", errors="replace")),
+        "acceptanceVersion": 1,
         "ticketPath": str(p.original_ticket),
-        "ticketSha256": hashlib.sha256(ticket).hexdigest() if ticket is not None else None,
+        "ticketSha256": hashlib.sha256(ticket).hexdigest()
+        if ticket is not None
+        else None,
         "repo": str(p.repo),
         "baseCommit": _head(worktree),
         "repoHead": _head(p.repo) if (p.repo / ".git").exists() else None,
         "contract": asdict(p.contract),
         "catalogVersion": CATALOG_VERSION,
         "preflight": asdict(p.triage),
-        "signals": signals if signals is not None else asdict(p._classification_signals()),
+        "signals": signals
+        if signals is not None
+        else asdict(p._classification_signals()),
         "options": p.spec.order_options(),
         "models": model_settings(),
     }
@@ -89,12 +100,13 @@ def resume_spec(spec: RunSpec, state: PipelineState) -> RunSpec:
 
 def check_order(p: PipelineContextBase, worktree: Path, state: PipelineState) -> None:
     current = order_record(p, worktree, signals=state.order["signals"])
-    # Older non-docs runs have no scope binding. A docs checkpoint must have one.
-    if "docsScope" not in state.order and state.strategy_id != "docs":
-        current.pop("docsScope")
+    if "docsScope" in state.order:
+        raise StateError("legacy docsScope checkpoint: new task required")
     for name in current:
         if current[name] != state.order.get(name):
             raise StateError(f"resume {name} differs from checkpoint")
+    if state.classification and state.triage_outcome != "needs_human":
+        check_acceptance(state, p.ticket_bytes or b"")
     if set(state.roles) != set(LLM_ROLES):
         raise StateError("missing checkpoint role settings")
 
@@ -105,7 +117,8 @@ def resolve_roles(p: PipelineContextBase) -> None:
         level = state.effort_class if role != "triage" else ""
         turns = (
             resolve_role_turns(role, level, p.operator_max_turns)
-            if level else role_max_turns(role, p.max_turns)
+            if level
+            else role_max_turns(role, p.max_turns)
         )
         state.roles[role] = {
             "turns": turns,
@@ -123,7 +136,13 @@ def read_artifact(path: Path) -> bytes:
 
 def text_bytes(path: Path) -> bytes:
     """Canonical text form shared by delivery and checkpoint checks."""
-    return read_artifact(path).decode("utf-8").replace("\r\n", "\n").replace("\r", "\n").encode()
+    return (
+        read_artifact(path)
+        .decode("utf-8")
+        .replace("\r\n", "\n")
+        .replace("\r", "\n")
+        .encode()
+    )
 
 
 def bind_files(state: PipelineState, paths: PipelinePaths, *names: str) -> None:
@@ -150,11 +169,24 @@ def check_files(state: PipelineState, paths: PipelinePaths) -> None:
             strategy = get_strategy(state.strategy_id)
             if stage >= STAGES.index("test") and "test" in strategy.stages:
                 names.add(paths.lock.name)
-            if (stage >= STAGES.index("build_gate") and strategy.gate_mode == "baseline"
-                    and "." not in state.order["contract"]["write_roots"]):
+            if (
+                stage >= STAGES.index("build_gate")
+                and strategy.gate_mode == "baseline"
+                and "." not in state.order["contract"]["write_roots"]
+            ):
                 names.add(paths.baseline_lock.name)
     if missing := names.difference(state.files):
-        raise StateError(f"missing checkpoint file hashes: {', '.join(sorted(missing))}")
+        raise StateError(
+            f"missing checkpoint file hashes: {', '.join(sorted(missing))}"
+        )
     bind_files(state, paths, *state.files)
     if "research.md" not in state.files and paths.research.exists():
         raise StateError("unbound checkpoint file: research.md")
+
+
+def check_acceptance(state: PipelineState, ticket: bytes) -> None:
+    if state.order and (
+        hashlib.sha256(ticket).hexdigest() != state.order["ticketSha256"]
+        or contract_for(ticket, state.strategy_id) != state.acceptance
+    ):
+        raise StateError("acceptance differs from checkpoint")

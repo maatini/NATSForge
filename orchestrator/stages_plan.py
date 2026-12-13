@@ -17,6 +17,7 @@ from orchestrator.changeset import (
     lock_after_tester,
     snapshot_changes,
 )
+from orchestrator.checkpoint import check_acceptance, read_artifact
 from orchestrator.delivery import collect_artifacts
 from orchestrator.nats_client import replay_task_events
 from orchestrator.pipeline_context import PipelineContextBase
@@ -63,6 +64,8 @@ class PlanStageMixin(PipelineContextBase):
         return True
 
     async def _plan(self) -> bool:
+        if self.state.order:
+            check_acceptance(self.state, read_artifact(self.ticket))
         cmd = _command(self.planner) + self.common + [
             "--max-turns",
             str(self._role_turns("planner")),

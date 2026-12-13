@@ -352,3 +352,107 @@ async def test_worker_shutdown_reaps_process_and_cancels_supervisor(tmp_path, mo
     assert supervisor.cancelled()
     assert process.returncode == 0
     assert [call.args[1] for call in send.call_args_list] == [signal.SIGTERM, signal.SIGKILL]
+
+
+async def test_failed_ack_then_restart_uses_persistent_ledger(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    worker = _worker(tmp_path)
+    message = _message(tmp_path)
+    message.ack = AsyncMock(side_effect=ConnectionError("lost ack"))
+    spawn = AsyncMock(return_value=FakeProcess())
+    monkeypatch.setattr(Worker, "_spawn", spawn)
+    monkeypatch.setattr(worker, "_wait_for_task_created", AsyncMock(return_value=True))
+    assert await worker._handle(None, message)
+    await asyncio.gather(*worker._supervisors)
+    assert read_register(worker.worktree_root, "task-1")["state"] == "exited"
+    assert not await _worker(tmp_path)._handle(None, message)
+    spawn.assert_awaited_once()
+
+
+async def test_timeout_before_creation_terminates_process_and_rejects_once(
+    tmp_path, monkeypatch
+):
+    from unittest.mock import AsyncMock, Mock
+
+    worker = _worker(tmp_path)
+    process = FakeProcess()
+    process.wait = AsyncMock(side_effect=[TimeoutError(), -9])
+    monkeypatch.setattr(worker, "_spawn", AsyncMock(return_value=process))
+    signals = Mock()
+    monkeypatch.setattr(worker, "_signal_process", signals)
+    monkeypatch.setattr(worker, "_wait_for_task_created", AsyncMock(return_value=False))
+    published = _record_publishes(monkeypatch)
+    message = _message(tmp_path)
+    assert not await worker._handle(None, message)
+    assert [c.args[1] for c in signals.call_args_list] == [
+        worker_mod.signal.SIGTERM,
+        worker_mod.signal.SIGKILL,
+    ]
+    assert read_register(worker.worktree_root, "task-1")["exitCode"] == -9
+    assert not worker._active
+    assert not await _worker(tmp_path)._handle(None, message)
+    assert len(published) == 1
+
+
+async def test_worker_stopping_while_process_is_waiting(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    worker = _worker(tmp_path)
+    spec = SimpleNamespace(task_id="job")
+    proc = SimpleNamespace(pid=99, returncode=None, wait=asyncio.Event().wait)
+    worker._active["job"] = proc
+    await worker._semaphore.acquire()
+    signals = Mock()
+    monkeypatch.setattr(worker, "_signal_process", signals)
+    task = asyncio.create_task(worker._supervise(spec, proc))
+    worker._supervisors.add(task)
+    await asyncio.sleep(0)
+    worker.request_stop()
+
+    async def finished():
+        proc.returncode = -9
+        return -9
+
+    proc.wait = finished
+    await worker.shutdown()
+    assert task.cancelled() and not worker._active and not worker._semaphore.locked()
+    assert signals.call_args.args[1] == worker_mod.signal.SIGKILL
+
+
+async def test_creation_grace_after_exit_and_missing_confirmation(
+    tmp_path, monkeypatch
+):
+    worker = _worker(tmp_path)
+
+    async def replay(*args, **kwargs):
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        yield {"type": "factory.task.completed"}
+
+    monkeypatch.setattr(worker_mod, "follow_task_events", replay)
+    assert not await worker._wait_for_task_created(None, "job", FakeProcess())
+
+    async def timeout(task, timeout):
+        raise TimeoutError
+
+    monkeypatch.setattr(worker_mod.asyncio, "wait_for", timeout)
+    assert not await worker._wait_for_task_created(None, "job", FakeProcess())
+
+
+async def test_cancellation_during_spawn_does_not_restart(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+
+    worker = _worker(tmp_path)
+    message = _message(tmp_path)
+    spawn = AsyncMock(return_value=FakeProcess())
+    monkeypatch.setattr(Worker, "_spawn", spawn)
+    monkeypatch.setattr(worker, "_register_cancelled", Mock(side_effect=[False, True]))
+    signals = Mock()
+    monkeypatch.setattr(worker, "_signal_process", signals)
+    assert not await worker._handle(None, message)
+    assert not worker._active
+    signals.assert_called_once()
+    assert not await _worker(tmp_path)._handle(None, message)
+    spawn.assert_awaited_once()

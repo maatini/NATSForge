@@ -25,6 +25,7 @@ from scripts.quality.examples import (
     reference,
     research_data,
     solution,
+    variations,
 )
 
 __all__ = ["Unchecked", "assess", "defects", "reference"]
@@ -37,7 +38,12 @@ class Unchecked(Exception):
 
 
 def _run(
-    source: str, *, tests: str | list[str] | None = None, client: str | None = None, **request
+    source: str,
+    *,
+    tests: str | list[str] | None = None,
+    client: str | None = None,
+    failures: dict | None = None,
+    **request,
 ) -> int:
     # Never materialize arbitrary submitted paths or copy the checkout.
     with tempfile.TemporaryDirectory(prefix="factory-assess-") as tmp:
@@ -54,11 +60,13 @@ def _run(
             else:
                 mode = "pytest"
                 for index, content in enumerate(tests):
-                    (root / f"tests/test_{index}.py").write_text(content, encoding="utf-8")
+                    (root / f"tests/test_{index}.py").write_text(
+                        content, encoding="utf-8"
+                    )
         request["mode"] = mode
         flags = ["-I", "-B"]
         if mode != "pytest":
-            flags.append("-S")  # Standard library only, including the test-only tickets.
+            flags.append("-S")  # Standard library only for this mode.
         try:
             result = subprocess.run(
                 [sys.executable, *flags, str(_PROBE)],
@@ -77,6 +85,10 @@ def _run(
         value = verdict.read_bytes()
         if len(value) != 1 or not value.isdigit():
             raise Unchecked("invalid probe verdict")
+        if failures is not None and (root / "examples.json").is_file():
+            indices = json.loads((root / "examples.json").read_bytes())
+            for criterion, index in indices.items():
+                failures[int(criterion)] = request["probes"][index][2]
         return int(value)
 
 
@@ -104,7 +116,9 @@ def _regression_tests(files: dict[str, str]) -> str | list[str] | None:
     return sources
 
 
-def _implementation(case: Case, files: dict[str, str]) -> tuple[bool, ...]:
+def _implementation(
+    case: Case, files: dict[str, str], counterexamples: dict | None
+) -> tuple[bool, ...]:
     name = case.name
     correct, ordinary, edge, normal_cases, edge_cases = IMPLEMENT[name]
     probes = []
@@ -112,10 +126,32 @@ def _implementation(case: Case, files: dict[str, str]) -> tuple[bool, ...]:
         for args, expected in cases:
             error = expected is ValueError
             probes.append(
-                (index, name, args, None if error else expected, "ValueError" if error else "")
+                (
+                    index,
+                    name,
+                    args,
+                    None if error else expected,
+                    "ValueError" if error else "",
+                )
             )
+    for index, args, expected in variations(name):
+        error = expected is ValueError
+        probes.append(
+            (
+                index,
+                name,
+                args,
+                None if error else expected,
+                "ValueError" if error else "",
+            )
+        )
+    # First failure per criterion is the shortest JSON input in the fixed set.
+    probes.sort(key=lambda p: len(json.dumps(p[2], ensure_ascii=False)))
     source = files.get("solution.py")
-    mask = _run(source, probes=probes, mutation=2) if source else 7
+    failures = {}
+    mask = _run(source, probes=probes, mutation=2, failures=failures) if source else 7
+    if counterexamples is not None:
+        counterexamples.update({case.criteria[i]: args for i, args in failures.items()})
     behavior = tuple(not mask & flag for flag in (1, 2, 4))
     tests = _regression_tests(files)
     if tests is None or _run(solution(case, correct), tests=tests) != 0:
@@ -127,12 +163,17 @@ def _implementation(case: Case, files: dict[str, str]) -> tuple[bool, ...]:
 
 
 def _tests(case: Case, files: dict[str, str]) -> tuple[bool, ...]:
-    unchanged = {path: value for path, value in files.items() if path != TEST} == case.baseline
+    unchanged = {
+        path: value for path, value in files.items() if path != TEST
+    } == case.baseline
     source = files.get(TEST)
     correct, mutants, _ = TESTS[case.name]
     if not source or _run(solution(case, correct), tests=source) != 0:
         return unchanged, *(False for _ in case.criteria[1:])
-    variants = [case.baseline["solution.py"], *(solution(case, body) for body in mutants)]
+    variants = [
+        case.baseline["solution.py"],
+        *(solution(case, body) for body in mutants),
+    ]
     return unchanged, True, *(_run(body, tests=source) == 1 for body in variants)
 
 
@@ -150,7 +191,10 @@ def _refactor(case: Case, files: dict[str, str]) -> tuple[bool, ...]:
     ]
     for value, expected in zip(inputs, outputs, strict=True):
         probes.extend(
-            [(1, "first", [[value, inputs[0]]], expected, ""), (1, name, [[value]], [expected], "")]
+            [
+                (1, "first", [[value, inputs[0]]], expected, ""),
+                (1, name, [[value]], [expected], ""),
+            ]
         )
     mask = (
         _run(files["solution.py"], probes=probes, helper=helper, mutation=1)
@@ -178,7 +222,9 @@ def _docs(case: Case, files: dict[str, str]) -> tuple[bool, ...]:
         "\n".join(lines),
         re.I,
     )
-    contradictory = re.compile(r"\b(?:not|never|incorrect|wrong|invalid default)\b", re.I)
+    contradictory = re.compile(
+        r"\b(?:not|never|incorrect|wrong|invalid default)\b", re.I
+    )
     correct_default = False
     error = f"--{option} must be positive"
     zero_errors = []
@@ -219,7 +265,9 @@ def _research(case: Case, files: dict[str, str]) -> tuple[bool, ...]:
     report = files.get("research.md", "").replace("`", "")
     plan = files.get("plan.md", "")
     sources = set(re.findall(r"[\w./-]+\.csv\b", report, re.I))
-    reported = set(re.findall(r"(?m)^[ \t]*[-*]?[ \t]*(\w+)[ \t]*=[ \t]*(\d+)[ \t]*$", report))
+    reported = set(
+        re.findall(r"(?m)^[ \t]*[-*]?[ \t]*(\w+)[ \t]*=[ \t]*(\d+)[ \t]*$", report)
+    )
     facts = {(key, str(value)) for key, value in data.items()}
     lines = [line.strip(" -*`\t").rstrip(".") for line in plan.splitlines()]
     notes = [line.strip(" -*`\t").rstrip(".") for line in report.splitlines()]
@@ -234,14 +282,17 @@ def _research(case: Case, files: dict[str, str]) -> tuple[bool, ...]:
         has_only("Verify", f"Verify {metric} <= {limit}"),
         has_only("Rollback", f"Rollback to current if {metric} > {limit}"),
         not validate_plan(plan),
-        {k: v for k, v in files.items() if k not in ("plan.md", "research.md")} == case.baseline,
+        {k: v for k, v in files.items() if k not in ("plan.md", "research.md")}
+        == case.baseline,
     )
 
 
-def assess(case: Case, files: dict[str, str]) -> tuple[str, ...]:
+def assess(
+    case: Case, files: dict[str, str], *, counterexamples: dict | None = None
+) -> tuple[str, ...]:
     """Return unmet criteria in the same order as the versioned task."""
     checks = {
-        "implement": _implementation,
+        "implement": lambda c, f: _implementation(c, f, counterexamples),
         "refactor": _refactor,
         "test-only": _tests,
         "docs": _docs,

@@ -66,6 +66,23 @@ async def run(args: argparse.Namespace) -> int:
             filename = "utils.py"
             if args.strategy == "docs" and not os.getenv("FAKE_DOCS_CODE"):
                 filename, content = "README.md", "# Updated documentation\n"
+                filename, *others = os.getenv("FAKE_DOCS_PATHS", filename).split()
+                for name in [filename, *others]:
+                    (worktree / name).parent.mkdir(exist_ok=True, parents=True)
+                    (worktree / name).write_text(content)
+                legacy = worktree / 'legacy.py'
+                delta = os.getenv('FAKE_DOCS_DELTA')
+                if delta == 'code':
+                    legacy.write_text('legacy=False\n')
+                elif delta == 'delete':
+                    legacy.unlink()
+                elif delta in ('rename','symlink'):
+                    docs = worktree / 'docs'
+                    docs.mkdir(exist_ok=True)
+                    if delta == 'rename':
+                        legacy.rename(docs / 'legacy.md')
+                    else:
+                        (docs / 'link.md').symlink_to('../legacy.py')
                 if os.getenv("FAKE_DOCS_EXTRA"):
                     extra = worktree / "docs/extra.md"
                     extra.parent.mkdir(exist_ok=True)

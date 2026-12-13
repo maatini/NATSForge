@@ -4,9 +4,12 @@ import hashlib
 import json
 from pathlib import Path
 
+from events.schema import valid_acceptance
+from orchestrator.acceptance import gate_proof
 from orchestrator.apply import ApplyError, Receipt, load_receipt
 from orchestrator.changeset import changeset_hash
 from orchestrator.evidence import verified_seal
+from orchestrator.outcome import acceptance_review
 from orchestrator.pipeline_state import PipelineState, StateError
 
 
@@ -28,13 +31,16 @@ def ensure_seal_matches(
 ) -> None:
     seal = verified_seal(events)
     if seal is None:
-        raise StateError("incomplete evidence: missing seal or invalid gate or review references")
+        raise StateError(
+            "incomplete evidence: missing seal or invalid gate or review references"
+        )
     try:
         receipt = load_receipt(path)
     except (ApplyError, KeyError, TypeError, AttributeError) as exc:
         raise StateError(f"incomplete evidence: invalid receipt ({exc})") from exc
     if (
-        receipt.task_id != state.task_id
+        checked_review(events, state, state.review) != state.review
+        or receipt.task_id != state.task_id
         or receipt.target != str(repo)
         or state.gate != "passed"
         or receipt.review_verdict != state.review
@@ -43,4 +49,34 @@ def ensure_seal_matches(
         or changeset_hash(receipt.files) != receipt.changeset_hash
         or any(seal.get(k) != v for k, v in seal_payload(receipt).items())
     ):
-        raise StateError("inconsistent evidence: seal, receipt and checkpoint do not match")
+        raise StateError(
+            "inconsistent evidence: seal, receipt and checkpoint do not match"
+        )
+
+
+def checked_review(events: list[dict], state: PipelineState, verdict: str) -> str:
+    """Use the same gate/review pair for first decision, seal and resume."""
+    if verdict not in ("passed", "needs_human"):
+        return verdict
+    contract = state.acceptance
+    if not state.order or not contract:
+        return "unavailable"
+    try:
+        proof = gate_proof(contract, events, state.review_hash)
+    except ValueError:
+        return "unavailable"
+    for event in reversed(events):
+        if event["type"].startswith("factory.gate."):
+            break
+        if event["type"].startswith("factory.review."):
+            payload = event["payload"]
+            result = payload.get("acceptance")
+            if (
+                event["type"] != "factory.review." + verdict
+                or payload.get("changesetHash") != state.review_hash
+                or not valid_acceptance(result)
+                or result["contractHash"] != proof["contractHash"]
+            ):
+                break
+            return acceptance_review(contract["criteria"], result["results"], verdict)
+    return "unavailable"

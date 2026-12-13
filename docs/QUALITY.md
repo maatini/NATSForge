@@ -2,7 +2,7 @@
 
 Stand 13. Dezember 2026 · [Abnahme der Auftragskonsistenz](#abnahme-der-auftragskonsistenz-vom-13-dezember-2026) · [Ergebnismatrix der CLI](../README.md#ergebnis-eines-laufs)
 
-Bei `search(["SS"], "ß")` ist `["SS"]` der erwartete Treffer. Die frühere Prüfung akzeptierte `query.lower() in s.casefold()`. Der [Qualitätskatalog v3](../scripts/quality/catalog.py) prüft beide Argumente mit Unicode-Beispielen. Eine korrekte Suche ohne die geforderten Regressionstests scheitert unabhängig davon an den beiden Testkriterien.
+Bei `search(["SS"], "ß")` ist `["SS"]` der erwartete Treffer. Die frühere Prüfung akzeptierte `query.lower() in s.casefold()`. Der [Qualitätskatalog v4](../scripts/quality/catalog.py) prüft beide Argumente mit Unicode-Beispielen. Eine korrekte Suche ohne die geforderten Regressionstests scheitert unabhängig davon an den beiden Testkriterien.
 
 ## Pilot wiederholen
 
@@ -18,6 +18,32 @@ mise exec -- python -m scripts.quality controls --full > "$report_dir/full2.json
 cmp "$report_dir/full.json" "$report_dir/full2.json"
 shasum -a 256 "$report_dir"/*.json
 ```
+
+## Kalibrierung von Version 4 (13. Dezember 2026)
+
+Linux aarch64, Python 3.11.18, keine Modelle. Die 30 Aufgaben und das
+Strategieverzeichnis v3 bleiben getrennt von der **Prüfversion 4**. Export,
+Manifest, Protocol und Bericht neu erzeugen; keine alten Vergleichsläufe oder
+IDs umetikettieren. Pilot (10 Aufgaben) und volle Kalibrierung (30) jeweils
+zweimal ausführen, `cmp` der beiden JSON-Dateien muss erfolgreich sein.
+
+| Kontrollen | Referenzen angenommen | Fehlerhafte angenommen | Ungeprüft | SHA-256 des Berichts (beide Läufe) |
+|---|---:|---:|---:|---|
+| Pilot | 10/10 | 0/87 | 0 | `b9db6f9a3ba583ec5ae765bcb1d5e6a402e2ed844f0c7638f88456e6de06f855` |
+| Voll | 30/30 | 0/243 | 0 | `4005ba61076fccb08da5f5e06851a5e1c90ce084015643758a3600f4e30f918e` |
+
+Die 132 von 132 erkannten Fehlfreigaben der Vollkontrolle sind absichtlich
+positiv markierte Negativfälle der Merge-Strategien. **Keine gemessene
+Modellquote.** Die korrekten Varianten haben 0/18 Fehlfreigaben.
+
+**Abschlussprüfung des Arbeitsstands:** Lint und Typprüfung erfolgreich;
+schnelle Suite 1.369 bestanden, mit isoliertem JetStream 1.543 bestanden.
+Je zwei Go-Szenarien übersprungen (siehe mf2). Coverage 90,06 %; Größen- und
+Coverage-Prüfung bestanden. Keine reale Modellserie, kein Zielgeräte- oder
+Langzeitnachweis. [Vertragsregeln](superpowers/specs/2026-12-13-acceptance-v1.md)
+vor dem Betrieb durch den Operator abnehmen lassen.
+
+### Bisherige Kalibrierung v3 (separat archiviert)
 
 Der Pilot enthält zwei Aufgaben je Strategie, die Vollserie sechs. Jede Aufgabe hat ein festes Ticket, einen Ausgangsstand und ein Prüfkriterium je Anforderungsgruppe. Für jedes Kriterium gibt es mindestens eine gezielt fehlerhafte Variante. Die Spalten zeigen die fachlich angenommenen Stände im vollständigen Katalog.
 
@@ -44,17 +70,45 @@ Eine Negativkontrolle mit `strip()` prüft das Verhalten. Zusätzlich laufen die
 eingereichten Regressionstests auf dem Kandidaten, selbst wenn alle festen
 Beispiele bestanden sind. Die v2-Berichte von `c5a27b5` bleiben getrennt.
 
-### Separater Mehrdatei-Katalog mf1
+### Neue Eingabemengen in v4
 
-`mise exec -- python -m scripts.quality.multifile` kalibriert drei unabhängige
-[Testaufbauten](../scripts/quality/multifile.py): eine optionale Versandgebühr
-in API und Aufrufer, eine wiederholbare SQLite-Migration und einen Rabatt als
-Folgeticket auf dem akzeptierten Versandstand. Die unveränderten Bestandstests
-laufen zusammen mit zurückgehaltenen Prüfungen. Alle drei Referenzen bestehen;
-alle drei unvollständigen Lösungen scheitern. Diese rein lokalen Fälle sind
-nicht Teil der 20 bzw. 180 geplanten Vergleichsläufe.
+[Variationen](../scripts/quality/examples.py) prüfen Leerzeichen am Rand und
+innen, Tabs, leere Werte, Unicode, Duplikate, Reihenfolge und unveränderte
+Eingaben. Die Sollwerte für die Suche sind explizite Beispiele, für andere
+Aufgaben u. a. Zähler, Rotation einer `deque`, Gruppengrenzen und Überschreibungen
+mit leeren Werten, `False` und `0`. Neben der Normalisierung einer Suchanfrage wird auch ein
+`strip()` auf Listenelementen erkannt: `search([" a", "a"], " ")` muss
+`[" a"]` liefern, unabhängig von eingereichten Tests. `counterexamples`
+enthält je verletztem Verhaltenskriterium die kürzeste geprüfte Argumentliste
+(nach JSON-Länge). Das ist kein globales Minimum über alle Eingaben.
+
+### Separater Mehrdatei-Katalog mf2
+
+`mise exec -- python -m scripts.quality.multifile` prüft die drei bisherigen
+[Aufbauten](../scripts/quality/multifile.py) von mf1 (Versand-API, SQLite,
+Folgeticket) und je zwei weitere zu API-Kompatibilität, Datenmigration,
+Backend und Darstellung, Go-Modulen, Wiederanlauf und Folgetickets. Nur
+kurzlebige Testverzeichnisse, keine Änderungen an Beispielprojekten. Pro Fall
+sind Bestandstests und ggf. `go.mod` geschützt. Zwei verschiedene Teillösungen
+müssen bei den unabhängigen Prüfungen scheitern, nicht am Dateischutz.
+
+Auf dieser Linux-Umgebung: **13/15 Szenarien prüfbar, 13 Referenzen bestanden,
+26 Teillösungen abgelehnt**. `cap-mf2` und `floor-mf2` sind mangels `go`
+ungeprüft. Der Kataloglauf endet bei ungeprüften Fällen mit Status 1. Mit Go
+ab Version 1.20 vor einer Aufnahme in eine spätere Serie erneut kalibrieren.
+Nicht in die geplanten 20 oder 180 Vergleichsläufe aufnehmen.
 
 ## Modellvergleich offline vorbereiten
+
+Erst nach Freigabe der Vertragsregeln und Abnahme der Offline-Prüfungen den
+Vergleichsstand einfrieren. Zusätzlich zum JSON-Protokoll Preisbasis und
+Abbruchregeln dokumentieren, keine Schlüssel. Zwei getrennte Freigaben:
+zunächst **20 Pilotläufe**, nach manueller Untersuchung der Fehlfreigaben
+ggf. **180 neue Läufe**. Pilot nicht mitzählen. Vorab Zielwerte vereinbaren:
+End-to-End mindestens 75 %, fachliche Akzeptanz mindestens 85 %, ungeprüft
+unter 10 %, Fehlfreigaben unter 5 % der geprüften Freigaben. Nenner und
+Unsicherheit angeben. Bei Modellwechsel oder nicht vergleichbaren Paaren
+stoppen, bei unzureichenden Daten keine Profilentscheidung treffen.
 
 **Bisher liegen ausschließlich Kontrollen vor.** Das Modellbudget der Standard-CI beträgt 0 USD. Vor jedem kostenpflichtigen Vergleich ein separates Operator-GO mit Gesamtlimit einholen und dieses Limit beim Anbieter absichern. Bei unbekannten Kosten oder erreichtem Limit stoppen. Die folgenden Werkzeuge starten weder die Pipeline noch einen Anbieteraufruf. Ein lokales Protokoll erzwingt keine Kostengrenze beim Anbieter.
 
@@ -116,12 +170,15 @@ nicht Teil der 20 bzw. 180 geplanten Vergleichsläufe.
 
    Der Vergleich prüft vor der Ausführung die Aufgaben-Hashes, Paare, Wiederholungen und Budgets. Mit `--protocol` prüft er zusätzlich den vollständigen Umfang, Task-IDs, Reihenfolge und Übereinstimmung mit dem geplanten Budget. Ohne Protokoll sind Teilserien mit denselben Aufgaben und Wiederholungen je Profil möglich. Angaben zu Commit, Modellen, tatsächlich eingesetzten Rollen, Laufstatus und Kosten stammen vom Operator. Der Bericht weist bei hinterlegtem Protokoll bekannte Kosten und `cost_status` als `unknown`, `exhausted` oder `below_limit` aus.
 
-6. Nach dem Pilot Vollständigkeit, Kosten, Prüfbarkeit und Vergleichbarkeit prüfen. Erst bei gedecktem Budget und belastbaren Paaren mit `prepare --full --protocol "$series/settings.json" "$series/full"` die 180 Läufe für 30 Aufgaben, zwei Profile und drei Wiederholungen vorbereiten. Die Vollserie erhält eigene Task-IDs. Pilotdaten werden nicht automatisch angerechnet. Eine Anrechnung setzt identische Eingaben und Konfiguration sowie eine dokumentierte Zuordnung ohne Doppelzählung voraus. Bei unzureichender Datenlage bleibt die Profilentscheidung offen.
+6. Nach dem Pilot Vollständigkeit, Kosten, Prüfbarkeit und Vergleichbarkeit prüfen. Erst bei gedecktem Budget und belastbaren Paaren mit `prepare --full --protocol "$series/settings.json" "$series/full"` die 180 Läufe für 30 Aufgaben, zwei Profile und drei Wiederholungen vorbereiten. Die Vollserie erhält eigene Task-IDs. Die Pilotdaten bleiben separat und zählen nicht zur Vollserie. Bei unzureichender Datenlage bleibt die Profilentscheidung offen.
 
 ## Bericht lesen
 
-`profile_totals` gruppiert nach Profil, `profiles` zusätzlich nach erwarteter Strategie, `by_case` nach Aufgabe. Jede Gruppe weist Laufzeit, Minimum, Maximum und Populationsstandardabweichungen für Laufzeit und fachliche Abnahme aus. Quoten haben die Form `[Zähler, Nenner]`. Bei Nenner null ist die Quote undefiniert.
+**Berichtsschema v4:** `total` umfasst alle gestarteten Läufe,
+`strategy_totals` gruppiert nach erwarteter Strategie, `profile_totals` gruppiert nach Profil, `profiles` zusätzlich nach erwarteter Strategie, `by_case` nach Aufgabe. Jede Gruppe weist Laufzeit, Minimum, Maximum und Populationsstandardabweichungen für Laufzeit und fachliche Abnahme aus. Quoten haben die Form `[Zähler, Nenner]`. Bei Nenner null ist die Quote undefiniert.
 
+- **`end_to_end`** zählt nur erfolgreich gelieferte und fachlich akzeptierte Stände unter allen gestarteten Läufen. `end_to_end_without_repair` verlangt zusätzlich null Reparaturen. `checkability` zählt prüfbare Stände unter allen Starts. Neun Timeouts ohne Snapshot und eine erfolgreiche, sofort akzeptierte Lieferung ergeben `end_to_end: [1,10]` (10 %), `end_to_end_without_repair: [1,10]` (10 %), `checkability: [1,10]` (10 %) und `acceptance: [1,1]` (100 %). `[0,0]` ist keine Prozentangabe. Fehlende geplante Starts führen mit `protocol.json` zum Abbruch, nicht zu künstlichen Beobachtungen. Doppelte `task_id` sind auch zwischen Profilen ungültig.
+- `seconds_per_delivery` und `cost_per_delivery_usd` rechnen den Aufwand aller Starts auf die Zahl der erfolgreichen fachlichen Lieferungen um. Ohne Lieferung sind beide `null`, bei fehlenden Kosten bleibt der Kostenwert `null`.
 - `first_pass` zählt Erfolge ohne Reparatur, `final_pass` alle Erfolge. `rework` erfasst Läufe mit Reparaturen und `repair_count` die Zahl der Reparaturrunden. `classification_errors` zählt falsche und fehlende Klassifikationen.
 - `acceptance` bezieht sich auf fachlich geprüfte Stände. `failed_criteria` nennt pro Lauf die verletzten Kriterien und pro Gruppe die Zahl der Verstöße je Kriterium. Bei fehlendem Stand, Timeout oder fehlendem Prüfergebnis ist die Liste `null`. `unchecked_reason` nennt die Ursache und `unchecked` zählt die betroffenen Läufe.
 - `false_approvals` teilt fachlich gescheiterte Freigaben durch alle fachlich geprüften Freigaben. `unchecked_approvals` zählt ungeprüfte Freigaben separat.

@@ -130,11 +130,11 @@ class EventIndex:
             deliver_policy=DeliverPolicy.BY_START_SEQUENCE,
             config=ConsumerConfig(opt_start_seq=self._cursor + 1),
         )
+        generation = self._generation
         deadline = time.monotonic() + 5
         try:
             while True:
                 if time.monotonic() >= deadline:
-                    generation = self._generation
                     await self.synchronize(js)
                     if generation != self._generation:
                         raise IncompleteReplay("FACTORY recreated, resubscribe")
@@ -149,6 +149,8 @@ class EventIndex:
                 if seq > self._cursor + 1:
                     await self.synchronize(js)
                 async with self._lock:
+                    if generation != self._generation or seq > self._cursor + 1:
+                        raise IncompleteReplay("FACTORY generation or sequence gap, resubscribe")
                     if seq <= self._cursor:
                         continue
                     try:

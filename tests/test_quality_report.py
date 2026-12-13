@@ -56,10 +56,10 @@ def test_unpaired_or_inconsistent_rows_are_refused(change):
 def test_pilot_materialization_separates_inputs_and_answers(tmp_path):
     root = tmp_path / "pilot"
     prepare(root, CASES[:10])
-    assert (root / "search-v3" / "repo" / "solution.py").read_text() == CASES[0].baseline[
+    assert (root / "search-v4" / "repo" / "solution.py").read_text() == CASES[0].baseline[
         "solution.py"
     ]
-    assert set(p.name for p in (root / "search-v3").iterdir()) == {"ticket.md", "repo"}
+    assert set(p.name for p in (root / "search-v4").iterdir()) == {"ticket.md", "repo"}
     manifest = json.loads((root / "manifest.json").read_text())
     assert len(manifest) == 10
     assert manifest[0]["input_sha256"] == control(CASES[0], True)["input_sha256"]
@@ -96,7 +96,7 @@ def test_version_and_distinct_failed_criteria_for_all_runs(tmp_path):
     row = control(case, True)
     row["files"] = {"solution.py": "def search(items, query):\n    return []\n"}
     report = compare([row])
-    assert manifest[0]["quality_version"] == report["quality_version"] == 3
+    assert manifest[0]["quality_version"] == report["quality_version"] == 4
     assert report["runs"][0]["failed_criteria"] == list(case.criteria[:2] + case.criteria[3:5])
     assert report["profiles"]["positive"]["implement"]["failed_criteria"][case.criteria[0]] == 1
     with pytest.raises(ValueError, match="unknown case"):
@@ -141,7 +141,7 @@ def test_prepare_optional_offline_protocol(tmp_path, full, count):
     root = tmp_path / "inputs"
     main(["prepare", str(root), "--protocol", str(settings), *(["--full"] if full else [])])
     protocol = json.loads((root / "protocol.json").read_text())
-    assert protocol["quality_version"] == 3 and protocol["strategy_version"] == 3
+    assert protocol["quality_version"] == 4 and protocol["strategy_version"] == 3
     assert protocol["commit"] == "a" * 40
     assert protocol["settings"] == {
         "strategy": "auto",
@@ -228,3 +228,54 @@ def test_cost_and_duration_include_unsuccessful_attempts():
     assert no_pass["cost_per_accepted_usd"] is no_pass["seconds_per_accepted"] is None
     unknown = compare([good | {"cost_usd": None}])["profile_totals"]["positive"]
     assert unknown["cost_per_accepted_usd"] is None
+
+
+def test_one_delivery_and_nine_timeouts():
+    good = control(CASES[0], True)
+    rows = [good] + [
+        good
+        | dict(
+            repeat=i,
+            successful=False,
+            approved=False,
+            failure="timeout",
+            files=None,
+            cost_usd=None,
+        )
+        for i in range(2, 11)
+    ]
+    report = compare(rows)
+    for stats in (
+        report["total"],
+        report["strategy_totals"]["implement"],
+        report["profile_totals"]["positive"],
+        report["profiles"]["positive"]["implement"],
+    ):
+        assert stats["end_to_end"] == stats["checkability"] == [1, 10]
+        assert stats["end_to_end_without_repair"] == [1, 10]
+        assert stats["acceptance"] == [1, 1]
+        assert stats["cost_per_delivery_usd"] is None
+    assert compare(rows[1:])["total"]["acceptance"] == [0, 0]
+    good.update(repairs=1, budget={"turns": 5, "repairs": 1, "timeout": 10})
+    assert compare([good])["total"]["end_to_end_without_repair"] == [0, 1]
+    good.update(successful=False, approved=False)
+    stats = compare([good])["total"]
+    assert stats["acceptance"] == [1, 1] and stats["end_to_end"] == [0, 1]
+    assert stats["seconds_per_delivery"] is None
+
+
+def test_duplicate_task_id_even_across_profiles():
+    with pytest.raises(ValueError, match="task_id"):
+        compare([control(CASES[0], ok) | {"task_id": "same"} for ok in (True, False)])
+
+
+def test_report_identifies_reproducible_strip_counterexample():
+    row = control(CASES[0], True)
+    source = row["files"]["solution.py"]
+    row["files"]["solution.py"] = source.replace("s.casefold()", "s.strip().casefold()")
+    output = json.loads(json.dumps(compare([row])))
+    assert output["runs"][0]["counterexamples"][CASES[0].criteria[0]] == [
+        [" a", "a"],
+        " ",
+    ]
+    assert output["total"]["end_to_end"] == [0, 1]

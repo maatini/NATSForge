@@ -14,7 +14,7 @@ def test_versioned_pilot_and_full_catalog_are_balanced():
     for batch, count in ((CASES[:10], 2), (CASES, 6)):
         assert Counter(c.strategy for c in batch) == dict.fromkeys(strategies, count)
     for case in CASES:
-        assert case.id.endswith("-v3")
+        assert case.id.endswith("-v4")
         assert case.ticket and case.baseline and case.criteria
 
 
@@ -30,7 +30,7 @@ def test_controls_distinguish_accepted_and_defective_results(case):
 
 def test_search_rejects_case_sensitive_result_even_with_passing_agent_test():
     case = CASES[0]
-    assert case.id == "search-v3"
+    assert case.id == "search-v4"
     files = {
         "solution.py": "def search(items, query):\n    return [s for s in items if query in s]\n",
         "tests/test_solution.py": (
@@ -289,3 +289,19 @@ def test_implementation_must_pass_submitted_tests(pytest_style):
     assert assess(case, files) == ()
     files["solution.py"] = files["solution.py"].replace("query.casefold()", match)
     assert case.criteria[3] in assess(case, files)
+
+
+@pytest.mark.parametrize("submitted", [False, True])
+def test_reject_item_strip_even_without_submitted_regression(submitted):
+    case = CASES[0]
+    files = reference(case, True)
+    files["solution.py"] = files["solution.py"].replace(
+        "s.casefold()", "s.strip().casefold()"
+    )
+    if submitted:
+        files["tests/test_solution.py"] += (
+            "        self.assertEqual(search([' a', 'a'], ' '), [' a'])\n"
+        )
+    failed = assess(case, files)
+    assert case.criteria[0] in failed
+    assert (case.criteria[3] in failed) == submitted

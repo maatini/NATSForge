@@ -81,3 +81,21 @@ def decide_outcome(
     pending = completed and review == "needs_human" and not human_approved
     allowed = completed and (review == "passed" or (review == "needs_human" and human_approved))
     return Outcome(success=allowed and apply_error is None, merge_allowed=allowed, pending=pending)
+
+
+def acceptance_review(criteria: list[dict], results: Any, verdict: str) -> str:
+    """A semantic assessment may downgrade a verdict, never promote it."""
+    if verdict not in ("passed", "needs_human"):
+        return "rejected" if verdict == "rejected" else "unavailable"
+    if (
+        not isinstance(results, dict)
+        or set(results) != {c["id"] for c in criteria}
+        or any(
+            v not in ("VERIFIED", "FAILED", "NOT_VERIFIED") for v in results.values()
+        )
+    ):
+        return "unavailable"
+    required = {results[c["id"]] for c in criteria if c["required"]}
+    if not required or "FAILED" in required:
+        return "rejected"
+    return "needs_human" if "NOT_VERIFIED" in required else verdict

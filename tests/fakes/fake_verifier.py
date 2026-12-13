@@ -22,6 +22,7 @@ if str(ROOT) not in sys.path:
 
 from agents.verifier import parse_args
 from events.schema import AGENT_VERIFIER, SUBJECTS, make_event
+from orchestrator.acceptance import mechanical_checks
 from orchestrator.changeset import changeset_hash, lock_intact, snapshot_changes
 from orchestrator.nats_client import connect_js, publish_event, replay_task_events
 from orchestrator.outputs import write_output
@@ -117,6 +118,7 @@ async def run(args: argparse.Namespace) -> int:
                 AGENT_VERIFIER,
                 SUBJECTS["factory.gate.passed"],
                 {
+                    **({"acceptance": mechanical_checks(worktree, snapshot_changes(worktree), args.acceptance)} if args.acceptance else {}),
                     "reason": "tests passed; events and diff present",
                     "testCommand": command,
                     "exitCode": result.exit_code,

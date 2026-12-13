@@ -228,6 +228,16 @@ async def test_review_and_seal_binding(pipeline, review):
                 },
             }
         )
+    from orchestrator.acceptance import contract_for, contract_hash
+
+    p.state.order = {'acceptanceVersion': 1}
+    contract = p.state.acceptance = contract_for(p.ticket.read_bytes(), 'implement')
+    proof = dict(contractHash=contract_hash(contract), results={})
+    p.js[1]['payload']['acceptance'] = proof
+    if review != 'missing':
+        p.js[2]['payload']['acceptance'] = proof | {'results': {'line-1': 'VERIFIED'}}
+    if review == 'needs_human':
+        stages_review._run_process.return_value = (1, '', False)
     assert await p._review()
     assert await p._seal_apply()
     await p._publish_completed()
@@ -399,3 +409,34 @@ async def test_later_gate_rejection_prevents_new_seal(pipeline):
     ])
     assert not await p._seal_apply()
     assert not p.paths.receipt.exists()
+
+
+@pytest.mark.parametrize("stale", [None, "hash", "attempt", "result", "timeout"])
+async def test_attempt_must_prove_current_change(pipeline, stale):
+    from agents.verifier import parse_args
+    from orchestrator.acceptance import contract_for, contract_hash
+
+    p = pipeline
+    p.state.acceptance = contract = contract_for(b"Implement add", "implement")
+    digest = changeset_hash(())
+    proof = dict(contractHash=contract_hash(contract), results={})
+    if stale == "result":
+        proof["results"]["unknown"] = "VERIFIED"
+    if stale == "timeout":
+        stages_build._run_process.return_value = (1, "", True)
+    p.js.append(
+        {
+            "type": "factory.gate.passed",
+            "payload": dict(
+                acceptance=proof, changesetHash="other" if stale == "hash" else digest
+            ),
+        }
+    )
+    if stale == "attempt":
+        p.js.append({"type": "factory.repair.started"})
+    await p._verify_attempt(None, False)
+    assert p.state.gate == ("passed" if stale is None else "rejected")
+    cmd = stages_build._run_process.await_args.args[0]
+    parsed = parse_args(cmd[cmd.index("--task-id") :])
+    assert parsed.acceptance["contractHash"] == contract_hash(contract)
+    assert "Implement add" not in str(parsed.acceptance)

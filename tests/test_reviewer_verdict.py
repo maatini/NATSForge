@@ -336,3 +336,56 @@ def test_bounded_event_lines_truncates_more_than_max_lines():
     assert lines[MAX_EVENT_LINES // 2] == EVENT_TRUNCATION_MARKER
     assert '"i":0' in lines[0]
     assert f'"i":{MAX_EVENT_LINES + 24}' in lines[-1]
+
+
+async def test_contract_review_only_receives_confirmed_criteria_and_gate(
+    nats_url, tmp_path, monkeypatch
+):
+    import agents.reviewer as reviewer
+    from orchestrator.acceptance import contract_for, contract_hash
+
+    args = _args(tmp_path, nats_url)
+    contract = contract_for(b"Include status", "implement")
+    args.acceptance = dict(
+        criteria=contract["criteria"], contractHash=contract_hash(contract)
+    )
+    digest = changeset_hash(snapshot_changes(Path(args.worktree)))
+    nc, js = await connect_js(nats_url)
+    try:
+        for name, payload in [
+            ("factory.agent.started", {"text": "builder conversation"}),
+            (
+                "factory.gate.passed",
+                {
+                    "changesetHash": digest,
+                    "acceptance": dict(
+                        contractHash=contract_hash(contract), results={}
+                    ),
+                },
+            ),
+        ]:
+            await publish_event(
+                js, make_event(args.task_id, AGENT_ORCHESTRATOR, name, payload)
+            )
+
+        async def live(js, task, worktree, diff, events, *rest, **kwargs):
+            assert kwargs["acceptance"] == args.acceptance
+            assert [e["type"] for e in events] == ["factory.gate.passed"]
+            assert "builder conversation" not in str(kwargs)
+            return dict(
+                reason="missing",
+                verdict="passed",
+                changesetHash=digest,
+                results={"line-1": "NOT_VERIFIED"},
+            ), ""
+
+        monkeypatch.setattr(reviewer, "role_has_key", lambda _: True)
+        monkeypatch.setattr(reviewer, "_ask_review", live)
+        assert await run_reviewer(args) == 1
+        events = await replay_task_events(js, args.task_id)
+        assert events[-1]["type"] == "factory.review.needs_human", events[-1]["payload"]
+        assert events[-1]["payload"]["acceptance"]["results"] == {
+            "line-1": "NOT_VERIFIED"
+        }
+    finally:
+        await nc.close()

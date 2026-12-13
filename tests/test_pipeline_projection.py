@@ -146,7 +146,7 @@ async def test_cleanup_keeps_deliveries_and_decisions(nats_url, tmp_path, monkey
     from tests.test_monitor_human import _capture_publish
 
     repo = _copy_target(tmp_path)
-    monkeypatch.setenv("FAKE_REVIEW", "needs_human")
+    monkeypatch.setenv("FAKE_RESULTS", '{"line-1":"NOT_VERIFIED"}')
     monkeypatch.setenv("FAKE_TRIAGE_WORK_INTENT", strategy)
     if strategy == "research-only":
         monkeypatch.setenv("FAKE_TRIAGE_NEEDS_RESEARCH", "1")
@@ -226,3 +226,161 @@ async def test_docs_unclear_restriction_stops_at_triage(nats_url, tmp_path):
                         ticket=ticket, strategy='docs')
     assert result.triage_outcome == 'needs_human' and result.worktree.exists()
     assert result.triage_reason_code == 'ambiguous_ticket'
+
+
+@pytest.mark.parametrize("complete", [False, True])
+async def test_two_required_results(nats_url, tmp_path, complete):
+    import json
+
+    ticket = tmp_path / "request.md"
+    criteria = [
+        dict(
+            id="sum",
+            statement="Implement add",
+            required=True,
+            proof="contains",
+            path="utils.py",
+            literal="def add(",
+        ),
+        dict(
+            id="result",
+            statement="Return a + b" if complete else "Add subtract too",
+            required=True,
+            proof="contains",
+            path="utils.py",
+            literal="return a + b" if complete else "def subtract(",
+        ),
+    ]
+    ticket.write_text(
+        "Implement the following:\n```acceptance-v1\n"
+        + json.dumps({"criteria": criteria})
+        + "\n```\n"
+    )
+    result = await _run(
+        nats_url,
+        tmp_path,
+        "two",
+        repo=_copy_target(tmp_path),
+        ticket=ticket,
+        verifier="agents.verifier",
+        strategy="implement",
+        cleanup=False,
+        max_repairs=0,
+    )
+    assert result.merge_allowed is complete, result.reason
+    assert (tmp_path / "wt/_meta/two/receipt.json").exists() is complete
+    if not complete:
+        assert "result" in result.reason
+
+
+@pytest.mark.parametrize("strategy", ["docs", "auto"])
+@pytest.mark.parametrize(
+    "request_text,paths,allowed",
+    [
+        (
+            "Überarbeite die Markdown-Dateien in docs/ und lasse den Rest unverändert.",
+            "README.md",
+            False,
+        ),
+        (
+            "Überarbeite die Markdown-Dateien in docs/ und lasse den Rest unverändert.",
+            "docs/setup.md docs/guide.md",
+            True,
+        ),
+        ("Ergänze in README.md einen Link auf docs/setup.md.", "README.md", True),
+        (
+            "Ergänze in README.md einen Link auf docs/setup.md.",
+            "README.md docs/setup.md",
+            False,
+        ),
+        ("Ändere docs/a.md und docs/b.md.", "docs/a.md", False),
+        ("Ändere docs/a.md und docs/b.md.", "docs/a.md docs/b.md", True),
+    ],
+)
+async def test_real_gate_paths(
+    nats_url, tmp_path, monkeypatch, strategy, request_text, paths, allowed
+):
+    repo = _copy_target(tmp_path)
+    (repo / "tests/test_old.py").write_text("def test_old(): pass\n")
+    ticket = tmp_path / "docs.md"
+    ticket.write_text(request_text)
+    monkeypatch.setenv(
+        "FAKE_TRIAGE_WORK_INTENT", "docs" if strategy == "auto" else "implement"
+    )
+    monkeypatch.setenv("FAKE_DOCS_PATHS", paths)
+    result = await _run(
+        nats_url,
+        tmp_path,
+        "matrix",
+        repo=repo,
+        cleanup=False,
+        ticket=ticket,
+        verifier="agents.verifier",
+        strategy=strategy,
+        max_repairs=0,
+    )
+    assert result.gate == ("passed" if allowed else "rejected"), result.reason
+    assert result.merge_allowed is allowed
+    assert (tmp_path / "wt/_meta/matrix/receipt.json").exists() is allowed
+
+
+@pytest.mark.parametrize(
+    "status,review",
+    [("NOT_VERIFIED", "needs_human"), ("FAILED", "rejected"), (None, "unavailable")],
+)
+async def test_unproven_requirement_blocks_automatic_apply(
+    nats_url, tmp_path, monkeypatch, status, review
+):
+    import json
+
+    ticket = tmp_path / "requirements.md"
+    ticket.write_text("Implement add\nProvide tests")
+    if status:
+        monkeypatch.setenv("FAKE_RESULTS", json.dumps({"line-2": status}))
+    else:
+        monkeypatch.setenv("FAKE_NO_CRITERIA", "1")
+    result = await _run(
+        nats_url,
+        tmp_path,
+        "incomplete",
+        repo=_copy_target(tmp_path),
+        ticket=ticket,
+        apply=True,
+        cleanup=False,
+    )
+    assert result.review == review, result.reason
+    assert not result.merge_allowed and not result.applied
+    assert (tmp_path / "wt/_meta/incomplete/receipt.json").exists() == (
+        status == "NOT_VERIFIED"
+    )
+
+
+@pytest.mark.parametrize("bad", ["code", "delete", "rename", "symlink"])
+@pytest.mark.parametrize("strategy", ["docs", "auto"])
+async def test_real_gate_rejects_non_docs_delta(
+    nats_url, tmp_path, monkeypatch, bad, strategy
+):
+    repo = _copy_target(tmp_path)
+    (repo / "legacy.py").write_text("legacy=True\n")
+    (repo / "tests/test_old.py").write_text("def test_old(): pass\n")
+    ticket = tmp_path / "request.md"
+    ticket.write_text("Update the documentation.")
+    monkeypatch.setenv("FAKE_TRIAGE_WORK_INTENT", "docs")
+    monkeypatch.setenv("FAKE_DOCS_DELTA", bad)
+    result = await _run(
+        nats_url,
+        tmp_path,
+        "delta",
+        repo=repo,
+        cleanup=False,
+        ticket=ticket,
+        verifier="agents.verifier",
+        strategy=strategy,
+        max_repairs=0,
+    )
+    assert result.gate == "rejected" and not result.merge_allowed
+    assert not (tmp_path / "wt/_meta/delta/receipt.json").exists()
+    events = await _events(nats_url, "delta")
+    gate = next(e["payload"] for e in events if e["type"] == "factory.gate.rejected")
+    assert gate["exitCode"] == 0
+    assert "scope" in gate["reason"] or "symlink" in gate["reason"]

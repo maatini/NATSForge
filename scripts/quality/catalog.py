@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-QUALITY_VERSION = 3
+QUALITY_VERSION = 4
 
 
 @dataclass(frozen=True)

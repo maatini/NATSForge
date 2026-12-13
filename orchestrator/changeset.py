@@ -196,38 +196,135 @@ def snapshot_changes(worktree: Path) -> tuple[FileEntry, ...]:
     return tuple(collected)
 
 
-def _documentation_path(path: str) -> bool:
-    parts = path.split("/")
-    return path == "README.md" or (
-        parts[0] == "docs" and path.endswith(".md") and "\\" not in path
-        and all(part not in ("", ".", "..") for part in parts)
+PathContract = dict[str, list[str]]
+_PATH_KEYS = (
+    "allowed_paths",
+    "allowed_directories",
+    "required_changes",
+    "referenced_paths",
+)
+
+
+def valid_path(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and bool(re.fullmatch(r"[\w./-]+", value))
+        and all(part not in ("", ".", "..", ".git") for part in value.split("/"))
     )
 
 
-def documentation_scope(ticket: str) -> str:
-    """Narrow the docs policy for a literal Markdown path or README request.
+def _documentation_path(path: str) -> bool:
+    return path == "README.md" or (
+        valid_path(path) and path.startswith("docs/") and path.endswith(".md")
+    )
 
-    '*' denotes the default documentation set, '' requires clarification.
-    Never treat a free-text filename as permission to leave that set.
-    """
-    names = re.findall(r"(?<![\w/.-])(?:[\w./-]+\.md|README)\b", ticket, re.I)
-    paths = {"README.md" if n.lower() in ("readme", "readme.md") else n for n in names}
-    if len(paths) == 1:
-        path = paths.pop()
-        return path if _documentation_path(path) else ""
-    if paths or re.search(r"\b(only|exclusively|nur|ausschließlich|ausschliesslich)\b", ticket, re.I):
+
+def path_allowed(scope: PathContract, path: str, strategy: str) -> bool:
+    return (
+        valid_path(path)
+        and (strategy != "docs" or _documentation_path(path))
+        and path not in scope["referenced_paths"]
+        and (
+            path in scope["allowed_paths"]
+            or any(path.startswith(d + "/") for d in scope["allowed_directories"])
+        )
+    )
+
+
+def valid_scope(scope: PathContract | None, strategy: str) -> bool:
+    if not isinstance(scope, dict) or set(scope) != set(_PATH_KEYS):
+        return False
+    if not all(
+        isinstance(paths, list)
+        and all(valid_path(p) for p in paths)
+        and len(paths) == len(set(paths))
+        for paths in scope.values()
+    ):
+        return False
+    files, dirs = scope["allowed_paths"], scope["allowed_directories"]
+    if strategy == "docs" and (
+        not all(map(_documentation_path, files))
+        or any(d != "docs" and not d.startswith("docs/") for d in dirs)
+    ):
+        return False
+    return bool(files or dirs) and all(
+        path_allowed(scope, p, strategy) for p in files + scope["required_changes"]
+    )
+
+
+def documentation_scope(ticket: str) -> PathContract | None:
+    """Recognize a small positive grammar. Never infer all docs from missing filenames."""
+    text = ticket.replace("`", "").strip().rstrip(".!")
+    # A standalone exclusive target may precede the actual content requirements.
+    if head := re.fullmatch(r"(update [\w./-]+\.md only)\.\s+(.+)", text, re.I | re.S):
+        if re.search(r"\.md\b|docs/|\b(?:change|update|delete|edit|rename)\b", head[2], re.I):
+            return None
+        text = head[1]
+    paths: list[str] = []
+    dirs: list[str] = []
+    refs: list[str] = []
+    required: list[str] = []
+    if re.fullmatch(
+        r"(?:update|revise|überarbeite|aktualisiere) (?:the |die )?(?:documentation|dokumentation|docs)",
+        text,
+        re.I,
+    ):
+        paths, dirs = ["README.md"], ["docs"]
+    elif match := re.fullmatch(
+        r"(?:update|revise|edit|überarbeite|aktualisiere|ändere) (?:only |nur )?(?:the |die )?"
+        r"(?:markdown(?:-dateien| files) (?:in |under ))?(docs(?:/[\w.-]+)*)/"
+        r"(?: only| und lasse den rest unverändert)?",
+        text,
+        re.I,
+    ):
+        dirs = [match[1]]
+    else:
+        name = r"(?:[\w./-]+\.md|README)"
+        sequence = rf"{name}(?:\s*(?:,| and | und )\s*{name})*"
+        verb = r"(?:update|revise|edit|change|überarbeite|aktualisiere|ändere|ergänze)"
+        if link := re.fullmatch(
+            rf"(?:ergänze in|füge in|add in|update) ({name}) (?:einen |a |with a )?(?:link|verweis) (?:auf|to) ({name})(?: hinzu)?",
+            text,
+            re.I,
+        ):
+            paths, refs = [link[1]], [link[2]]
+        elif re.fullmatch(
+            rf"(?:{verb} (?:only |nur )?(?:the |die )?{sequence}(?: only)?|(?:ausschließlich|nur) (?:die )?{sequence} ändern)",
+            text,
+            re.I,
+        ):
+            paths = re.findall(name, text, re.I)
+        else:
+            return None
+        paths = [
+            "README.md" if p.lower() in ("readme", "readme.md") else p for p in paths
+        ]
+        required = paths.copy()
+    scope = dict(
+        allowed_paths=paths,
+        allowed_directories=dirs,
+        required_changes=required,
+        referenced_paths=refs,
+    )
+    return scope if valid_scope(scope, "docs") else None
+
+
+def path_violation(
+    entries: Sequence[FileEntry], strategy: str, scope: PathContract | None
+) -> str:
+    if scope is None and strategy in ("implement", "refactor"):
         return ""
-    return "*"
-
-
-def documentation_violation(entries: Sequence[FileEntry], scope: str | None) -> str:
-    if not scope or (scope != "*" and not _documentation_path(scope)):
-        return "missing or invalid documentation scope"
-    for entry in entries:
-        if (entry.action not in ("write", "delete") or not _documentation_path(entry.path)
-                or (scope != "*" and entry.path != scope)):
-            return f"outside documentation scope: {entry.path}"
-    return ""
+    if not scope or not valid_scope(scope, strategy):
+        return "missing or invalid path scope"
+    for item in entries:
+        if item.action not in ("write", "delete") or not path_allowed(
+            scope, item.path, strategy
+        ):
+            label = "documentation" if strategy == "docs" else "ticket"
+            return f"outside {label} scope: {item.path}"
+    writes = {entry.path for entry in entries if entry.action == "write"}
+    missing = set(scope["required_changes"]) - writes
+    return f"missing required change: {min(missing)}" if missing else ""
 
 
 def changeset_hash(entries: Sequence[FileEntry]) -> str:
@@ -292,9 +389,7 @@ def lock_after_tester(
     mutable = frozenset(mutable_existing)
     if any(Path(root).as_posix() == "." for root in roots):
         lock = {
-            item.path: item.digest
-            for item in tester_entries
-            if item.action != "delete"
+            item.path: item.digest for item in tester_entries if item.action != "delete"
         }
     else:
         lock = freeze_paths(worktree, roots)
@@ -308,7 +403,7 @@ def lock_after_tester(
 
 def lock_intact(worktree: Path, lock: dict[str, str]) -> str | None:
     """Return the first lock path whose content no longer matches."""
-    current = freeze_paths(worktree, ("." ,))
+    current = freeze_paths(worktree, (".",))
     for path in sorted(lock):
         if current.get(path) != lock[path]:
             return path

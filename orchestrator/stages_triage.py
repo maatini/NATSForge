@@ -9,6 +9,7 @@ import sys
 from typing import Any
 
 from events.schema import AGENT_ORCHESTRATOR, SUBJECTS, make_event
+from orchestrator.acceptance import contract_for
 from orchestrator.checkpoint import model_settings, resolve_roles
 from orchestrator.classification import (
     EFFORT_FLOOR,
@@ -181,8 +182,11 @@ class TriageStageMixin(PipelineContextBase):
         )
         escalation = escalation_reason_code(cls)
         effective = self.strategy_hint if explicit_hint else workflow
-        if effective == "docs" and self.state.order and not self.state.order.get("docsScope"):
-            escalation = escalation or "ambiguous_ticket"
+        if self.state.order and not escalation:
+            try:
+                self.state.acceptance = contract_for(self.ticket_bytes or b"", effective)
+            except (ValueError, RecursionError):
+                escalation = "ambiguous_ticket"
         if escalation:
             self.state.triage_outcome = "needs_human"
             self.state.triage_reason_code = escalation

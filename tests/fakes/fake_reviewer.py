@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import os
 import sys
 from pathlib import Path
@@ -28,6 +29,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--nats-url", required=True)
     parser.add_argument("--max-turns", type=int, default=20)
     parser.add_argument("--output-dir", default=None)
+    parser.add_argument("--acceptance", type=json.loads)
     parser.add_argument("--architecture", default=None)
     parser.add_argument("--effort", default=None)
     return parser.parse_args(argv)
@@ -49,6 +51,11 @@ async def run(args: argparse.Namespace) -> int:
         )
         live_hash = changeset_hash(snapshot_changes(Path(args.worktree).resolve()))
         forced = os.environ.get("FAKE_REVIEW", "").lower()
+        extra = {}
+        if args.acceptance and not os.getenv('FAKE_NO_CRITERIA'):
+            statuses = {c['id']: 'VERIFIED' for c in args.acceptance['criteria']}
+            statuses.update(json.loads(os.getenv('FAKE_RESULTS','{}')))
+            extra['acceptance'] = dict(contractHash=args.acceptance['contractHash'], results=statuses)
         if args.output_dir:
             text = f"fake reviewer transcript\nverdict: {forced or 'pass'}\n"
             artifact = write_output(Path(args.output_dir), "reviewer", "review", text)
@@ -79,7 +86,7 @@ async def run(args: argparse.Namespace) -> int:
                     task_id,
                     AGENT_REVIEWER,
                     SUBJECTS["factory.review.needs_human"],
-                    {"reason": "FAKE_REVIEW=needs_human", "changesetHash": live_hash, "requiresDecision": True},
+                    {**extra, "reason": "FAKE_REVIEW=needs_human", "changesetHash": live_hash, "requiresDecision": True},
                 ),
             )
             return 1
@@ -100,7 +107,7 @@ async def run(args: argparse.Namespace) -> int:
                 task_id,
                 AGENT_REVIEWER,
                 SUBJECTS["factory.review.passed"],
-                {"reason": "fake reviewer pass", "changesetHash": live_hash},
+                {**extra, "reason": "fake reviewer pass", "changesetHash": live_hash},
             ),
         )
         return 0

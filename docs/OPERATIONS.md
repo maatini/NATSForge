@@ -286,3 +286,50 @@ Stream beibehalten, bis eine getrennt geplante Rücknahme möglich ist.
 Die Migration verkleinert keine endlichen Limits. Weder das Zurücksetzen
 der Umgebung noch eine spätere Erweiterung stellt verdrängte Evidenz
 wieder her.
+
+## Auftragsbindung und Recovery-Protokoll (Entwurf, kein Betriebs-GO)
+
+Ab `order.version = 2` vor dem Einreichen das [Abnahmeformat](superpowers/specs/2026-12-13-acceptance-v1.md)
+prüfen. Die Versionsnummer der Stufen bleibt separat `v1`. Unklare Vorgaben
+führen vor dem Build zu `ambiguous_ticket`; neues, eindeutiges Ticket und neue
+Task-ID statt den Checkpoint zu ändern. Keine Migration von `docsScope`.
+`FAILED` bei Pflichtkriterien blockiert. Bei `NOT_VERIFIED` nur nach fachlicher
+Prüfung über die zum Review und Changeset gehörige Entscheidung fortfahren.
+Ein fehlender Gate-Nachweis oder ein fehlgeschlagener Test ist nicht überstimmbar.
+
+### Offline-Befund P2.3 (Linux aarch64, Python 3.11.18)
+
+Die schnelle Suite prüft unter anderem abgebrochenen Indexersatz, Lücken beim
+Nachlauf, Streamwechsel, festgehaltene Detailansichten und fehlenden Ursprung.
+Der Worker wird mit simulierten Prozessen auf verlorene Bestätigungen,
+Startfehler, Timeout vor `task.created`, Prozessende, Shutdown und erneute
+Zustellung geprüft. Ein ungelöster Sequenzsprung im Live-Abo verlangt nun ein
+neues Abo statt den Cursor vorzusetzen. Gemessene Zeilenabdeckung der schnellen
+Suite: Index 89,1 %, Worker 86,7 %, insgesamt 90,06 %. Die automatischen
+Mindestwerte beider Module liegen bei 85 %. Einzeltests belegen keine
+Dauerbetriebsfestigkeit.
+
+### Dauerlauf: erst nach der Zielgeräte-Matrix
+
+Kein Dauerlauf in dieser Umgebung. Nach erfolgreicher Mac-Studio-Messung und
+Abnahme der Index- und Worker-Tests mindestens 72 Stunden mit einem schreibenden
+Operator, isoliertem JetStream, Testagenten und temporären Repos. Ausschließlich
+injizierte Monitor-App; keine Host-UI. Pro Tag 60 Tasks (einer alle 24 Minuten),
+kleine, typische, große und gemischte Nutzlasten abwechseln. Jeden zehnten
+Auftrag mit offener Entscheidung belassen. Je Tag einen Fehlerblock einplanen:
+
+1. Verbindung trennen, Nachlauf prüfen, Worker nach persistiertem Start vor
+   Empfangsbestätigung neu starten. Kein zweiter Start desselben Auftrags.
+2. Apply unterbrechen, nach obigem Verfahren wiederherstellen, unmittelbar vor
+   Cleanup abbrechen; offene Entscheidungen und Journale erhalten.
+3. Evidence im isolierten Stream verdrängen. Nachlauf und vollständigen
+   Wiederaufbau für denselben Streamstand vergleichen. Keine automatische
+   Freigabe bei unvollständiger Historie.
+
+Vor und nach jeder Störung Zeitpunkt, Task-ID, Register, Checkpoint, Event-IDs,
+Dateihashes, Receipt, Zielzustand und Monitorstatus abgleichen. Stündlich und
+bei Fehlern RSS, Plattenverbrauch, Verzögerungen und manuelle Eingriffe notieren.
+Bei ungeklärtem Wachstum, verlorenem Zustand, doppelter Übernahme oder
+unerklärlichem Unterschied stoppen. Die Einzeltests in `test_checkpoint_process`,
+`test_apply`, `test_cleanup` und `test_stream_performance` ersetzen weder den
+kombinierten Dauerlauf noch den Nachweis von 30 Tagen Historie.

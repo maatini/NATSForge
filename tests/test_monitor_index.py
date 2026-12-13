@@ -200,3 +200,113 @@ async def test_prefetched_rebuild_rejects_gaps_and_keeps_old_projection(monkeypa
     assert index.known('old') and not index.known('new')
     sub.unsubscribe.assert_awaited_once()
     js.delete_consumer.assert_awaited_once()
+
+
+def _index_event(task, kind="task.created"):
+    return make_event(task, AGENT_ORCHESTRATOR, "factory." + kind, {})
+
+
+async def test_handoff_gap_reconcile_or_abort(monkeypatch):
+    import pytest
+
+    from events.schema import event_json
+    from orchestrator.stream_reader import IncompleteReplay
+
+    js = fake_stream(1)
+    rows = [_index_event("old")]
+
+    async def replay(js, *, start=1, window, **kwargs):
+        for seq in range(start, window[0] + 1):
+            yield seq, rows[seq - 1]
+
+    monkeypatch.setattr("monitor.index.snapshot_rows", replay)
+    index = EventIndex()
+    await index.rebuild(js)
+    rows.extend([_index_event("mid"), _index_event("new")])
+    js.stream_info.return_value.state.last_seq = (
+        js.stream_info.return_value.state.messages
+    ) = 3
+
+    def msg(seq, data):
+        return SimpleNamespace(
+            metadata=SimpleNamespace(sequence=SimpleNamespace(stream=seq)), data=data
+        )
+
+    sub = SimpleNamespace(
+        next_msg=AsyncMock(
+            side_effect=[
+                TimeoutError,
+                msg(2, event_json(rows[1])),
+                msg(3, event_json(rows[2])),
+                msg(5, b"invalid"),
+                asyncio.CancelledError,
+            ]
+        ),
+        unsubscribe=AsyncMock(),
+    )
+    js.subscribe = AsyncMock(return_value=sub)
+    with pytest.raises(IncompleteReplay):
+        await index.follow(js)
+    sub.unsubscribe.assert_awaited_once()
+    assert js.subscribe.await_args.kwargs["config"].opt_start_seq == 2
+    assert index._cursor == 3 and index.events("new") == [rows[2]]
+    assert index.events("mid") == [rows[1]]
+
+
+async def test_cancelled_replacement_keeps_old_generation_and_cursor(monkeypatch):
+    import pytest
+
+    js = fake_stream(1)
+    index = EventIndex()
+
+    async def replay(js, **kwargs):
+        yield 1, _index_event(js.stream_info.return_value.created)
+        if js.stream_info.return_value.created == "interrupted":
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr("monitor.index.snapshot_rows", replay)
+    await index.synchronize(js)
+    js.stream_info.return_value.created = "interrupted"
+    with pytest.raises(asyncio.CancelledError):
+        await index.synchronize(js)
+    assert index.known("test") and not index.known("interrupted")
+    assert index._generation == "test" and index._cursor == 1
+    js.stream_info.return_value.created = "fresh"
+    await index.synchronize(js)
+    assert index.known("fresh") and not index.known("test")
+
+
+async def test_pinned_details_and_missing_origin(monkeypatch):
+    import pytest
+
+    from orchestrator.stream_reader import IncompleteReplay
+
+    monkeypatch.setenv("FACTORY_MONITOR_EVENT_CACHE_TASKS", "1")
+    index = EventIndex()
+    js = fake_stream(2)
+    rows = [_index_event("view"), _index_event("view", "task.completed")]
+
+    async def replay(js, *args, start=1, **kwargs):
+        for seq in range(start, len(rows) + 1):
+            yield seq, rows[seq - 1]
+
+    monkeypatch.setattr("monitor.index.snapshot_rows", replay)
+    monkeypatch.setattr("monitor.cache.snapshot_rows", replay)
+    await index.rebuild(js)
+    state = js.stream_info.return_value.state
+    async with index.details("view"):
+        async with index.details("view"):
+            rows.extend([_index_event("cold"), _index_event("cold", "task.completed")])
+            state.messages = state.last_seq = 4
+            await index.refresh_for_action()
+        assert len(index.events("view")) == 2 and not index.events("cold")
+        async with index.details("cold"):
+            assert index.events("cold") == rows[2:]
+            assert index.health()["cached_tasks"] == 2
+    assert not index._pins and index.health()["cached_tasks"] == 1
+    state.first_seq, state.messages = 2, 3
+    await index.synchronize(js)
+    assert index.summary("view").incomplete and index.health()["incomplete"] == 1
+    index.nats_ok = False
+    with pytest.raises(IncompleteReplay):
+        await index.refresh_for_action()

@@ -115,7 +115,8 @@ def behaviors(request: dict) -> int:
         _, name, args, expected, _ = request["probes"][0]
         if not _uses_helper(solution, helper, getattr(solution, name, None), args[0], expected):
             failed |= 1
-    for criterion, name, args, expected, error in request["probes"]:
+    failures = {}
+    for i, (criterion, name, args, expected, error) in enumerate(request["probes"]):
         before = copy.deepcopy(args)
         try:
             function = getattr(solution, name)
@@ -128,8 +129,11 @@ def behaviors(request: dict) -> int:
                 ok = False
         if not ok:
             failed |= 1 << criterion
+            failures.setdefault(criterion, i)
         if not _same(args, before):
             failed |= 1 << request["mutation"]
+            failures.setdefault(request["mutation"], i)
+    Path("examples.json").write_text(json.dumps(failures), encoding="ascii")
     return failed
 
 

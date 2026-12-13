@@ -8,7 +8,7 @@ Isolation (enforced, not just documented):
    original ticket text from the orchestrator.
 3. This module does not import `agents.builder`. It cannot reach the
    builder's functions or closures.
-4. The only inputs are: the git worktree (diff + tests) and the NATS
+4. In addition to frozen settings and mechanical checks, inputs are: the git worktree (diff + tests) and the NATS
    FACTORY stream (replay of this task's events). JetStream is the
    independent evidence source.
 
@@ -30,12 +30,14 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from events.schema import AGENT_VERIFIER, SUBJECTS, make_event
+from orchestrator.acceptance import mechanical_checks
 from orchestrator.changeset import (
     FileEntry,
+    PathContract,
     changeset_hash,
-    documentation_violation,
     ignored_paths,
     lock_intact,
+    path_violation,
     snapshot_changes,
 )
 from orchestrator.logsetup import configure_logging
@@ -46,15 +48,18 @@ from orchestrator.target_contract import gate_is_green, run_command
 logger = logging.getLogger(__name__)
 
 
-
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Factory verifier agent (fresh context)")
+    parser = argparse.ArgumentParser(
+        description="Factory verifier agent (fresh context)"
+    )
     parser.add_argument("--task-id", required=True)
     parser.add_argument("--worktree", required=True)
     parser.add_argument("--nats-url", required=True)
     parser.add_argument("--max-turns", type=int, default=20)
-    parser.add_argument("--strategy", required=True, choices=("implement", "docs", "refactor"))
-    parser.add_argument("--docs-scope")
+    parser.add_argument(
+        "--strategy", required=True, choices=("implement", "docs", "refactor")
+    )
+    parser.add_argument("--acceptance", type=json.loads)
     parser.add_argument("--test-command", action="append", required=True)
     parser.add_argument("--green-exit", action="append", type=int)
     parser.add_argument("--timeout", type=int, default=None)
@@ -68,7 +73,10 @@ def _last_changeset(events: list) -> dict | None:
     last_builder = -1
     for index, event in enumerate(events):
         payload = event.get("payload") or {}
-        if event.get("type") == SUBJECTS["factory.agent.started"] and payload.get("role") == "builder":
+        if (
+            event.get("type") == SUBJECTS["factory.agent.started"]
+            and payload.get("role") == "builder"
+        ):
             last_builder = index
     last = None
     window = events[last_builder:] if last_builder >= 0 else events
@@ -91,16 +99,14 @@ def decide_gate(
     ignored: Sequence[str] = (),
     *,
     strategy: str = "implement",
-    docs_scope: str | None = None,
+    docs_scope: PathContract | None = None,
 ) -> tuple[str, str]:
     if not tests_ok:
         return "rejected", "tests failed"
-    if strategy == "docs":
-        violation = documentation_violation(entries, docs_scope)
-        if violation:
-            return "rejected", violation
-    elif strategy not in ("implement", "refactor") or docs_scope is not None:
-        return "rejected", "invalid strategy or unexpected documentation scope"
+    if strategy not in ("implement", "refactor", "docs"):
+        return "rejected", "invalid strategy"
+    if violation := path_violation(entries, strategy, docs_scope):
+        return "rejected", violation
     writes = [item for item in entries if item.action != "delete"]
     if not writes:
         return "rejected", "changeset is empty"
@@ -125,7 +131,10 @@ def decide_gate(
         recorded = logged.get(item.path)
         if recorded is None:
             return "rejected", f"changeset missing path {item.path}"
-        if recorded.get("digest") != item.digest or recorded.get("action") != item.action:
+        if (
+            recorded.get("digest") != item.digest
+            or recorded.get("action") != item.action
+        ):
             return "rejected", f"changeset digest mismatch for {item.path}"
     if tester_lock:
         by_path = {item.path: item for item in entries}
@@ -166,14 +175,32 @@ async def run_verifier(args: argparse.Namespace) -> int:
         entries = snapshot_changes(worktree)
         live_hash = changeset_hash(entries)
         ignored = ignored_paths(worktree, tuple(args.ignored_allow or ()))
+        request = getattr(args, "acceptance", None)
+        if request and request["strategy"] != args.strategy:
+            raise ValueError("acceptance strategy mismatch")
+        extra = {}
         gate, reason = decide_gate(
-            tests_ok, entries, live_hash, events, lock, ignored,
-            strategy=args.strategy, docs_scope=args.docs_scope,
+            tests_ok,
+            entries,
+            live_hash,
+            events,
+            lock,
+            ignored,
+            strategy=args.strategy,
+            docs_scope=request["paths"] if request else None,
         )
         if gate == "passed" and lock:
             violated = lock_intact(worktree, lock)
             if violated:
                 gate, reason = "rejected", f"tester lock violated: {violated}"
+        if gate == "passed" and request:
+            proof = mechanical_checks(worktree, entries, request)
+            for check in request["checks"]:
+                if check["required"] and proof["results"][check["id"]] != "VERIFIED":
+                    gate, reason = "rejected", f"FAILED criterion: {check['id']}"
+                    break
+            else:
+                extra["acceptance"] = proof
         if result.execution_error is not None:
             reason = f"test command failed to execute: {result.execution_error}"
         elif not tests_ok:
@@ -200,7 +227,11 @@ async def run_verifier(args: argparse.Namespace) -> int:
                         },
                     ),
                 )
-        subject = SUBJECTS["factory.gate.passed"] if gate == "passed" else SUBJECTS["factory.gate.rejected"]
+        subject = (
+            SUBJECTS["factory.gate.passed"]
+            if gate == "passed"
+            else SUBJECTS["factory.gate.rejected"]
+        )
         await publish_event(
             js,
             make_event(
@@ -212,7 +243,8 @@ async def run_verifier(args: argparse.Namespace) -> int:
                     "eventCount": len(events),
                     "changesetHash": live_hash,
                     "testCommand": command,
-                "exitCode": result.exit_code,
+                    "exitCode": result.exit_code,
+                    **extra,
                 },
             ),
         )

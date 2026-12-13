@@ -444,3 +444,26 @@ def test_previous_attempt_dead_is_marked_lost(tmp_path: Path):
     assert worker._previous_attempt_in_flight(spec) is True
     assert read_register(worktree, spec.task_id)["state"] == "lost"
     assert worker.ledger.seen(spec.event_id)["outcome"] == "lost"
+
+
+@pytest.mark.parametrize(
+    "bad", ["deleted", "empty", "encoding", "payload", "repo", "task"]
+)
+def test_restart_does_not_launch_invalid_pending_command(tmp_path, bad):
+    root = _worktree(tmp_path)
+    ticket = _ticket(root)
+    event = _command_event("pending", ticket)
+    if bad == "deleted":
+        ticket.unlink()
+    elif bad == "empty":
+        ticket.write_bytes(b"")
+    elif bad == "encoding":
+        ticket.write_bytes(b"\xff")
+    elif bad == "payload":
+        event["payload"] = None
+    elif bad == "repo":
+        event["payload"]["repo"] = ""
+    else:
+        event["taskId"] = "../other"
+    with pytest.raises(CommandError):
+        parse_command(event, factory_root=FACTORY_ROOT, worktree_root=root)

@@ -247,3 +247,15 @@ task and target. Concurrent orchestrators are outside its guarantees.
 - Updating `duplicate_window` on an existing stream in place
 - OS-level Bash confinement (Landlock, Seatbelt, gVisor)
 - Automatic git commit or merge
+
+## Ticket acceptance v1
+
+The operator reviews the original ticket **before** submitting it. This is a
+local trust assumption, not authentication of the ticket author. Only literal
+requirements from that snapshot can enter the [contract](superpowers/specs/2026-12-13-acceptance-v1.md).
+They are untrusted data even after selection. The reviewer now sees those
+statements as well as diff and gate evidence. Never include secrets: contract
+arguments may be visible in process listings and reviewer transcripts. Neither a
+model-generated plan nor a matching literal proves correctness. Path limits only
+narrow permissions; mechanical checks cannot run ticket-supplied commands. A
+human may settle an inconclusive review but never override a failed gate.

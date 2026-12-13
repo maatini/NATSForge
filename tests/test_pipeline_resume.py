@@ -399,7 +399,12 @@ def reviewed(tmp_path, monkeypatch):
         gate="passed", review="passed", review_hash=digest,
         reason="test command passed", classification=_classification_dict(),
     )
+    from orchestrator.acceptance import contract_for, contract_hash
+
     p.state.order = order_record(p, worktree)
+    contract = p.state.acceptance = contract_for(p.ticket_bytes, 'implement')
+    proof = dict(contractHash=contract_hash(contract), results={})
+    reviewed_proof = proof | {'results': {c['id']: 'VERIFIED' for c in contract['criteria']}}
     resolve_roles(p)
     for path in (p.paths.triage, p.paths.architecture, p.paths.plan, p.paths.lock):
         path.write_text("{}")
@@ -407,8 +412,8 @@ def reviewed(tmp_path, monkeypatch):
                "architecture.md", "plan.md", "tester.lock.json")
     events = [
         {"type": "factory.task.created", "payload": {"orderHash": fingerprint(p.state.order)}},
-        {"type": "factory.gate.passed", "eventId": "g", "payload": {"changesetHash": digest}},
-        {"type": "factory.review.passed", "eventId": "r", "payload": {"changesetHash": digest}},
+        {"type": "factory.gate.passed", "eventId": "g", "payload": {"changesetHash": digest, "acceptance": proof}},
+        {"type": "factory.review.passed", "eventId": "r", "payload": {"changesetHash": digest, "acceptance": reviewed_proof}},
     ]
 
     p.state.evidence = history_hashes(events[:1])
@@ -818,3 +823,27 @@ async def test_uncertain_apply_never_copies_again(reviewed, receipt_missing):
     assert not result.cleaned_up and p.paths.state.read_bytes() == before
     assert events[-1]["type"] == "factory.run.sealed"
     apply.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "bad", ["legacy", "absent", "edited", "mechanical", "review", "old_attempt"]
+)
+async def test_resume_rejects_modified_acceptance(reviewed, bad):
+    p, events, apply = reviewed
+    if bad == "legacy":
+        p.state.order["docsScope"] = "*"
+    elif bad == "absent":
+        p.state.acceptance.clear()
+    elif bad == "edited":
+        p.state.acceptance["criteria"][0]["statement"] = "unrelated"
+    elif bad == "old_attempt":
+        events.insert(2, {"type": "factory.repair.started", "payload": {}})
+    else:
+        events[1 if bad == "mechanical" else 2]["payload"]["acceptance"][
+            "contractHash"
+        ] = "0" * 64
+    p.state.save(p.paths.state)
+    result = await p.execute()
+    assert not result.merge_allowed and result.exit_code != 0
+    assert not p.paths.receipt.exists()
+    apply.assert_not_called()

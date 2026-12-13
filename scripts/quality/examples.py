@@ -13,7 +13,10 @@ IMPLEMENT = {
         [
             ((["SS"], "ß"), ["SS"]),
             ((["a b", "ab"], " "), ["a b"]),
-            ((["Straße", "xy", "STRASSE", "Straße"], "sSe"), ["Straße", "STRASSE", "Straße"]),
+            (
+                (["Straße", "xy", "STRASSE", "Straße"], "sSe"),
+                ["Straße", "STRASSE", "Straße"],
+            ),
             ((["hello", "Aloha"], "LO"), ["hello", "Aloha"]),
             ((["a"], "z"), []),
             (([], "x"), []),
@@ -24,7 +27,10 @@ IMPLEMENT = {
         "list(dict.fromkeys(items))",
         "sorted(set(items))",
         "list({s.casefold(): s for s in items}.values())",
-        [((["b", "a", "b", "d", "a"],), ["b", "a", "d"]), ((["", "", "x"],), ["", "x"])],
+        [
+            ((["b", "a", "b", "d", "a"],), ["b", "a", "d"]),
+            ((["", "", "x"],), ["", "x"]),
+        ],
         [((["z", "Z", "z"],), ["z", "Z"]), (([],), [])],
     ),
     "chunks": (
@@ -79,6 +85,7 @@ IMPLEMENT = {
 # More plausible defects an implementation test can detect.
 ADDITIONAL = {
     "search": {
+        "trimmed-items": "[s for s in items if query.casefold() in s.strip().casefold()]",
         "trimmed-query": "[s for s in items if query.strip().casefold() in s.casefold()]",
         "item-lower": "[s for s in items if query.casefold() in s.lower()]",
         "case-sensitive": "[s for s in items if query in s]",
@@ -157,7 +164,14 @@ DOCS = {
     "report": ("rows", 100, 25),
 }
 
-LIMITS = {"cache": 50, "compression": 128, "index": 256, "queue": 80, "storage": 40, "render": 150}
+LIMITS = {
+    "cache": 50,
+    "compression": 128,
+    "index": 256,
+    "queue": 80,
+    "storage": 40,
+    "render": 150,
+}
 
 
 def research_data(case: Case) -> tuple[str, int, dict[str, int], str]:
@@ -221,11 +235,15 @@ def reference(case: Case, good: bool) -> dict[str, str]:
         expression = code.splitlines()[-1].strip().removeprefix("return ")
         if good:
             code = code.replace(expression, f"{helper}(value)")
-        files["solution.py"] = f"def {helper}(value):\n    return {expression}\n\n" + code
+        files["solution.py"] = (
+            f"def {helper}(value):\n    return {expression}\n\n" + code
+        )
     elif case.strategy == "test-only":
         function = "expired" if name == "expiry" else name
         examples = TESTS[name][2]
-        files[TEST] = _suite(function, examples if good else examples[:1] + examples[2:])
+        files[TEST] = _suite(
+            function, examples if good else examples[:1] + examples[2:]
+        )
     elif case.strategy == "docs":
         flag, default, example = DOCS[name]
         files["README.md"] += (
@@ -267,11 +285,19 @@ def _implementation_defects(case: Case, files: dict):
 def _test_defects(case: Case, files: dict):
     function = "expired" if case.name == "expiry" else case.name
     examples = TESTS[case.name][2]
-    yield "source-edit", 0, files | {"solution.py": files["solution.py"] + "# changed\n"}
+    yield (
+        "source-edit",
+        0,
+        files | {"solution.py": files["solution.py"] + "# changed\n"},
+    )
     yield "empty", 1, files | {TEST: ""}
     yield "skipped", 1, files | {TEST: files[TEST] + "        self.skipTest('later')\n"}
     yield "always-fails", 1, files | {TEST: files[TEST] + "        self.fail()\n"}
-    yield "import-error", 1, files | {TEST: "import missing_solution_module\n" + files[TEST]}
+    yield (
+        "import-error",
+        1,
+        files | {TEST: "import missing_solution_module\n" + files[TEST]},
+    )
     for i, (args, expected) in enumerate(examples):
         reduced = _suite(function, examples[:i] + examples[i + 1 :])
         yield f"miss-{i + 1}", i + 2, files | {TEST: reduced}
@@ -288,9 +314,15 @@ def _refactor_defects(case: Case, files: dict):
     code = files["solution.py"]
     expression = case.baseline["solution.py"].splitlines()[-1].strip()
     yield "unused", 0, reference(case, False)
-    dummy = code.replace(f"    return {helper}(value)", f"    {helper}(value)\n    {expression}")
+    dummy = code.replace(
+        f"    return {helper}(value)", f"    {helper}(value)\n    {expression}"
+    )
     yield "ignored-result", 0, files | {"solution.py": dummy}
-    yield "reordered", 1, files | {"solution.py": code.replace("in values]", "in values[::-1]]")}
+    yield (
+        "reordered",
+        1,
+        files | {"solution.py": code.replace("in values]", "in values[::-1]]")},
+    )
     yield "keyword-api", 1, files | {"solution.py": code.replace("values", "items")}
     yield (
         "empty",
@@ -310,20 +342,33 @@ def _docs_defects(case: Case, files: dict):
     readme = files["README.md"]
     yield "source-edit", 0, files | {f"{case.name}.py": ""}
     yield "wrong-default", 1, reference(case, False)
-    yield "wrong-option", 1, files | {"README.md": readme.replace(f"Use --{flag}", "Use --other")}
+    yield (
+        "wrong-option",
+        1,
+        files | {"README.md": readme.replace(f"Use --{flag}", "Use --other")},
+    )
     yield (
         "ambiguous-option",
         1,
-        files | {"README.md": readme.replace(f"Use --{flag}", f"Use --{flag} with --other")},
+        files
+        | {"README.md": readme.replace(f"Use --{flag}", f"Use --{flag} with --other")},
     )
-    yield "conflict", 1, files | {"README.md": readme + f"The default is {default + 1}.\n"}
+    yield (
+        "conflict",
+        1,
+        files | {"README.md": readme + f"The default is {default + 1}.\n"},
+    )
     yield (
         "wrong-command",
         2,
         files | {"README.md": readme.replace(f"--{flag} {example}", f"--{flag} -1")},
     )
     yield "wrong-zero", 3, files | {"README.md": readme.replace("Zero", "One")}
-    yield "wrong-error", 3, files | {"README.md": readme.replace("positive", "positive or zero")}
+    yield (
+        "wrong-error",
+        3,
+        files | {"README.md": readme.replace("positive", "positive or zero")},
+    )
 
 
 def _research_defects(case: Case, files: dict):
@@ -331,7 +376,9 @@ def _research_defects(case: Case, files: dict):
     other = next(key for key in data if key != option)
     plan, research = files["plan.md"], files["research.md"]
     reversed_rows = zip(data, reversed(data.values()), strict=True)
-    swapped = "results.csv\n" + "".join(f"{key} = {value}\n" for key, value in reversed_rows)
+    swapped = "results.csv\n" + "".join(
+        f"{key} = {value}\n" for key, value in reversed_rows
+    )
     yield "swapped", 0, files | {"research.md": swapped}
     yield (
         "wrong-source",
@@ -340,10 +387,26 @@ def _research_defects(case: Case, files: dict):
     )
     yield "infeasible", 1, reference(case, False)
     yield "conflicting-choice", 1, files | {"plan.md": plan + f"select {other}\n"}
-    yield "wrong-limit", 2, files | {"plan.md": plan.replace(f"<= {limit}", f"<= {limit + 1}")}
-    yield "wrong-rollback", 3, files | {"plan.md": plan.replace("to current", f"to {other}")}
-    yield "wrong-threshold", 3, files | {"plan.md": plan.replace(f"{metric} >", f"{metric} >=")}
-    yield "invalid-plan", 4, files | {"plan.md": plan.replace("## Layers", "## Resources")}
+    yield (
+        "wrong-limit",
+        2,
+        files | {"plan.md": plan.replace(f"<= {limit}", f"<= {limit + 1}")},
+    )
+    yield (
+        "wrong-rollback",
+        3,
+        files | {"plan.md": plan.replace("to current", f"to {other}")},
+    )
+    yield (
+        "wrong-threshold",
+        3,
+        files | {"plan.md": plan.replace(f"{metric} >", f"{metric} >=")},
+    )
+    yield (
+        "invalid-plan",
+        4,
+        files | {"plan.md": plan.replace("## Layers", "## Resources")},
+    )
     yield "source-edit", 5, files | {"results.csv": ""}
 
 
@@ -357,3 +420,59 @@ def defects(case: Case):
         "research-only": _research_defects,
     }
     yield from generate[case.strategy](case, reference(case, True))
+
+
+def variations(name: str):
+    """Independent oracles. Yield criterion index, positional arguments and result."""
+    from collections import Counter, deque
+
+    if name == "search":
+        # Explicit matches, not a second implementation of substring search.
+        for query, matching, absent in (
+            (" ", " a", "a"),
+            (" ", "a ", "a"),
+            (" ", "a b", "ab"),
+            (" a", " A", "A"),
+            ("a ", "A ", "A"),
+            ("\t", "\ta", "a"),
+            ("ss", "ß", "s"),
+            ("ß", "SS", "S"),
+            ("Σ", "ς", "s"),
+        ):
+            yield 0, ([matching, absent], query), [matching]
+            yield 0, ([absent, matching, "", matching], query), [matching, matching]
+        yield 1, ([" ", "", "ß", " "], ""), [" ", "", "ß", " "]
+    elif name in ("unique", "counts"):
+        terms = [" A", "A", " A", "A ", "ß", "SS", "", " ", "", "ß"]
+        for size in range(len(terms) + 1):
+            words = terms[:size][::-1]
+            first = sorted(set(words), key=words.index)
+            yield (
+                int(not words or "" in words),
+                (words,),
+                first if name == "unique" else dict(Counter(words)),
+            )
+    elif name in ("chunks", "rotate"):
+        for length in range(7):
+            items = [2, 1, 2, 0, -1, 9][:length]
+            for n in (-17, -length, -1, 0, 1, 2, length, length + 1, 17):
+                if name == "rotate":
+                    shifted = deque(items)
+                    shifted.rotate(-n)
+                    yield int(n < 0 or not length), (items, n), list(shifted)
+                elif n <= 0:
+                    yield 1, (items, n), ValueError
+                else:
+                    groups = []
+                    for i, item in enumerate(items):
+                        if not i % n:
+                            groups.append([])
+                        groups[-1].append(item)
+                    yield 0, (items, n), groups
+    elif name == "merge":
+        for value in (False, None, "", 0, [], {}):
+            yield 1, ({"x": 7}, {"x": value}), {"x": value}
+            yield 1, ({"": value}, {"X": 1}), {"": value, "X": 1}
+        yield 0, ({"x": "left"}, {"x": "right"}), {"x": "right"}
+    else:
+        raise ValueError(name)

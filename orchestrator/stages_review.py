@@ -8,6 +8,7 @@ import subprocess
 from typing import Any
 
 from events.schema import AGENT_ORCHESTRATOR, SUBJECTS, make_event
+from orchestrator.acceptance import contract_hash
 from orchestrator.apply import (
     ApplyError,
     Receipt,
@@ -36,7 +37,7 @@ from orchestrator.pipeline_events import (
     gate_approved_hash,
 )
 from orchestrator.pipeline_state import StateError
-from orchestrator.sealing import ensure_seal_matches, seal_payload
+from orchestrator.sealing import checked_review, ensure_seal_matches, seal_payload
 from orchestrator.strategies import get_strategy
 
 logger = logging.getLogger(__name__)
@@ -57,6 +58,12 @@ class ReviewStageMixin(PipelineContextBase):
             ]
             + self._effort_flag("reviewer")
         )
+        if self.state.acceptance:
+            request = dict(
+                criteria=self.state.acceptance["criteria"],
+                contractHash=contract_hash(self.state.acceptance),
+            )
+            cmd += ["--acceptance", json.dumps(request)]
         summary = self._classification_dict()
         if summary:
             cmd += ["--architecture", str(summary.get("architectureShape") or "")]
@@ -115,7 +122,35 @@ class ReviewStageMixin(PipelineContextBase):
             review = "unavailable"
         elif review in {"rejected", "unavailable"}:
             self.state.reason = review_reason or self.state.reason
-        self.state.review = review
+        verified = checked_review(events, self.state, review)
+        if review in ("passed", "needs_human") and (
+            timed_out or code != (0 if review == "passed" else 1)
+        ):
+            verified = "unavailable"
+        if verified != review:
+            self.state.reason = f"acceptance criteria: {verified}"
+            payload: dict[str, Any] = dict(
+                reason=self.state.reason, changesetHash=self.state.review_hash
+            )
+            if verified == "needs_human":
+                payload.update(
+                    requiresDecision=True,
+                    acceptance=next(
+                        e["payload"]["acceptance"]
+                        for e in reversed(events)
+                        if e["type"] == "factory.review.passed"
+                    ),
+                )
+            await publish_event(
+                self.js,
+                make_event(
+                    self.task_id,
+                    AGENT_ORCHESTRATOR,
+                    "factory.review." + verified,
+                    payload,
+                ),
+            )
+        self.state.review = verified
         return True
 
     async def _seal_apply(self) -> bool:
@@ -126,11 +161,18 @@ class ReviewStageMixin(PipelineContextBase):
             return True
         events = await replay_task_events(self.js, self.task_id)
         if not intact_history(events):
-            self.state.reason = "sealing failed: incomplete evidence for task origin or seal"
+            self.state.reason = (
+                "sealing failed: incomplete evidence for task origin or seal"
+            )
+            return False
+        if checked_review(events, self.state, self.state.review) != self.state.review:
+            self.state.reason = "sealing failed: incomplete evidence for acceptance"
             return False
         if _has_type(events, SUBJECTS["factory.run.sealed"]):
             try:
-                ensure_seal_matches(events, self.state, self._paths().receipt, self.repo)
+                ensure_seal_matches(
+                    events, self.state, self._paths().receipt, self.repo
+                )
             except StateError as exc:
                 self.state.reason = str(exc)
                 return False
@@ -138,7 +180,9 @@ class ReviewStageMixin(PipelineContextBase):
             gate_id = _latest_event_id(events, SUBJECTS["factory.gate.passed"])
             review_id = _review_event_id(events, self.state.review)
             if not gate_id or not review_id:
-                self.state.reason = "sealing failed: incomplete evidence for gate or review ID"
+                self.state.reason = (
+                    "sealing failed: incomplete evidence for gate or review ID"
+                )
                 return False
             if self._paths().receipt.exists():
                 self.state.reason = "incomplete evidence: receipt exists without a seal"
@@ -157,7 +201,9 @@ class ReviewStageMixin(PipelineContextBase):
                 or _latest_review_hash(events) != digest
                 or _latest_review(events)[0] != self.state.review
             ):
-                self.state.reason = "sealing failed: review no longer matches the gated changeset"
+                self.state.reason = (
+                    "sealing failed: review no longer matches the gated changeset"
+                )
                 return False
             baseline = json.loads(self._paths().baseline.read_text(encoding="utf-8"))
             receipt = Receipt(
@@ -195,9 +241,13 @@ class ReviewStageMixin(PipelineContextBase):
             return
         if self.state.applying:
             try:
-                self.state.applied = confirmed_target(self.repo, load_receipt(self._paths().receipt))
+                self.state.applied = confirmed_target(
+                    self.repo, load_receipt(self._paths().receipt)
+                )
             except (ApplyError, OSError) as exc:
-                raise StateError(f"uncertain apply, inspect target and receipt: {exc}") from exc
+                raise StateError(
+                    f"uncertain apply, inspect target and receipt: {exc}"
+                ) from exc
             self.state.applying = False
             self.state.save(self._paths().state)
             return
@@ -223,7 +273,8 @@ class ReviewStageMixin(PipelineContextBase):
             "gate": self.state.gate,
             "review": self.state.review,
             "reason": self.state.reason,
-            "awaitingHuman": self.state.review == "needs_human" and self._paths().receipt.is_file(),
+            "awaitingHuman": self.state.review == "needs_human"
+            and self._paths().receipt.is_file(),
             "retryable": self.state.stage != "done",
             "strategyId": self.state.strategy_id,
         }
@@ -242,7 +293,10 @@ class ReviewStageMixin(PipelineContextBase):
             payload["effortClass"] = summary.get("effortClass", "")
             payload["architectureShape"] = summary.get("architectureShape", "")
         return make_event(
-            self.task_id, AGENT_ORCHESTRATOR, SUBJECTS["factory.task.completed"], payload
+            self.task_id,
+            AGENT_ORCHESTRATOR,
+            SUBJECTS["factory.task.completed"],
+            payload,
         )
 
     async def _publish_completed(self) -> None:

@@ -21,6 +21,14 @@ Eine kleine Software-Fabrik. Du schreibst, was gebaut werden soll. Getrennte Age
   <img src="docs/diagram-pipeline.svg" alt="Pipeline implement: Ticket, Triage, optional Research, Planner, Tester, Builder, Gate, Reviewer. Evidence fließt über NATS JetStream." width="100%">
 </p>
 
+**Abnahmeregeln für Merge-Aufträge:** Vor dem Start den Wortlaut prüfen. Im
+[Vertragsentwurf v1](docs/superpowers/specs/2026-12-13-acceptance-v1.md) gilt
+jede nicht leere Ticketzeile als Pflichtaussage. Ein abschließender JSON-Block
+kann explizite Kriterien, Nachweise und Pfadrechte ergänzen. Unklare Docs-Ziele
+vor dem Start konkretisieren. Ein Demo-Review ohne echte Kriterienprüfung
+reicht nicht zur Freigabe. Alte Aufträge nicht unter neuer Version fortsetzen;
+siehe [Betriebsleitfaden](docs/OPERATIONS.md#versionswechsel-und-rücknahme).
+
 ## Schnellstart — ohne KI, in wenigen Minuten
 
 Voraussetzungen: Git, [mise](https://mise.jdx.dev/) und Docker mit Compose v2.17+ oder ein lokaler `nats-server`. Die Beispiele verwenden eine POSIX-Shell im Projektverzeichnis. Ohne aktivierte mise-Shell gilt: `python …` als `mise exec -- python …` aufrufen. `.env` nur beim ersten Einrichten kopieren.

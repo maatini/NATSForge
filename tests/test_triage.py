@@ -351,8 +351,10 @@ async def test_docs_skips_tester_and_gate_without_lock(
     (repo / "tests" / "test_utils.py").write_text(
         "from utils import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n"
     )
+    ticket = tmp_path / "docs.md"
+    ticket.write_text("Update README.md only.")
     result = await _run(
-        nats_url, tmp_path, "triage-docs-1", repo=repo, strategy="docs", **_fakes(verifier="agents.verifier")
+        nats_url, tmp_path, "triage-docs-1", repo=repo, ticket=ticket, strategy="docs", **_fakes(verifier="agents.verifier")
     )
     assert result.exit_code == 0
     assert result.strategy_id == "docs"
@@ -434,8 +436,10 @@ async def test_triage_docs_intent_runs_docs_workflow(
         "from utils import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n"
     )
     monkeypatch.setenv("FAKE_TRIAGE_WORK_INTENT", "docs")
+    ticket = tmp_path / "docs.md"
+    ticket.write_text("Update README.md only.")
     result = await _run(
-        nats_url, tmp_path, "triage-adopt-docs-1", repo=repo, **_fakes(verifier="agents.verifier")
+        nats_url, tmp_path, "triage-adopt-docs-1", repo=repo, ticket=ticket, **_fakes(verifier="agents.verifier")
     )
     assert result.exit_code == 0
     assert result.strategy_id == "docs"

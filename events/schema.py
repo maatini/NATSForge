@@ -131,6 +131,11 @@ def validate_event(event: dict[str, Any]) -> None:
         raise ValueError(f"event missing required fields: {', '.join(missing)}")
     if not isinstance(event["payload"], dict):
         raise ValueError("event payload must be an object")
+    if "acceptance" in event["payload"] and (
+        event["type"] not in ("factory.gate.passed", "factory.review.passed", "factory.review.rejected", "factory.review.needs_human")
+        or not event["payload"].get("changesetHash") or not valid_acceptance(event["payload"]["acceptance"])
+    ):
+        raise ValueError("invalid acceptance evidence")
     if event["type"] not in SUBJECTS:
         raise ValueError(f"unknown event type: {event['type']}")
 
@@ -169,3 +174,20 @@ def summarize_tool_input(tool_name: str, tool_input: dict[str, Any] | None) -> s
     if len(summary) > _SUMMARY_LIMIT:
         return summary[: _SUMMARY_LIMIT - 1] + "…"
     return summary
+
+
+def valid_acceptance(value: Any) -> bool:
+    """Closed optional v1 evidence on existing gate/review events."""
+    return bool(
+        isinstance(value, dict)
+        and set(value) == {"contractHash", "results"}
+        and isinstance(value["contractHash"], str)
+        and re.fullmatch("[0-9a-f]{64}", value["contractHash"])
+        and isinstance(value["results"], dict)
+        and all(
+            isinstance(k, str)
+            and re.fullmatch("[a-zA-Z0-9_-]{1,64}", k)
+            and v in ("VERIFIED", "NOT_VERIFIED", "FAILED")
+            for k, v in value["results"].items()
+        )
+    )
