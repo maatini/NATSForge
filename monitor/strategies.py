@@ -2,14 +2,13 @@
 
 The monitor never invents a second strategy list: it maps the closed
 catalog (``orchestrator.strategies.CATALOG``) stage ids onto monitor role
-names. ``build_gate`` covers tester/builder/gate depending on the
+names. ``build_gate`` covers builder/gate depending on the
 strategy's gate mode, so it expands here rather than in the views.
 
 Legacy runs without a strategy field project as ``implement``; a run
 whose strategy id is absent from the catalog keeps the full implement
-step list. The stepper decides on the researcher card itself (shown only
-when present), while the summary keeps the older researcher handling:
-``allow_researcher`` decides which strategies prepend it.
+step list. The summary inserts optional research after triage when
+researcher events are present.
 """
 
 from __future__ import annotations
@@ -25,10 +24,9 @@ _STAGE_ROLES: dict[str, tuple[str, ...]] = {
     "sealed": (),
 }
 
-# tester-red gates run the tester-produced tests (tester, builder,
-# gate); contract and baseline gates skip the tester step (builder, gate).
+# The tester is already represented by the explicit test stage.
 _GATE_STAGES: dict[str, tuple[str, ...]] = {
-    "tester-red": ("tester", "builder", "gate"),
+    "tester-red": ("builder", "gate"),
     "contract": ("builder", "gate"),
     "baseline": ("builder", "gate"),
     "none": (),

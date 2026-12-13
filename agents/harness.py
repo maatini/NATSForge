@@ -470,6 +470,7 @@ async def run_query_with_fallback(
     role: str,
     on_message: Callable[[Any], None] | None = None,
     reset: Callable[[], None] | None = None,
+    require_result: bool = False,
 ) -> None:
     """Run one SDK query; on a provider/model error, replay the whole
     prompt once in a fresh fallback session (other provider/env).
@@ -477,16 +478,32 @@ async def run_query_with_fallback(
     ``on_message`` receives every streamed message; ``reset`` (when
     given) discards state collected from the failed attempt before the
     replay, so partial output is never spliced into the retry.
+    ``require_result`` requires an uninterrupted, successful SDK result.
     """
+    if require_result:
+        from claude_agent_sdk import ResultError, ResultMessage
+
     attempts = [options]
     fb = fallback_options(options, role)
     if fb is not None:
         attempts.append(fb)
     for index, attempt in enumerate(attempts):
         try:
+            result = None
             async for message in query_fn(prompt=prompt, options=attempt):
                 if on_message is not None:
                     on_message(message)
+                if require_result and isinstance(message, ResultMessage):
+                    result = message
+            if require_result and result is None:
+                raise RuntimeError("SDK returned no terminal result")
+            if result is not None and (
+                result.is_error or result.terminal_reason in {"aborted_streaming", "aborted_tools"}
+            ):
+                context = result.terminal_reason or result.subtype
+                message = f"SDK result failed ({context})"
+                detail = result.result or ", ".join(result.errors or ())
+                raise ResultError(f"{message}: {detail}" if detail else message, data=vars(result))
             return
         except asyncio.CancelledError:
             raise

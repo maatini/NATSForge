@@ -53,13 +53,25 @@ SSE meldet Änderungen; HTMX lädt betroffene Bereiche nach. Bei einer Unterbrec
 
 ## Entscheidung und Folgelauf
 
+Das Event `factory.task.completed` meldet das Ende des Laufs. Liste und Detailansicht
+werten dafür die gesamte verfügbare Historie aus. `outcome="run"` bei der Triage
+bedeutet, dass die gewählte Strategie ausgeführt werden soll.
+
 | Befund | Nächster Schritt |
 |---|---|
-| `needs_human` im Review | Diff und Begründung prüfen, **Approve** oder **Reject** mit Begründung. Die Entscheidung gilt nur für den passenden versiegelten Stand. Approve schreibt noch keine Dateien. |
-| `Checks passed` | **Changes → Dry run**, anschließend bei passendem Ziel bewusst **Apply** bestätigen. Änderungen im Ziel selbst prüfen. |
-| `Output ready` | Ergebnis von `research-only` bzw. `test-only` prüfen. Kein Apply. |
+| `Output ready` | Bei `research-only` Recherche und Plan prüfen, bei `test-only` Testdateien und Lock. Die Artefakte stehen mit Pfad und Hash in `outputArtifacts`. Diese Strategien haben keinen Apply-Schritt. |
+| `Output incomplete` | Fehlergrund und letzte Stufe prüfen. Auch bei älteren Läufen ohne Artefaktliste bleibt der Erfolg unbelegt. |
+| `Cancelled` | Abbruchgrund prüfen. Der abgebrochene Lauf erhält keine Freigabe. |
+| `Seal missing or invalid` | Auch nach bestandenem Gate und Review bleibt die Freigabe gesperrt. In den Events den Task-Ursprung, die Verweise auf Gate und Review und die Hashes in `factory.run.sealed` prüfen. |
+| `Needs decision` | Diff und Begründung des versiegelten Reviews mit `needs_human` prüfen. **Approve** oder **Reject** begründen. Die Genehmigung gilt nur für die referenzierte Review-ID und den versiegelten Änderungsstand. Sie ändert die Anzeige im Monitor. Der ursprüngliche CLI-Exit bleibt bestehen. |
+| `Checks passed` | Bei vorhandenem Worktree und passendem Receipt unter **Changes → Dry run** das Ziel prüfen und bei Bedarf **Apply** bestätigen. Nach Cleanup kann der Worktree bereits fehlen. |
 | `rejected` / `unavailable` | Ursache und Testausgabe prüfen. Bei Bedarf **Repair as new run** mit konkreter Begründung; neue ID, keine automatische Übernahme des alten Diffs. |
 | `Incomplete evidence` | Fehlende Freigaben nicht aus Logs ableiten. Verbindung, [Retention](OPERATIONS.md#jetstream) und Lauf prüfen; bei Verlust neu starten. |
 | `Recovery required` | Weitere Schreibvorgänge stoppen und [Journal wiederherstellen](OPERATIONS.md#abgebrochenes-apply). |
+
+**Freigabe und Übernahme sind getrennt.** Weder das Siegel noch das Abschluss-Event
+belegen, ob Dateien ins Ziel kopiert wurden. Für ein angefordertes Apply die lokale
+CLI-Ausgabe oder die direkte Antwort im Bereich **Changes** prüfen. Ein fehlgeschlagenes
+Apply kann trotz gültiger Freigabe zu CLI-Exit 1 führen.
 
 **Delete** entfernt für zulässige abgeschlossene Läufe lokale Artefakte und Stream-Evidence. Das ist weder ein Filter noch ein Rollback. Für routinemäßige Platzpflege die [Cleanup-Vorschau](OPERATIONS.md#alte-laufartefakte-aufräumen) verwenden.

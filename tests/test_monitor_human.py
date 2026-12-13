@@ -23,12 +23,13 @@ from monitor.status import summarize
 from orchestrator.apply import Receipt
 from orchestrator.changeset import changeset_hash, snapshot_baseline, snapshot_changes
 from orchestrator.worktree import ensure_git_repo
+from tests.monitor_events import seal_events
 
 TASK_ID = "human-task"
 REVIEW_EVENT_ID = "review-human-1"
 
 
-def _events(*, decision: str | None = None, decision_hash: str = "sealed") -> list[dict]:
+def _events(*, decision: str | None = None, decision_hash: str = "a" * 64) -> list[dict]:
     events = [
         make_event(
             TASK_ID,
@@ -64,6 +65,7 @@ def _events(*, decision: str | None = None, decision_hash: str = "sealed") -> li
             {"gate": "passed", "review": "needs_human", "awaitingHuman": True},
         ),
     ]
+    events = seal_events(events, decision_hash)
     if decision is not None:
         events.append(
             make_event(
@@ -108,7 +110,24 @@ def test_rejected_decision_keeps_merge_blocked():
     summary = _summarize(_events(decision="rejected"))
     assert summary.human == "rejected"
     assert summary.merge_allowed is False
+    assert not summary.outcome.pending
+    assert not summary.awaiting_human
     assert summary.stage == "done"
+
+
+def test_no_human_prompt_without_verified_seal(tmp_path):
+    events = [event for event in _events() if event["type"] != "factory.run.sealed"]
+    index = EventIndex()
+    for event in events:
+        index.ingest(event)
+    summary = index.summary(TASK_ID)
+    assert not summary.awaiting_human and not summary.merge_allowed
+    client = TestClient(create_app(index=index, worktree_root=tmp_path))
+    for path in ("/", f"/tasks/{TASK_ID}"):
+        html = client.get(path).text
+        assert "Seal missing or invalid" in html
+        assert "Decide now" not in html and "Needs decision" not in html
+        assert 'class="decision-form"' not in html
 
 
 def test_flow_records_reviewer_request_and_human_stage():
@@ -163,7 +182,7 @@ def _sealed(tmp_path: Path) -> tuple[Path, Path, Path, EventIndex, Receipt]:
     receipt_file.write_text(json.dumps(receipt.to_dict(), indent=2) + "\n")
 
     index = EventIndex()
-    events = _events()
+    events = _events(decision_hash=receipt.changeset_hash)
     # The monitor needs the real worktree to show the diff.
     events[0]["payload"]["worktree"] = str(worktree)
     events[0]["payload"]["repo"] = str(target)
@@ -207,15 +226,6 @@ def test_changes_wait_for_human_then_allow_bound_apply(tmp_path: Path):
 
 def test_status_marks_forged_decision_invalid():
     events = _events()
-    events.insert(
-        -1,
-        make_event(
-            TASK_ID,
-            AGENT_ORCHESTRATOR,
-            SUBJECTS["factory.run.sealed"],
-            {"changesetHash": "sealed-hash", "reviewVerdict": "needs_human"},
-        ),
-    )
     events.append(
         make_event(
             TASK_ID,
@@ -307,6 +317,22 @@ def test_decision_endpoint_publishes_bound_human_event(tmp_path: Path, monkeypat
     assert event["payload"]["decision"] == "approved"
     assert event["payload"]["reviewEventId"] == REVIEW_EVENT_ID
     assert event["payload"]["changesetHash"] == receipt.changeset_hash
+
+
+def test_decision_endpoint_requires_seal_even_when_receipt_exists(tmp_path, monkeypatch):
+    root, _, _, sealed, _ = _sealed(tmp_path)
+    index = EventIndex()
+    for event in sealed.events(TASK_ID):
+        if event["type"] != "factory.run.sealed":
+            index.ingest(event)
+    captured = _capture_publish(monkeypatch)
+    client = TestClient(create_app(index=index, worktree_root=root))
+    response = client.post(
+        f"/tasks/{TASK_ID}/decision",
+        data={"token": client.app.state.control_token, "decision": "approved", "reason": "checked"},
+    )
+    assert not captured
+    assert "no open human decision request" in response.text
 
 
 def test_decision_endpoint_rejects_duplicates_and_bad_tokens(tmp_path: Path, monkeypatch):

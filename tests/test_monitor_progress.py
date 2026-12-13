@@ -30,6 +30,7 @@ from monitor.flow import build_flow
 from monitor.index import EventIndex
 from monitor.render import flow_view
 from monitor.status import progress_view, summarize
+from tests.monitor_events import seal_events
 
 TID = "progress-task"
 NOW = datetime(2026, 12, 10, 10, 9, tzinfo=timezone.utc)
@@ -58,7 +59,7 @@ def _running_builder_events() -> list[dict]:
 
 
 def _passed_events() -> list[dict]:
-    return [
+    return seal_events([
         *_running_builder_events(),
         ev(AGENT_BUILDER, "factory.agent.finished", {"role": "builder", "status": "ok"},
            ts="2026-12-10T10:06:00+00:00"),
@@ -68,7 +69,7 @@ def _passed_events() -> list[dict]:
            ts="2026-12-10T10:07:00+00:00"),
         ev(AGENT_ORCHESTRATOR, "factory.task.completed",
            {"gate": "passed", "review": "passed"}, ts="2026-12-10T10:07:00+00:00"),
-    ]
+    ])
 
 
 # --- summary-level progress -------------------------------------------------
@@ -119,16 +120,14 @@ def test_progress_queued_run_has_no_current_stage():
 
 def test_progress_waiting_for_human_is_not_stale():
     events = [
-        *_passed_events()[:-2],
-        ev(AGENT_ORCHESTRATOR, "factory.run.sealed", {"changesetHash": "abc"},
-           ts="2026-12-10T10:06:45+00:00"),
+        *_passed_events()[:-3],
         ev(AGENT_REVIEWER, "factory.review.needs_human", {"reason": "sign-off"},
            ts="2026-12-10T10:07:00+00:00"),
         ev(AGENT_ORCHESTRATOR, "factory.task.completed",
            {"gate": "passed", "review": "needs_human"},
            ts="2026-12-10T10:07:00+00:00"),
     ]
-    summary = summarize(TID, events)
+    summary = summarize(TID, seal_events(events))
     progress = progress_view(summary, now=NOW)
     assert progress["current_label"] == "Human decision"
     assert progress["active"] is True
@@ -174,6 +173,30 @@ def test_flow_progress_completed_is_100():
     view = flow_view(build_flow(_passed_events()), now=NOW)
     assert view["progress"]["percent"] == 100
     assert view["progress"]["active"] is False
+
+
+def test_flow_progress_includes_triage_and_optional_research_in_execution_order():
+    for strategy in ("docs", "implement", "test-only"):
+        events = _running_builder_events()[:1]
+        for role in ("triage", "researcher"):
+            events.append(ev(role, "factory.agent.started", {"role": role},
+                             ts="2026-12-10T10:01:00+00:00"))
+            events.append(ev(role, "factory.agent.finished", {"role": role, "status": "ok"},
+                             ts="2026-12-10T10:01:30+00:00"))
+            if role == "triage":
+                events.append(ev(AGENT_ORCHESTRATOR, "factory.triage.decided",
+                                 {"strategyId": strategy, "outcome": "run"},
+                                 ts="2026-12-10T10:01:35+00:00"))
+        events.append(ev(AGENT_PLANNER, "factory.agent.started", {"role": "planner"},
+                         ts="2026-12-10T10:02:00+00:00"))
+        for kind in ("task.paused", "task.resumed", "task.cancelled"):
+            events.append(ev(AGENT_ORCHESTRATOR, "factory." + kind, ts="2026-12-10T10:03:00+00:00"))
+            view = flow_view(build_flow(events), now=NOW)
+            summary = summarize(TID, events)
+            assert [role.name for role in summary.roles[:3]] == ["triage", "researcher", "planner"]
+            assert [step["label"] for step in view["stepper"][:3]] == ["Triage", "Researcher", "Planner"]
+            assert view["progress"] == progress_view(summary, now=NOW)
+            assert view["progress"]["finished_steps"] == 2
 
 
 # --- dashboard ---------------------------------------------------------------

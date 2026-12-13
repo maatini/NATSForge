@@ -20,6 +20,7 @@ from monitor.index import EventIndex
 from orchestrator.apply import Receipt
 from orchestrator.changeset import changeset_hash, snapshot_baseline, snapshot_changes
 from orchestrator.worktree import ensure_git_repo
+from tests.monitor_events import seal_events
 
 TASK_ID = "task-1"
 
@@ -60,7 +61,7 @@ def _sealed_task(tmp_path: Path) -> tuple[Path, Path, Path, EventIndex]:
     receipt_file.write_text(json.dumps(receipt.to_dict(), indent=2) + "\n")
 
     index = EventIndex()
-    for event in [
+    events = [
         make_event(
             TASK_ID,
             AGENT_ORCHESTRATOR,
@@ -71,13 +72,13 @@ def _sealed_task(tmp_path: Path) -> tuple[Path, Path, Path, EventIndex]:
             TASK_ID,
             AGENT_VERIFIER,
             SUBJECTS["factory.gate.passed"],
-            {"reason": "tests passed"},
+            {"reason": "tests passed"}, event_id=receipt.gate_event_id,
         ),
         make_event(
             TASK_ID,
             AGENT_REVIEWER,
             SUBJECTS["factory.review.passed"],
-            {"reason": "ok"},
+            {"reason": "ok"}, event_id=receipt.review_event_id,
         ),
         make_event(
             TASK_ID,
@@ -85,7 +86,8 @@ def _sealed_task(tmp_path: Path) -> tuple[Path, Path, Path, EventIndex]:
             SUBJECTS["factory.task.completed"],
             {"gate": "passed", "review": "passed"},
         ),
-    ]:
+    ]
+    for event in seal_events(events, receipt.changeset_hash):
         index.ingest(event)
     return root, target, worktree, index
 

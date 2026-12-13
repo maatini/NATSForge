@@ -105,19 +105,9 @@ def task_status(task: TaskSummary) -> str:
         return "cancelled"
     if not task.completed:
         return "queued" if task.stage == "queued" else "active"
-    if task.review == "needs_human" and task.human == "missing":
+    if task.awaiting_human:
         return "human"
-    # Triage reject is a failure even though no gate ever ran (spec §6).
-    if task.triage_outcome == "reject":
-        return "failed"
-    # Output-terminal strategies (research-only, test-only) succeed without
-    # a merge (spec §6): completed with no triage outcome reads done,
-    # not failed.
-    if task.output_terminal:
-        return "done"
-    if task.merge_allowed:
-        return "done"
-    return "failed"
+    return "done" if task.outcome.success else "failed"
 
 
 def failure_label(task: TaskSummary) -> str:
@@ -128,11 +118,15 @@ def failure_label(task: TaskSummary) -> str:
         return f"triage {outcome} {task.triage_reason_code}"
     if task.triage_outcome == "reject":
         return "triage reject"
+    if task.output_strategy:
+        return "Output incomplete"
     if task.gate != "passed":
         return f"gate {task.gate}"
-    if task.review != "passed":
+    if task.review == "needs_human" and task.human != "missing":
+        return f"human {task.human}"
+    if task.review not in {"passed", "needs_human"}:
         return f"review {task.review}"
-    return "blocked"
+    return "Seal missing or invalid"
 
 
 def _repo_name(path: str | None) -> str:

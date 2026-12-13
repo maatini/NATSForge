@@ -19,6 +19,7 @@ Für eine Vorstellung im Team gibt es die [Präsentation (PDF, 12 Folien)](video
 | Bestand migrieren, Kapazität einschätzen | [JetStream](OPERATIONS.md#jetstream) · [Messverfahren](OPERATIONS.md#reproduzierbarer-lasttest) |
 | Abbruch beheben oder Platz schaffen | [Recovery](OPERATIONS.md#abgebrochenes-apply) · [Cleanup](OPERATIONS.md#alte-laufartefakte-aufräumen) |
 | Grenzen der lokalen Installation verstehen | [Threat Model (EN)](THREAT-MODEL.md) |
+| Ergebnisse unabhängig prüfen | [Aufgabenkatalog, Auswertung und Abnahmebericht](QUALITY.md) |
 | Am Projekt arbeiten | [Entwicklungsregeln](../AGENTS.md) · [Tests](../README.md#tests) · [Designarchiv](superpowers/README.md) |
 
 ## Spickzettel

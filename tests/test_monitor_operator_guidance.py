@@ -22,6 +22,8 @@ from monitor.flow import build_flow, format_relative
 from monitor.index import EventIndex
 from monitor.render import flow_view
 from monitor.status import TaskSummary
+from orchestrator.outcome import decide_outcome
+from tests.monitor_events import seal_events
 
 TID = "guidance-task"
 
@@ -52,11 +54,11 @@ def _passed_events() -> list[dict]:
 
 
 def test_stepper_and_waterfall_derive_from_flow():
-    view = flow_view(build_flow(_passed_events()))
+    view = flow_view(build_flow(seal_events(_passed_events())))
     steps = {step["label"]: step for step in view["stepper"]}
     assert steps["Planner"]["symbol"] == "✓"
     assert steps["Gate"]["symbol"] == "✓"
-    assert steps["Apply"]["symbol"] == "✓"
+    assert steps["Apply"]["status"] == "unknown"
     assert steps["Tester"]["symbol"] == "○"
     planner = next(c for c in view["cards"] if c["role"] == "Planner")
     assert "duration_pct" in planner and "offset_pct" in planner
@@ -71,10 +73,10 @@ def test_stepper_marks_waiting_human():
     ]
     # drop the earlier review.passed so needs_human is the last verdict
     events = [e for e in events if e["type"] != SUBJECTS["factory.review.passed"]]
-    view = flow_view(build_flow(events))
+    view = flow_view(build_flow(seal_events(events)))
     steps = {step["label"]: step for step in view["stepper"]}
     assert steps["Human"]["symbol"] == "⏳"
-    assert steps["Apply"]["symbol"] == "✗"
+    assert steps["Apply"]["status"] == "unknown"
 
 
 def test_next_action_and_checklist_on_task_page(tmp_path: Path):
@@ -84,8 +86,10 @@ def test_next_action_and_checklist_on_task_page(tmp_path: Path):
         make_event(TID, AGENT_VERIFIER, SUBJECTS["factory.gate.passed"], {"reason": "ok"}),
         make_event(TID, AGENT_REVIEWER, SUBJECTS["factory.review.needs_human"],
                    {"reason": "please confirm"}),
+        make_event(TID, AGENT_ORCHESTRATOR, SUBJECTS["factory.task.completed"],
+                   {"gate": "passed", "review": "needs_human"}),
     ]
-    page = _client(_index_with(events), tmp_path).get(f"/tasks/{TID}").text
+    page = _client(_index_with(seal_events(events)), tmp_path).get(f"/tasks/{TID}").text
     assert "Waiting for your decision" in page
     assert 'href="#human-decision"' in page
     assert "stepper" in page
@@ -93,7 +97,7 @@ def test_next_action_and_checklist_on_task_page(tmp_path: Path):
 
 
 def test_changes_page_shows_checklist(tmp_path: Path):
-    page = _client(_index_with(_passed_events()), tmp_path).get(f"/tasks/{TID}/changes").text
+    page = _client(_index_with(seal_events(_passed_events())), tmp_path).get(f"/tasks/{TID}/changes").text
     assert "Gate passed" in page
     assert "Receipt sealed" in page
     assert "Apply unavailable" in page  # no receipt/worktree in this fixture
@@ -121,7 +125,11 @@ def _summary(task_id: str, **kw) -> TaskSummary:
         event_count=1, completed=True, roles=(), ticket_name="t.md", human="missing",
     )
     base.update(kw)
-    return TaskSummary(task_id=task_id, **base)
+    outcome = decide_outcome(
+        strategy_id="implement", completed=base["completed"], gate=base["gate"],
+        review=base["review"], sealed=True,
+    )
+    return TaskSummary(task_id=task_id, outcome=outcome, **base)
 
 
 def test_dashboard_inbox_and_sort():

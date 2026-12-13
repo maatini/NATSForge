@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
 import pytest
 
+from orchestrator.sandbox import CommandResult
 from orchestrator.target_contract import (
     ContractError,
     TargetContract,
     _normalize_write_root,
     gate_cli_flags,
+    gate_is_green,
     is_green,
     load_contract,
     preflight,
@@ -148,20 +151,59 @@ def test_write_allowed_prefix_and_dot():
 
 
 def test_run_command_missing_binary_is_127(tmp_path: Path):
-    code, output = run_command(tmp_path, ["natsforge-no-such-bin"])
-    assert code == 127
-    assert "command not found: natsforge-no-such-bin" in output
+    result = run_command(tmp_path, ["natsforge-no-such-bin"], sandbox_mode="process")
+    assert result.exit_code == 127
+    assert result.execution_error == "command not found: natsforge-no-such-bin"
+    assert not result.timed_out
 
 
 def test_run_command_and_is_green_with_script(tmp_path: Path):
     script = tmp_path / "c.py"
     script.write_text("import sys; raise SystemExit(int(sys.argv[1]))\n")
-    code0, _ = run_command(tmp_path, [sys.executable, str(script), "0"])
-    code1, _ = run_command(tmp_path, [sys.executable, str(script), "1"])
-    assert is_green(code0, (0,)) is True
-    assert is_green(code1, (0,)) is False
+    green = run_command(tmp_path, [sys.executable, str(script), "0"], sandbox_mode="process")
+    red = run_command(tmp_path, [sys.executable, str(script), "1"], sandbox_mode="process")
+    assert is_green(green.exit_code, (0,)) is True
+    assert is_green(red.exit_code, (0,)) is False
     assert is_green(5, (0, 5)) is True
     assert is_green(5, (0,)) is False
+
+
+@pytest.mark.parametrize(("exit_code", "red"), [(0, False), (1, True), (2, True), (5, False)])
+def test_python_default_confirms_red(tmp_path: Path, exit_code, red):
+    contract = load_contract(tmp_path)
+    assert contract.confirms_red(CommandResult(exit_code)) is red
+    assert gate_is_green(contract.command, CommandResult(exit_code), (0, 5)) is (exit_code == 0)
+
+
+@pytest.mark.parametrize(("exit_code", "output"), [(124, "timeout"), (127, "command not found")])
+def test_custom_contract_uses_completed_exit_and_ignores_output(tmp_path: Path, exit_code, output):
+    command = [sys.executable, "-c", f"print({output!r}); raise SystemExit({exit_code})"]
+    (tmp_path / "factory.toml").write_text(
+        f'[gate]\ncommand = {json.dumps(command)}\ngreen_exit_codes = [0, {exit_code}]\n'
+        '[tester]\nwrite_roots = ["tests"]\ntester_red_exit_codes = [0, 7]\n'
+    )
+    contract = load_contract(tmp_path)
+    result = run_command(tmp_path, contract.command, sandbox_mode="process")
+    assert result.exit_code == exit_code
+    assert result.output.rstrip() == output
+    assert result.execution_error is None
+    assert not result.timed_out
+    assert contract.confirms_red(result)
+    assert not contract.confirms_red(CommandResult(7))
+    assert gate_is_green(contract.command, result, contract.green_exit_codes)
+    failed = CommandResult(exit_code, execution_error=output)
+    assert not contract.confirms_red(failed)
+    assert not gate_is_green(contract.command, failed, contract.green_exit_codes)
+
+
+def test_custom_contract_defaults_to_excluding_green_exits(tmp_path: Path):
+    (tmp_path / "factory.toml").write_text(
+        '[gate]\ncommand = ["tool"]\ngreen_exit_codes = [0, 7]\n'
+        '[tester]\nwrite_roots = ["tests"]\n'
+    )
+    contract = load_contract(tmp_path)
+    assert not contract.confirms_red(CommandResult(7))
+    assert contract.confirms_red(CommandResult(1))
 
 
 def test_mutable_existing_parses_and_flags(tmp_path: Path):
@@ -371,3 +413,10 @@ def test_preflight_relative_gate_command_checks_repo_file(tmp_path: Path):
     errors, warnings = preflight(tmp_path)
     assert errors == ()
     assert warnings == ()
+
+
+@pytest.mark.parametrize("aborted", [CommandResult(-15), CommandResult(124, timed_out=True)])
+def test_aborted_result_cannot_count_as_red_or_green(tmp_path, aborted):
+    contract = load_contract(tmp_path)
+    assert not contract.confirms_red(aborted)
+    assert not gate_is_green(contract.command, aborted, (aborted.exit_code,))

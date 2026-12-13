@@ -80,7 +80,12 @@ def build_decision_router(deps: AppDeps) -> APIRouter:
         events = idx.events(task_id)
         summary = idx.summary(task_id)
         review_request = latest_request(events)
-        if summary is None or summary.review != "needs_human" or review_request is None:
+        existing = decision_for(review_request, latest_decision(events))
+        if (
+            summary is None
+            or review_request is None
+            or (not summary.awaiting_human and existing is None)
+        ):
             return templates.TemplateResponse(
                 request,
                 "partials/human_decision.html",
@@ -93,7 +98,6 @@ def build_decision_router(deps: AppDeps) -> APIRouter:
                     ),
                 ),
             )
-        existing = decision_for(review_request, latest_decision(events))
         if existing is not None:
             return templates.TemplateResponse(
                 request,

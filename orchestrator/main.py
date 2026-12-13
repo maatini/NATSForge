@@ -2,7 +2,7 @@
 
 Starts one isolated worktree, then planner, tester, builder, gate, and
 reviewer as separate processes. Merge is allowed only after gate.passed
-and review.passed appear on the FACTORY stream. The orchestrator never
+and review.passed and a matching seal appear on the FACTORY stream. The orchestrator never
 inspects builder memory.
 
 The pipeline itself lives in :mod:`orchestrator.pipeline`; this module
@@ -31,7 +31,7 @@ from orchestrator.pipeline import (
 )
 from orchestrator.run_spec import RunSpec
 from orchestrator.sandbox import kill_active_processes
-from orchestrator.strategies import HINT_IDS, RESEARCH_MODES
+from orchestrator.strategies import HINT_IDS, RESEARCH_MODES, get_strategy
 from orchestrator.target_contract import ContractError
 
 
@@ -210,7 +210,7 @@ async def run_pipeline_spec(spec: RunSpec) -> PipelineResult:
 
 
 def _print_result(result: PipelineResult, repo: Path) -> None:
-    allowed = "yes" if result.exit_code == 0 else "no"
+    allowed = "yes" if result.merge_allowed else "pending" if result.pending else "no"
     print()
     print(f"taskId:        {result.task_id}")
     print(f"strategy:      {result.strategy_id} (source: {result.strategy_source})")
@@ -219,13 +219,15 @@ def _print_result(result: PipelineResult, repo: Path) -> None:
         print(f"classified:    {classification.get('artifactType')} · {classification.get('scope')}/{classification.get('risk')} · effort {result.effort_class or classification.get('effortClass')}")
     if result.architecture_shape:
         print(f"architecture:  {result.architecture_shape}")
-    print(f"gate:          {result.gate}")
-    review_label = result.review
+    output_only = get_strategy(result.strategy_id).terminal == "output"
+    gate_label = "not run" if output_only else result.gate
+    print(f"gate:          {gate_label}")
+    review_label = "not run" if output_only else result.review
     if result.review == "passed" and result.review_mode == "demo":
         review_label = "passed (demo)"
     print(f"review:        {review_label}")
     print(f"repairs:       {result.repairs}")
-    if result.review == "needs_human" or result.triage_outcome == "needs_human":
+    if result.pending:
         print("human:         waiting for a decision in the monitor")
     if result.triage_outcome:
         label = f"triage:        {result.triage_outcome}"
@@ -240,12 +242,12 @@ def _print_result(result: PipelineResult, repo: Path) -> None:
             digest = str(artifact.get("sha256") or "")[:12]
             print(f"  {role}: {path} sha256={digest}")
     print(f"reason:        {result.reason}")
-    print(f"worktree:      {result.worktree}")
+    print(f"worktree:      {'removed by --cleanup' if result.cleaned_up else result.worktree}")
     if result.applied:
         print(f"applied:       {len(result.applied)} file(s) -> {repo}")
     elif result.apply_error:
         print(f"apply:         failed: {result.apply_error}")
-    elif allowed == "yes":
+    elif result.merge_allowed and not result.cleaned_up:
         print(
             "Apply:         "
             f"python -m orchestrator.apply --worktree {result.worktree} --repo {repo}"

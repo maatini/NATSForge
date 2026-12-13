@@ -5,7 +5,7 @@
      hx-swap="outerHTML"{% endif %}>
   <div data-panel="overview" id="overview">
     {% include 'partials/stepper.html' %}
-    {% if view.outcome.completed and view.outcome.tone == 'fail' and view.outcome.review != 'needs_human' %}
+    {% if view.outcome.completed and view.outcome.tone == 'fail' %}
       <section class="diagnosis panel">
       {% set failed = view.cards|selectattr('tone','eq','fail')|list|last %}
       <h2>{% if view.outcome.cancelled %}Run cancelled{% elif failed %}{{ failed.role }} · {{ failed.status }}{% else %}Checks not passed{% endif %}</h2>

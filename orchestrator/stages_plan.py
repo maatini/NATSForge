@@ -23,7 +23,6 @@ from orchestrator.nats_client import replay_task_events
 from orchestrator.pipeline_context import PipelineContextBase
 from orchestrator.pipeline_events import _command, _has_type, _run_process
 from orchestrator.target_contract import (
-    is_green,
     run_command,
     test_command_flags,
     tester_cli_flags,
@@ -237,12 +236,13 @@ class PlanStageMixin(PipelineContextBase):
                 status="timeout" if timed_out else "crash",
             )
             return False
-        if is_green(
-            run_command(
-                self.worktree_path, contract.command, timeout=self._stage_timeout()
-            )[0],
-            contract.tester_red_exit_codes or contract.green_exit_codes,
-        ):
+        result = run_command(
+            self.worktree_path, contract.command, timeout=self._stage_timeout()
+        )
+        if result.execution_error is not None:
+            await self._reject(f"tester test command failed to execute: {result.execution_error}")
+            return False
+        if not contract.confirms_red(result):
             await self._reject("tester did not leave failing tests")
             return False
         existing_after = freeze_paths(self.worktree_path, contract.write_roots)

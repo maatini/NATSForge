@@ -6,7 +6,7 @@
          hx-swap="outerHTML"{% endif %}>
   <div class="changes-head">
     <h2>Changes &amp; apply</h2>
-    <span class="muted">{{ file_count }} files{% if additions or deletions %} · <span class="diff-add-count">+{{ additions }}</span> <span class="diff-del-count">−{{ deletions }}</span>{% endif %} · gate {{ gate }} · review {{ review }}</span>
+    <span class="muted">{{ file_count }} files{% if additions or deletions %} · <span class="diff-add-count">+{{ additions }}</span> <span class="diff-del-count">−{{ deletions }}</span>{% endif %}{% if not output_strategy %} · gate {{ gate }} · review {{ review }}{% endif %}</span>
     {% if not completed %}<span class="muted updated" data-updated>updated {{ now_clock }}</span>{% endif %}
   </div>
 
@@ -22,7 +22,7 @@
   {% endif %}
 
   {% if recovery_required %}<p role="alert" class="apply-result tone-warn">Recovery required · Preserve staging files and check the target before retrying.</p>{% endif %}
-  {% if completed and checklist and not output_terminal %}
+  {% if completed and checklist and not output_strategy %}
   <ul class="checklist" aria-label="Apply preconditions">
     {% for item in checklist %}
     <li class="{{ 'ok' if item.ok else 'fail' }}">
@@ -85,7 +85,8 @@
   {% endif %}
 
   <div class="apply-controls">
-    {% if output_terminal %}<p>Output ready · no apply step for this strategy.</p>
+    {% if output_strategy %}
+    {% if output_terminal %}<p>Output ready</p>{% endif %}
     {% else %}
     {% if available %}
     <form class="inline-form"

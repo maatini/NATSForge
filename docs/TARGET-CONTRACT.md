@@ -35,11 +35,13 @@ tester_red_exit_codes = [0, 5]
 
 - `command` ist eine Argumentliste, keine Shell-Zeile. Im Worktree müssen Testwerkzeug und Zielabhängigkeiten verfügbar sein. `mise run install` installiert nur die Fabrikabhängigkeiten.
 - `green_exit_codes` benennt erfolgreiche Ergebnisse. Bei pytest darf Exit `5` (keine Tests) das Gate und die Refactor-Baseline nie bestehen.
-- Trotz des Namens nennt `tester_red_exit_codes` die Codes, die **kein RED belegen** und damit den Start des Builders verhindern. Ohne explizite Angabe im eigenen Vertrag gelten die `green_exit_codes`. Für pytest `5` daher zusätzlich angeben. Ein roter Test allein bestätigt noch nicht die richtige Fehlerursache.
+- `tester_red_exit_codes` schließt diese Exitcodes vom Nachweis eines fehlgeschlagenen Tests (RED) aus. Ohne explizite Angabe im eigenen Vertrag gelten die `green_exit_codes`. Beim Python-Standard belegt Exit `1` RED. Auch Exit `2` ist zulässig, etwa wenn die Tests wegen einer noch fehlenden Implementierung nicht geladen werden können. Exit `0` und `5` sind ausgeschlossen. Für einen eigenen pytest-Vertrag daher `5` zusätzlich angeben.
 - `write_roots` begrenzt die Schreiborte des Testers. Bestehende Tests sind standardmäßig eingefroren. Nur bei fachlich notwendiger Änderung einzelne vorhandene Dateien mit `mutable_existing = ["tests/test_protocol.py"]` unter `[tester]` benennen. Danach gilt der Tester-Lock für die neue Fassung. `.` ist breit und verändert die Lock-Semantik; engere Verzeichnisse bevorzugen.
 - `[gate].ignored_allow` erlaubt gezielt ignorierte Build-Ausgaben wie `target/`. Es fügt sie nicht zum Changeset hinzu. Unerwartete ignorierte Dateien können einen Gate-Reject auslösen.
 
-Ein ungültiger Vertrag oder eine fehlende Gate-Binary kann den Start mit Exit `2` beenden. Werkzeuge im selben Umfeld prüfen, in dem UI bzw. Worker starten. `FACTORY_SANDBOX=docker` betrifft nur den eingefrorenen Testbefehl; das Image braucht seine eigenen Abhängigkeiten.
+Bei einem ungültigen Vertrag oder einer fehlenden Gate-Binary lehnt der deterministische Preflight den Auftrag vor dem ersten Agenten ab. Die CLI meldet dann regulär Exit `1`. Die Kombination einer expliziten Output-Strategie mit `--apply` führt bereits vor dem Start zu Exit `2`. Werkzeuge im selben Umfeld prüfen, in dem UI bzw. Worker starten. Wenn der Testbefehl nach dem Tester nicht startet, ein Timeout erreicht oder durch ein Signal beendet wird, endet der Lauf mit Exit `1` und einer Diagnose. `implement` startet dann keinen Builder. `test-only` liefert erst nach bestätigtem RED die Tests und ihren Lock. Die Ausführungsdiagnose ist unabhängig vom Exitcode des Testwerkzeugs. Ein eigenes Werkzeug kann zum Beispiel die Codes `124` und `127` regulär zurückgeben.
+
+`FACTORY_SANDBOX=docker` führt den eingefrorenen Testbefehl im konfigurierten Image aus. Das Image braucht seine eigenen Abhängigkeiten. Die Fabrik erfasst Startfehler, Timeout und Signalabbruch des Docker-Prozesses. Für reguläre Docker-Exits steht ihr nur der Exitcode des Docker-CLI zur Verfügung. Docker kann Fehler beim Start im Container über dieselben Codes melden wie ein Testwerkzeug.
 
 ## Mitgelieferte Beispiele
 

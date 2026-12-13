@@ -14,6 +14,7 @@ import signal
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
@@ -67,6 +68,20 @@ _KEEP = frozenset(
 
 class SandboxError(RuntimeError):
     """Requested confinement cannot be applied."""
+
+
+@dataclass(frozen=True)
+class CommandResult:
+    """Keep process execution failures distinct from the test tool's exit."""
+
+    exit_code: int
+    output: str = ""
+    execution_error: str | None = None
+    timed_out: bool = False
+
+    @property
+    def completed(self) -> bool:
+        return self.execution_error is None and not self.timed_out and self.exit_code >= 0
 
 
 # PIDs of processes started by this orchestrator. A monitor-side cancel
@@ -185,7 +200,7 @@ def run_command(
     command: Sequence[str],
     timeout: int | None = None,
     sandbox_mode: str | None = None,
-) -> tuple[int, str]:
+) -> CommandResult:
     """Run the frozen test command under process policy or Docker confinement."""
     mode = sandbox_mode if sandbox_mode is not None else (os.environ.get("FACTORY_SANDBOX") or "process")
     mode = mode.strip().lower()
@@ -196,13 +211,15 @@ def run_command(
     return _run_host(worktree, command, timeout)
 
 
-def _run_host(worktree: Path, command: Sequence[str], timeout: int | None) -> tuple[int, str]:
+def _run_host(worktree: Path, command: Sequence[str], timeout: int | None) -> CommandResult:
     env = env_for_role("testcmd", os.environ)
     kwargs: dict = {
         "cwd": str(worktree),
         "stdout": subprocess.PIPE,
         "stderr": subprocess.STDOUT,
         "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
         "env": env,
     }
     if os.name != "nt":
@@ -210,7 +227,10 @@ def _run_host(worktree: Path, command: Sequence[str], timeout: int | None) -> tu
     try:
         proc = subprocess.Popen(list(command), **kwargs)
     except FileNotFoundError:
-        return 127, f"command not found: {command[0]}"
+        detail = f"command not found: {command[0]}"
+        return CommandResult(127, execution_error=detail)
+    except (OSError, ValueError) as exc:
+        return CommandResult(126, execution_error=f"could not start command: {exc}")
     register_process(proc.pid)
     try:
         out, _ = proc.communicate(timeout=timeout)
@@ -221,15 +241,18 @@ def _run_host(worktree: Path, command: Sequence[str], timeout: int | None) -> tu
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             proc.kill()
-        return 124, "timeout"
+        return CommandResult(124, execution_error="timeout", timed_out=True)
     finally:
         unregister_process(proc.pid)
-    output = out or ""
-    code = proc.returncode if proc.returncode is not None else 1
-    return code, output
+    code = proc.returncode
+    if code is None:
+        return CommandResult(1, out or "", "missing process exit status")
+    if code < 0:
+        return CommandResult(code, out or "", f"process terminated by signal {-code}")
+    return CommandResult(code, out or "")
 
 
-def _run_docker(worktree: Path, command: Sequence[str], timeout: int | None) -> tuple[int, str]:
+def _run_docker(worktree: Path, command: Sequence[str], timeout: int | None) -> CommandResult:
     if shutil.which("docker") is None:
         raise SandboxError("FACTORY_SANDBOX=docker but docker is not on PATH")
     image = os.environ.get("FACTORY_SANDBOX_IMAGE") or "python:3.11-slim"

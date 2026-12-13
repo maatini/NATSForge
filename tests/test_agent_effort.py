@@ -56,3 +56,24 @@ async def test_researcher_reports_actual_sdk_effort(tmp_path, monkeypatch):
     assert await researcher.run_researcher(args) == 0
     started = publish.await_args_list[0].args[1]
     assert started["payload"]["effort"] == query.await_args.kwargs["options"].effort == "high"
+
+
+@pytest.mark.parametrize("effort,turns,expected", [("lean", 2, 20), ("thorough", 2, 40),
+                                                  ("standard", 45, 45)])
+async def test_research_command_uses_resolved_budget(tmp_path, monkeypatch, effort, turns, expected):
+    from orchestrator import stages_plan
+    from orchestrator.pipeline_types import PipelinePaths
+
+    p = Pipeline(ticket=tmp_path / "ticket", repo=tmp_path, max_turns=turns, timeout=47)
+    p.worktree = tmp_path
+    p.paths = PipelinePaths.for_task(tmp_path, p.task_id)
+    p._prepare_env()
+    p.state.effort_class = effort
+    run = AsyncMock(return_value=(0, "", False))
+    monkeypatch.setattr(stages_plan, "_run_process", run)
+    monkeypatch.setattr(stages_plan, "replay_task_events",
+                        AsyncMock(return_value=[{"type": "factory.research.published"}]))
+    assert await p._research()
+    cmd, timeout, _, role = run.await_args.args
+    assert role == "researcher" and timeout == 47
+    assert researcher.parse_args(cmd[3:]).max_turns == expected

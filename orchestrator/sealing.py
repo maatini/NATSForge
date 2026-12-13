@@ -1,0 +1,46 @@
+"""Bind the retained seal to the local receipt and pipeline checkpoint."""
+
+import hashlib
+import json
+from pathlib import Path
+
+from orchestrator.apply import ApplyError, Receipt, load_receipt
+from orchestrator.changeset import changeset_hash
+from orchestrator.evidence import verified_seal
+from orchestrator.pipeline_state import PipelineState, StateError
+
+
+def seal_payload(receipt: Receipt) -> dict:
+    baseline = json.dumps(receipt.baseline, sort_keys=True, separators=(",", ":"))
+    return {
+        "changesetHash": receipt.changeset_hash,
+        "gateEventId": receipt.gate_event_id,
+        "reviewEventId": receipt.review_event_id,
+        "reviewVerdict": receipt.review_verdict,
+        "reviewChangesetHash": receipt.review_changeset_hash,
+        "awaitingHuman": receipt.review_verdict == "needs_human",
+        "baselineHash": hashlib.sha256(baseline.encode()).hexdigest(),
+    }
+
+
+def ensure_seal_matches(
+    events: list[dict], state: PipelineState, path: Path, repo: Path
+) -> None:
+    seal = verified_seal(events)
+    if seal is None:
+        raise StateError("incomplete evidence: missing seal or invalid gate or review references")
+    try:
+        receipt = load_receipt(path)
+    except (ApplyError, KeyError, TypeError, AttributeError) as exc:
+        raise StateError(f"incomplete evidence: invalid receipt ({exc})") from exc
+    if (
+        receipt.task_id != state.task_id
+        or receipt.target != str(repo)
+        or state.gate != "passed"
+        or receipt.review_verdict != state.review
+        or receipt.review_changeset_hash != state.review_hash
+        or receipt.changeset_hash != state.changeset_hash
+        or changeset_hash(receipt.files) != receipt.changeset_hash
+        or any(seal.get(k) != v for k, v in seal_payload(receipt).items())
+    ):
+        raise StateError("inconsistent evidence: seal, receipt and checkpoint do not match")

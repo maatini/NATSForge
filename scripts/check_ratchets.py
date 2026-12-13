@@ -21,10 +21,14 @@ FUNCTION_LINE_BUDGET = 180
 
 # Per-module coverage floors (fast suite). Raise-only.
 COVERAGE_FLOORS = {
+    "agents/builder.py": 70.0,
+    "agents/tester.py": 70.0,
+    "agents/verifier.py": 70.0,
     "agents/triage.py": 75.0,
     "agents/planner.py": 60.0,
     "agents/reviewer.py": 70.0,
     "agents/harness.py": 90.0,
+    "orchestrator/main.py": 70.0,
     "orchestrator/pipeline.py": 80.0,
     "orchestrator/worker.py": 80.0,
     "orchestrator/nats_client.py": 60.0,

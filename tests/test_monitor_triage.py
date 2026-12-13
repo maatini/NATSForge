@@ -37,6 +37,57 @@ def _labels(flow) -> list[str]:
     return [step["label"] for step in flow_view(flow)["stepper"]]
 
 
+def _artifacts(strategy: str) -> list[dict]:
+    roles = ("research", "plan") if strategy == "research-only" else ("plan", "tester", "tester-lock")
+    return [{"role": role, "path": f"/work/{role}", "sha256": "a" * 64} for role in roles]
+
+
+@pytest.mark.parametrize("strategy,role", [("research-only", "planner"), ("test-only", "tester")])
+@pytest.mark.parametrize(
+    "case,expected,tone",
+    [
+        ("run", "done", "ok"),
+        ("legacy", "done", "ok"),
+        ("no-artifacts", "failed", "fail"),
+        ("partial", "failed", "fail"),
+        ("crash", "failed", "fail"),
+        ("error", "failed", "fail"),
+        ("rejected", "failed", "fail"),
+        ("cancelled", "cancelled", "fail"),
+    ],
+)
+def test_output_evidence_in_list_and_detail(strategy, role, case, expected, tone):
+    events = [_created(strategy)]
+    if case not in {"legacy", "no-artifacts"}:
+        events.append(_event(AGENT_ORCHESTRATOR, "factory.triage.decided",
+                             {"strategyId": strategy, "outcome": "run", "reason": "selected"}))
+    events.append(_event(role, "factory.agent.started", {"role": role}))
+    if case != "cancelled":
+        events.append(_event(role, "factory.agent.finished",
+                             {"role": role, "status": "crash" if case == "crash" else "ok"}))
+        payload = {"strategyId": strategy, "gate": "rejected", "review": "missing"}
+        if case != "no-artifacts":
+            artifacts = _artifacts(strategy)
+            payload["outputArtifacts"] = artifacts[:-1] if case == "partial" else artifacts
+        if case == "error":
+            payload["reason"] = "test command timed out"
+        if case == "rejected":
+            events.append(_event(AGENT_ORCHESTRATOR, "factory.gate.rejected",
+                                 {"reason": "tester did not leave failing tests"}))
+        events.append(_event(AGENT_ORCHESTRATOR, "factory.task.completed", payload))
+    else:
+        events.append(_event(AGENT_ORCHESTRATOR, "factory.task.cancelled", {"reason": "stopped"}))
+    summary = summarize(TID, events)
+    view = flow_view(build_flow(events))
+    assert task_status(summary) == expected
+    assert summary.output_terminal is (expected == "done")
+    assert summary.merge_allowed == view["outcome"]["merge_allowed"] is False
+    assert summary.progress["tone"] == view["progress"]["tone"] == view["outcome"]["tone"] == tone
+    assert all(step["label"] != "Apply" for step in view["stepper"])
+    if case == "error":
+        assert payload["reason"] in view["outcome"]["reason_detail"]
+
+
 # -- RunContext / build_flow ------------------------------------------------
 
 
@@ -176,7 +227,8 @@ def test_summary_research_only_roles_and_progress_done():
         _event(
             AGENT_ORCHESTRATOR,
             "factory.task.completed",
-            {"gate": "pending", "review": "missing", "strategyId": "research-only"},
+            {"gate": "pending", "review": "missing", "strategyId": "research-only",
+             "outputArtifacts": _artifacts("research-only")},
         ),
     ]
     summary = summarize(TID, events)
@@ -225,7 +277,8 @@ def test_summary_test_only_ends_after_tester_and_does_not_merge():
         _event(
             AGENT_ORCHESTRATOR,
             "factory.task.completed",
-            {"gate": "pending", "review": "missing", "strategyId": "test-only"},
+            {"gate": "pending", "review": "missing", "strategyId": "test-only",
+             "outputArtifacts": _artifacts("test-only")},
         ),
     ]
     summary = summarize(TID, events)
@@ -333,7 +386,8 @@ def test_stepper_test_only_ends_after_tester_without_apply():
         _event(
             AGENT_ORCHESTRATOR,
             "factory.task.completed",
-            {"gate": "pending", "review": "missing", "strategyId": "test-only"},
+            {"gate": "pending", "review": "missing", "strategyId": "test-only",
+             "outputArtifacts": _artifacts("test-only")},
         ),
     ]
     view = flow_view(build_flow(events))
@@ -343,7 +397,7 @@ def test_stepper_test_only_ends_after_tester_without_apply():
     assert view["outcome"]["tone"] == "ok"
     assert view["progress"]["current_label"] == "Done"
     assert view["progress"]["tone"] == "ok"
-    assert view["progress"]["total_steps"] == 2
+    assert view["progress"]["total_steps"] == len(summarize(TID, events).roles)
 
 
 def test_stepper_reject_shows_single_triage_step():

@@ -8,13 +8,14 @@ from pathlib import Path
 from typing import Any
 
 from monitor.activity import Activity, activity_view, derive_activity
-from monitor.flow import format_duration, format_relative, parse_timestamp
-from monitor.projection import REVIEW_EVENTS, Verdicts, merge_allowed, role_of
+from monitor.flow import _duration, format_duration, format_relative, parse_timestamp
+from monitor.projection import REVIEW_EVENTS, Verdicts, role_of
 from monitor.strategies import (
     strategy_includes_researcher,
     strategy_output_terminal,
     strategy_roles,
 )
+from orchestrator.outcome import Outcome
 
 _ROLE_ORDER = ("planner", "tester", "builder", "gate", "reviewer")
 
@@ -60,6 +61,8 @@ class TaskSummary:
     triage_reason_code: str = ""
     activity: Activity | None = None
     incomplete: bool = False
+    outcome: Outcome = Outcome()
+    reason: str = ""
 
     @property
     def progress(self) -> dict[str, Any]:
@@ -68,11 +71,14 @@ class TaskSummary:
 
     @property
     def merge_allowed(self) -> bool:
-        return not self.incomplete and merge_allowed(self.gate, self.review, self.human)
+        return not self.incomplete and self.outcome.merge_allowed
 
     @property
     def awaiting_human(self) -> bool:
-        return not self.incomplete and self.review == "needs_human" and self.human == "missing"
+        return (
+            not self.incomplete and self.outcome.pending
+            and self.review == "needs_human" and self.human == "missing"
+        )
 
     @property
     def triage_rejected(self) -> bool:
@@ -80,13 +86,12 @@ class TaskSummary:
 
     @property
     def output_terminal(self) -> bool:
-        """Output terminal reached (no merge promise): completed run whose
-        strategy ends in ``output`` and which was never triaged away."""
-        return (
-            strategy_output_terminal(self.strategy_id)
-            and self.completed
-            and not self.triage_outcome
-        )
+        """Only published output counts as a successful non-merge run."""
+        return not self.incomplete and self.outcome.success and not self.outcome.merge_allowed
+
+    @property
+    def output_strategy(self) -> bool:
+        return strategy_output_terminal(self.strategy_id)
 
 
 def _pop_role(open_roles: list[str], role: str) -> None:
@@ -104,13 +109,14 @@ def _roles(
     # after the Tester, reject shows no role steps (the stepper renders a
     # single Triage step instead). Legacy runs keep the
     # researcher-only-when-present behaviour.
-    catalog_roles = strategy_roles(strategy_id)
-    if catalog_roles is not None and strategy_id != "implement":
-        names = catalog_roles
-        if "researcher" not in names and has_researcher and strategy_includes_researcher(strategy_id):
-            names = ("researcher",) + names
-    else:
-        names = (("researcher",) if has_researcher else ()) + _ROLE_ORDER
+    names = strategy_roles(strategy_id)
+    if names is None:
+        names = _ROLE_ORDER
+    if strategy_id == "implement" and "triage" not in role_state:
+        names = tuple(name for name in names if name != "triage")
+    if has_researcher and "researcher" not in names and strategy_includes_researcher(strategy_id):
+        insert_at = 1 if names[:1] == ("triage",) else 0
+        names = names[:insert_at] + ("researcher",) + names[insert_at:]
     if triage_outcome == "reject" or strategy_id == "reject":
         names = ()
     if "human" in role_state and names:
@@ -169,16 +175,12 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:  # noq
             triage_reason_code = (
                 str(payload.get("reasonCode") or "") or triage_reason_code
             )
+        elif event_type == "factory.triage.assessed":
+            role_state.setdefault("triage", "ok")
         elif event_type == "factory.triage.decided":
-            decided_strategy = str(payload.get("strategyId") or "")
-            if decided_strategy:
-                strategy_id = decided_strategy
-            decided_outcome = str(payload.get("outcome") or "")
-            if decided_outcome:
-                triage_outcome = decided_outcome
-            decided_reason_code = str(payload.get("reasonCode") or "")
-            if decided_reason_code:
-                triage_reason_code = decided_reason_code
+            strategy_id = str(payload.get("strategyId") or strategy_id)
+            triage_outcome = str(payload.get("outcome") or triage_outcome)
+            triage_reason_code = str(payload.get("reasonCode") or triage_reason_code)
         elif event_type == "factory.agent.started":
             role = role_of(event)
             starts[role] = starts.get(role, 0) + 1
@@ -239,10 +241,14 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:  # noq
         elif event_type == "factory.task.resumed":
             paused = False
 
+    outcome = verdicts.outcome(
+        events, strategy_id=strategy_id, triage_outcome=triage_outcome,
+        completed=completed, cancelled=cancelled, role_state=role_state,
+    )
     gate, review, human = verdicts.gate, verdicts.review, verdicts.human
     if cancelled:
         stage = "cancelled"
-    elif review == "needs_human" and human == "missing":
+    elif outcome.pending and review == "needs_human" and human == "missing":
         stage = "human"
     elif completed:
         stage = "done"
@@ -257,12 +263,6 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:  # noq
         attempt = repairs + 1 if stage == "builder" else max(1, starts.get(stage, 1))
     else:
         attempt = 0
-    start = parse_timestamp(created_at)
-    end = parse_timestamp(events[-1].get("timestamp")) if events else None
-    duration = None
-    if start is not None and end is not None:
-        delta = (end - start).total_seconds()
-        duration = delta if delta >= 0 else None
     return TaskSummary(
         task_id=task_id,
         created_at=created_at,
@@ -278,7 +278,7 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:  # noq
         roles=roles,
         ticket_name=Path(ticket_path).name if ticket_path else None,
         attempt=attempt,
-        duration_s=duration,
+        duration_s=_duration(created_at, last_event_at),
         cancelled=cancelled,
         paused=paused,
         human=human,
@@ -288,6 +288,8 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:  # noq
         triage_outcome=triage_outcome,
         triage_reason_code=triage_reason_code,
         activity=derive_activity(events, stage=stage, worktree=worktree),
+        outcome=outcome,
+        reason=verdicts.reason,
     )
 
 
@@ -344,14 +346,9 @@ def progress_view(
     elif awaiting:
         current_label = "Human decision"
         tone = "run"
-    elif summary.output_terminal:
-        # Output-terminal success (research-only, test-only): output
-        # published, no merge.
-        current_label = "Done"
-        tone = "ok"
     elif settled:
-        current_label = "Done" if summary.merge_allowed else "Finished"
-        tone = "ok" if summary.merge_allowed else "fail"
+        current_label = "Done" if successful else "Finished"
+        tone = "ok" if successful else "fail"
     elif summary.paused:
         current_label = "Paused"
         tone = "run"

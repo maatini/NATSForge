@@ -193,7 +193,7 @@ async def run_tester(args: argparse.Namespace) -> int:
             setting_sources=[],
         )
         await run_query_with_fallback(
-            query, prompt=prompt, options=options, role="tester",
+            query, prompt=prompt, options=options, role="tester", require_result=True,
         )
         await publish_event(
             js,

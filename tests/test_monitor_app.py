@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import threading
+from html.parser import HTMLParser
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -21,6 +22,8 @@ from events.schema import (
 )
 from monitor.app import create_app
 from monitor.index import EventIndex
+from monitor.runs import RunHandle, RunManager
+from tests.monitor_events import seal_events
 
 
 def _flattened_routes(app) -> list:
@@ -239,6 +242,46 @@ def test_summary_partial_tracks_events_and_stops_after_completion(tmp_path: Path
 
 def test_summary_unknown_404():
     assert _client().get("/tasks/nope/summary").status_code == 404
+
+
+class _FragmentRoots(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.depth = 0
+        self.roots = []
+
+    def handle_starttag(self, tag, attrs):
+        if self.depth == 0:
+            self.roots.append(dict(attrs))
+        if tag not in {"input", "br", "img", "hr", "wbr"}:
+            self.depth += 1
+
+    def handle_endtag(self, tag):
+        self.depth -= 1
+
+
+def test_each_polling_fragment_replaces_one_matching_root(tmp_path):
+    index = EventIndex()
+    index.ingest(make_event("poll", AGENT_ORCHESTRATOR, "factory.task.created", {}))
+    runs = RunManager(factory_root=tmp_path, worktree_root=tmp_path, nats_url="nats://example:4222")
+    runs._runs["poll"] = RunHandle(
+        "poll", tmp_path / "ticket.md", "ticket.md", tmp_path, tmp_path / "log",
+        started_at=1, state="queued", launcher="queue",
+    )
+    client = TestClient(create_app(index=index, worktree_root=tmp_path, runs=runs))
+    for path, target in (
+        ("summary", "task-summary"), ("flow", "flow"), ("changes", "changes"),
+        ("actions", "run-actions"), ("sources", "sources"), ("console", "run-console"),
+    ):
+        url = f"/tasks/poll/{path}"
+        response = client.get(url)
+        assert response.status_code == 200
+        parser = _FragmentRoots()
+        parser.feed(response.text)
+        assert parser.depth == 0 and len(parser.roots) == 1, path
+        root = parser.roots[0]
+        assert root["id"] == target
+        assert root["hx-get"] == url and root["hx-swap"] == "outerHTML"
 
 
 def test_summary_partial_is_single_root_without_heading(tmp_path: Path):
@@ -564,7 +607,7 @@ def _flow_index(tmp_path: Path) -> tuple[EventIndex, str]:
             {"gate": "passed", "review": "passed"},
         ),
     ]
-    for event in events:
+    for event in seal_events(events):
         index.ingest(event)
     return index, task_id
 

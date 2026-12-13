@@ -808,3 +808,26 @@ def test_readme_fake_run(nats_url, tmp_path, monkeypatch, capsys):
         main()
     assert result.value.code == 0
     assert 'Merge allowed: yes' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("strategy,roles", [
+    ("research-only", ("research", "plan")), ("test-only", ("tester", "tester-lock")),
+])
+def test_output_cli_requires_deliverables_and_never_advertises_apply(tmp_path, capsys, strategy, roles):
+    from orchestrator.main import _print_result
+
+    p = Pipeline(repo=_copy_target(tmp_path), ticket=SAMPLE_TICKET, strategy=strategy)
+    p.state.strategy_id = strategy
+    p.state.stage = "done"
+    p.state.output_artifacts = tuple(
+        {"role": role, "path": role, "sha256": "a" * 64} for role in roles
+    )
+    result = p._result()
+    _print_result(result, p.repo)
+    output = capsys.readouterr().out
+    assert result.exit_code == 0
+    assert "Merge allowed: no" in output and "orchestrator.apply" not in output
+    p.state.output_artifacts = p.state.output_artifacts[:1]
+    result = p._result()
+    assert result.exit_code == 1
+    assert "artifact" in result.reason

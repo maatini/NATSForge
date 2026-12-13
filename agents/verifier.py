@@ -148,8 +148,9 @@ async def run_verifier(args: argparse.Namespace) -> int:
                 lock = json.loads(lock_path.read_text(encoding="utf-8"))
         command = list(args.test_command)
         greens = args.green_exit or [0]
-        exit_code, output = run_command(worktree, command, timeout=args.timeout)
-        tests_ok = gate_is_green(command, exit_code, greens)
+        result = run_command(worktree, command, timeout=args.timeout)
+        output = result.output or result.execution_error or ""
+        tests_ok = gate_is_green(command, result, greens)
         entries = snapshot_changes(worktree)
         live_hash = changeset_hash(entries)
         ignored = ignored_paths(worktree, tuple(args.ignored_allow or ()))
@@ -158,7 +159,9 @@ async def run_verifier(args: argparse.Namespace) -> int:
             violated = lock_intact(worktree, lock)
             if violated:
                 gate, reason = "rejected", f"tester lock violated: {violated}"
-        if not tests_ok:
+        if result.execution_error is not None:
+            reason = f"test command failed to execute: {result.execution_error}"
+        elif not tests_ok:
             reason = f"tests failed:\n{output[-2000:]}"
         if args.output_dir:
             try:
@@ -177,8 +180,8 @@ async def run_verifier(args: argparse.Namespace) -> int:
                             "kind": "tests",
                             **artifact,
                             "testCommand": command,
-                            "exitCode": exit_code,
-                            "timedOut": output == "timeout",
+                            "exitCode": result.exit_code,
+                            "timedOut": result.timed_out,
                         },
                     ),
                 )
@@ -194,7 +197,7 @@ async def run_verifier(args: argparse.Namespace) -> int:
                     "eventCount": len(events),
                     "changesetHash": live_hash,
                     "testCommand": command,
-                    "exitCode": exit_code,
+                "exitCode": result.exit_code,
                 },
             ),
         )

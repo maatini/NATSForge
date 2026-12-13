@@ -430,20 +430,16 @@ def _triage_repair_line(event_type, payload, label, worktree, sidecar_dir):
     if event_type == SUBJECTS["factory.task.completed"]:
         gate = str(payload.get("gate") or "pending")
         review = str(payload.get("review") or "missing")
-        allowed = gate == "passed" and review == "passed"
+        # A single completion cannot establish seal validity or output success.
         reason = str(payload.get("reason") or "")
-        text = (
-            f"Run finished · Merge allowed: {'YES' if allowed else 'NO'}"
-            f" · gate {gate} · review {review}"
-        )
+        text = f"Run finished · gate {gate} · review {review}"
         if reason:
             text = f"{text} · {first_line(reason)}"
         return EventLine(
             kind="completed",
             text=text,
             detail=reason,
-            tone="ok" if allowed else "fail",
-            chips=("merge allowed",) if allowed else ("merge blocked",),
+            tone="muted",
         )
 
 

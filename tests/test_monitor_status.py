@@ -11,6 +11,7 @@ from events.schema import (
     make_event,
 )
 from monitor.status import summarize
+from tests.monitor_events import seal_events
 
 TID = "task-a"
 
@@ -198,7 +199,7 @@ def test_summary_attempt_counts_repairs():
     assert summary.repairs == 1
 
 
-def test_summary_merge_allowed_only_with_both_passes():
+def test_summary_merge_requires_verified_seal_and_completion():
     events = [
         make_event(TID, AGENT_ORCHESTRATOR, SUBJECTS["factory.task.created"], {}),
         make_event(TID, AGENT_VERIFIER, SUBJECTS["factory.verifier.started"], {}),
@@ -207,7 +208,15 @@ def test_summary_merge_allowed_only_with_both_passes():
         make_event(TID, AGENT_REVIEWER, SUBJECTS["factory.review.passed"], {"reason": "ok"}),
         make_event(TID, AGENT_ORCHESTRATOR, SUBJECTS["factory.task.completed"], {}),
     ]
-    summary = summarize(TID, events)
+    from monitor.flow import build_flow
+
+    sealed = seal_events(events)
+    wrong_id = seal_events(events)
+    wrong_id[-2]["payload"]["reviewEventId"] = "missing"
+    for partial in (events, sealed[:-1], sealed[1:], wrong_id):
+        assert not summarize(TID, partial).merge_allowed
+        assert not build_flow(partial).outcome.merge_allowed
+    summary = summarize(TID, sealed)
     assert summary.merge_allowed is True
     assert summary.attempt == 0
     assert summary.duration_s is not None

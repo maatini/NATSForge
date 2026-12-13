@@ -131,3 +131,38 @@ def test_from_namespace_maps_cli_args():
     assert spec.strategy == "refactor"
     assert spec.cleanup is True
     assert spec.to_argv()[:2] == ["--ticket", "t.md"]
+
+
+@pytest.mark.parametrize("mode,turns,timeout", [("auto", None, None), ("on", 32, 99), ("off", 2, 10)])
+async def test_same_run_spec_through_all_launchers(tmp_path, monkeypatch, mode, turns, timeout):
+    from unittest.mock import AsyncMock
+
+    from events.schema import make_event
+    from monitor.runs import RunManager
+    from orchestrator.main import parse_args
+    from orchestrator.pipeline import Pipeline
+    from orchestrator.worker import command_argv, parse_command
+
+    for env in ("FACTORY_MAX_TURNS", "FACTORY_TIMEOUT_SECONDS", "FACTORY_MAX_REPAIRS"):
+        monkeypatch.delenv(env, raising=False)
+    repo = tmp_path / "examples" / "example"
+    repo.mkdir(parents=True)
+    (repo / "utils.py").touch()
+    root = tmp_path / "wt"
+    manager = RunManager(factory_root=tmp_path, worktree_root=root, nats_url="unused")
+    launch = AsyncMock()
+    monkeypatch.setattr(manager, "_launch", launch)
+    await manager.start(ticket="# Plan", repo="example", strategy="test-only",
+                        research_mode=mode, max_turns=turns, timeout=timeout)
+    handle, payload = launch.await_args.args
+    event = make_event(handle.task_id, "monitor", "factory.command.requested", payload)
+    worker = parse_command(event, factory_root=tmp_path, worktree_root=root)
+    spec = RunSpec(ticket=handle.ticket_path, repo=repo, task_id=handle.task_id,
+                   worktree_root=root, max_turns=turns, timeout=timeout,
+                   strategy="test-only", research_mode=mode)
+    for argv in (spec.to_argv(), command_argv(worker, worktree_root=root)[3:], handle.extra["cmd"][3:]):
+        parsed = RunSpec.from_namespace(parse_args(argv))
+        p = Pipeline(parsed)
+        assert p.strategy_hint == spec.strategy
+        assert p.research_mode == spec.research_mode
+        assert (p.operator_max_turns, p.operator_timeout, p.operator_max_repairs) == (turns, timeout, None)

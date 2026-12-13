@@ -21,9 +21,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from monitor.projection import role_of as _role_of  # noqa: F401 (compatibility)
+
+if TYPE_CHECKING:
+    from monitor.status import TaskSummary
 
 ROLE_ORDER = ("triage", "researcher", "planner", "tester", "builder", "gate", "reviewer")
 
@@ -141,6 +144,7 @@ class Flow:
     context: RunContext
     runs: list[StageRun]
     outcome: Outcome
+    summary: TaskSummary
     orphans: list[dict[str, Any]] = field(default_factory=list)
     event_count: int = 0
     created_at: str | None = None
@@ -338,8 +342,11 @@ def _finish_result(payload: dict[str, Any]) -> str:
     return "finished"
 
 
-def build_flow(events: list[dict[str, Any]], *, worktree_root: Path | None = None) -> Flow:
+def build_flow(
+    events: list[dict[str, Any]], *, worktree_root: Path | None = None,
+    summary: TaskSummary | None = None,
+) -> Flow:
     # Complex aggregation lives in monitor.flow_build (plan Phase 3C).
     from monitor.flow_build import _FlowBuilder
 
-    return _FlowBuilder(worktree_root).build(events)
+    return _FlowBuilder(worktree_root).build(events, summary)

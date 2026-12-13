@@ -193,7 +193,7 @@ async def run_builder(args: argparse.Namespace) -> int:
         # Hooks already published tool/file evidence; the replayed
         # fallback session (if any) publishes its own attempt's events.
         await run_query_with_fallback(
-            query, prompt=prompt, options=options, role="builder",
+            query, prompt=prompt, options=options, role="builder", require_result=True,
         )
         await publish_event(
             js,

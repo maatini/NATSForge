@@ -121,14 +121,15 @@ async def test_run_process_timeout_kills_child_process_group(tmp_path: Path):
 def test_run_command_timeout(tmp_path: Path):
     script = tmp_path / "sleep.py"
     script.write_text("import time; time.sleep(30)\n")
-    code, output = run_command(
+    result = run_command(
         tmp_path,
         [sys.executable, str(script)],
         timeout=1,
         sandbox_mode="process",
     )
-    assert code == 124
-    assert "timeout" in output.lower() or code == 124
+    assert result.exit_code == 124
+    assert result.execution_error == "timeout"
+    assert result.timed_out
 
 
 def test_docker_mode_without_docker_raises(tmp_path: Path, monkeypatch):

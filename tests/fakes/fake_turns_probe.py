@@ -48,6 +48,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--triage", default=None)
     parser.add_argument("--architecture", default=None)
     parser.add_argument("--effort", default=None)
+    parser.add_argument("--has-write-roots", action="store_true")
     parser.add_argument("--probe-role", required=True)
     return parser.parse_args(argv)
 
@@ -121,14 +122,12 @@ async def run(args: argparse.Namespace) -> int:
         elif role == "builder":
             (worktree / "utils.py").write_text("def add(a, b):\n    return a + b\n")
         elif role == "triage":
-            import json as _json
-
             out_path = Path(args.output)
             out_path.parent.mkdir(parents=True, exist_ok=True)
             record = {
                 "workIntent": "implement",
                 "artifactType": "existing-change",
-                "scope": "small",
+                "scope": "medium",
                 "risk": "low",
                 "confidence": "high",
                 "needsResearch": False,
@@ -143,7 +142,7 @@ async def run(args: argparse.Namespace) -> int:
                     "rationale": "probe",
                 },
             }
-            out_path.write_text(_json.dumps(record))
+            out_path.write_text(json.dumps(record))
             await publish_event(
                 js,
                 make_event(

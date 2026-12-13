@@ -14,10 +14,6 @@ restored. That is intentional: evidence is reused only while the
 checkpoint still describes the tree. ``state.stage == "sealed"`` redoes
 the pending apply only, ``"done"`` returns the recorded result without
 publishing new events.
-
-Events, the gate/review protocol and :class:`PipelineResult` are
-unchanged; this module only moves the previous inline behaviour into
-named stages.
 """
 
 from __future__ import annotations
@@ -36,6 +32,7 @@ from orchestrator.classification import (
     resolve_role_turns,
 )
 from orchestrator.nats_client import connect_js, publish_event
+from orchestrator.outcome import decide_outcome
 from orchestrator.pipeline_context import PipelineContextBase
 from orchestrator.pipeline_events import (  # noqa: F401  (re-exported)
     _command,
@@ -71,6 +68,7 @@ from orchestrator.strategies import (
     UnknownStrategyError,
     get_strategy,
     is_valid_hint,
+    next_stage,
 )
 from orchestrator.strategies import (
     STAGES as STRATEGY_STAGES,
@@ -95,41 +93,6 @@ FACTORY_ROOT = Path(__file__).resolve().parents[1]
 STAGES: tuple[str, ...] = STRATEGY_STAGES
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 class Pipeline(
     PipelineSetupMixin,
     TriageStageMixin,
@@ -138,7 +101,7 @@ class Pipeline(
     ReviewStageMixin,
     PipelineContextBase,
 ):
-    """One run: one worktree, six stages, one durable checkpoint per stage."""
+    """One worktree with a durable checkpoint after each stage."""
 
     def __init__(self, spec: RunSpec | None = None, **kwargs: Any) -> None:
         # One specification for every launcher (orchestrator.run_spec);
@@ -217,12 +180,7 @@ class Pipeline(
         self.triage = decision
         self.strategy: Strategy = get_strategy(resolved_id)
         self.strategy_source = source
-        if decision.outcome != "run":
-            self.strategy_id = resolved_id
-        elif hint != "auto":
-            self.strategy_id = hint
-        else:
-            self.strategy_id = "implement"
+        self.strategy_id = resolved_id
         if research_mode is None:
             research_mode = "on" if researcher is not None else "auto"
         if research_mode not in RESEARCH_MODES:
@@ -277,7 +235,6 @@ class Pipeline(
         self.env: dict[str, str] = {}
         self.common: list[str] = []
 
-
     # -- run ---------------------------------------------------------------
 
     async def execute(self) -> PipelineResult:
@@ -291,7 +248,7 @@ class Pipeline(
                 # zero agent turns. task.created was published (with the
                 # triage fields) by _create_worktree before this point.
                 await self._publish_triage_terminal()
-                return self._terminal_result()
+                return self._result()
             if not finished:
                 await self._run_stages()
                 await self._publish_completed()
@@ -323,20 +280,7 @@ class Pipeline(
                     },
                 ),
             )
-            return PipelineResult(
-                self.task_id,
-                self.state.gate,
-                reason,
-                self.worktree or Path("."),
-                1,
-                self.state.review,
-                self.state.repairs,
-                strategy_id=self.state.strategy_id,
-                strategy_source=self.state.strategy_source,
-                triage_outcome=self.state.triage_outcome,
-                triage_reason_code=self.state.triage_reason_code,
-                output_artifacts=self.state.output_artifacts,
-            )
+            return self._result(error=reason)
         finally:
             if self.cleanup and self.worktree is not None:
                 remove_worktree(self.repo, self.worktree, self.task_id)
@@ -353,63 +297,36 @@ class Pipeline(
             "review": self._review,
             "sealed": self._seal_apply,
         }
+        if self.state.triage_outcome == "needs_human":
+            return
         if self.state.stage == "sealed":
             # Review is already done and sealed; finish the pending apply.
             await self._apply_sealed()
             self._advance("done")
             return
-        # The strategy's stage list drives the walk; STAGES stays the
-        # checkpoint vocabulary. The walk re-reads the current strategy
-        # after every stage because the triage stage may resolve a new
-        # workflow (catalog v3 layer 1). A stage the strategy does not
-        # declare (e.g. test under docs) is skipped, never invented.
-        # The researcher stage is not part of the implement/docs stage
-        # lists: it runs before plan when the classification (or the
-        # operator) requires it, and advances to the "research" milestone.
-        # Fail closed on resume: a checkpoint past "triage" without a
-        # stored classification cannot be trusted.
         if (
-            STAGES.index(self.state.stage) > STAGES.index("triage")
+            STAGES.index(self.state.stage) >= STAGES.index("triage")
             and self.state.classification is None
             and self.state.strategy_catalog_version == CATALOG_VERSION
             and self.state.strategy_id != "reject"
         ):
             raise StateError(
-                "checkpoint is past the triage stage but carries no "
+                "checkpoint is at or past the triage stage but carries no "
                 "classification; refusing to resume on guessed evidence"
             )
-        current = (
-            STAGES.index(self.state.stage) if self.state.stage in STAGES else -1
-        )
         while True:
-            strategy = get_strategy(self.state.strategy_id)
-            if (
-                self.state.stage in ("created", "triage")
-                and strategy.allow_researcher
-                and self._research_required_now()
-            ):
-                if await self._research():
-                    self._advance("research")
-                    current = STAGES.index("research")
-                    if self.state.triage_outcome == "needs_human":
-                        return
-                    continue
-                return
-            next_stage = None
-            for stage in strategy.stages:
-                if STAGES.index(stage) > current:
-                    next_stage = stage
-                    break
-            if next_stage is None:
+            # Triage may change both the workflow and the research budget.
+            stage = next_stage(
+                get_strategy(self.state.strategy_id),
+                self.state.stage,
+                self._research_required_now(),
+            )
+            if stage is None:
                 self._advance("done")
                 return
-            completed = await handlers[next_stage]()
-            if not completed:
+            if not await handlers[stage]():
                 return
-            self._advance(next_stage)
-            current = STAGES.index(next_stage)
-            if self.state.triage_outcome == "needs_human":
-                return
+            self._advance(stage)
 
     def _advance(self, stage: str) -> None:
         """Checkpoint: hash the worktree and record the completed milestone."""
@@ -443,102 +360,61 @@ class Pipeline(
         _turns, timeout, _repairs = self._budgets()
         return timeout
 
-
     def _research_module(self) -> str:
         return self.researcher or "agents.researcher"
 
-
-
-
-
-
-    def _result(self) -> PipelineResult:
-        strategy = get_strategy(self.state.strategy_id)
-        if strategy.terminal == "output":
-            ok = (
-                self.state.triage_outcome == ""
-                and self.state.stage == "done"
-                and self.state.apply_error is None
-                and not self.state.reason
-            )
-            exit_code = 0 if ok else 1
-        elif strategy.terminal == "reject":
-            exit_code = 1
-        else:
-            passed = (
-                self.state.gate == "passed"
-                and self.state.review == "passed"
-                and self.state.apply_error is None
-                and self.state.triage_outcome == ""
-            )
-            exit_code = 0 if passed else 1
-        return PipelineResult(
-            self.task_id,
-            self.state.gate,
-            self.state.reason,
-            self.worktree or Path("."),
-            exit_code,
-            self.state.review,
-            self.state.repairs,
-            self.state.applied,
-            self.state.apply_error,
-            self.state.review_mode,
-            strategy_id=self.state.strategy_id,
-            strategy_source=self.state.strategy_source,
-            triage_outcome=self.state.triage_outcome,
-            triage_reason_code=self.state.triage_reason_code,
-            output_artifacts=self.state.output_artifacts,
+    def _result(self, *, error: str = "") -> PipelineResult:
+        state = self.state
+        done = state.stage == "done"
+        summary = self._classification_dict()
+        outcome = decide_outcome(
+            strategy_id=state.strategy_id,
+            completed=done,
+            gate=state.gate,
+            review=state.review,
+            # Merge workflows can only reach done through _seal_apply.
+            # Resume additionally validates the receipt and retained seal.
+            sealed=done and state.review in ("passed", "needs_human"),
+            triage_outcome=state.triage_outcome,
+            artifacts=state.output_artifacts,
+            reason=state.reason,
+            aborted=bool(error),
+            apply_error=state.apply_error,
         )
-
-    def _terminal_result(self) -> PipelineResult:
+        reason = error or state.reason or state.triage_reason
+        if (done and not reason and not outcome.success
+                and get_strategy(state.strategy_id).terminal == "output"):
+            reason = "incomplete output artifacts"
         return PipelineResult(
-            self.task_id,
-            self.state.gate,
-            self.state.reason,
-            self.worktree or Path("."),
-            1,
-            self.state.review,
-            self.state.repairs,
-            strategy_id=self.state.strategy_id,
-            strategy_source=self.state.strategy_source,
-            triage_outcome=self.state.triage_outcome,
-            triage_reason_code=self.state.triage_reason_code,
-            output_artifacts=self.state.output_artifacts,
+            task_id=self.task_id,
+            gate=state.gate,
+            reason=reason,
+            worktree=self.worktree or Path("."),
+            exit_code=0 if outcome.success else 1,
+            review=state.review,
+            repairs=state.repairs,
+            applied=state.applied,
+            apply_error=state.apply_error,
+            review_mode=state.review_mode,
+            strategy_id=state.strategy_id,
+            strategy_source=state.strategy_source,
+            triage_outcome=state.triage_outcome,
+            triage_reason_code=state.triage_reason_code,
+            output_artifacts=state.output_artifacts,
+            classification=summary,
+            effort_class=state.effort_class,
+            architecture_shape=(summary or {}).get("architectureShape", ""),
+            merge_allowed=outcome.merge_allowed,
+            pending=outcome.pending,
+            cleaned_up=self.cleanup and self.worktree is not None,
         )
-
-
-
-
-    # -- worktree / state --------------------------------------------------
 
     def _paths(self) -> PipelinePaths:
         assert self.paths is not None
         return self.paths
-
-
-
-
-
-
-    # -- stage helpers -----------------------------------------------------
-
 
     @property
     def worktree_path(self) -> Path:
         """The open worktree; assigned before any stage handler runs."""
         assert self.worktree is not None
         return self.worktree
-
-
-
-
-    # -- stages ------------------------------------------------------------
-
-
-
-
-
-
-
-
-

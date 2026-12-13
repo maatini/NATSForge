@@ -14,6 +14,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from orchestrator.sandbox import CommandResult, SandboxError
+from orchestrator.sandbox import run_command as run_sandboxed
+
 CONTRACT_FILE = "factory.toml"
 
 # Windows drive prefix ("C:") and UNC paths ("\\server") never name
@@ -29,6 +32,10 @@ class TargetContract:
     tester_red_exit_codes: tuple[int, ...] = ()
     ignored_allow: tuple[str, ...] = ()
     mutable_existing: tuple[str, ...] = ()
+
+    def confirms_red(self, result: CommandResult) -> bool:
+        excluded = self.tester_red_exit_codes or self.green_exit_codes
+        return result.completed and not is_green(result.exit_code, excluded)
 
 
 class ContractError(ValueError):
@@ -415,21 +422,26 @@ def run_command(
     command: Sequence[str],
     timeout: int | None = None,
     sandbox_mode: str | None = None,
-) -> tuple[int, str]:
-    from orchestrator.sandbox import run_command as _sandboxed
-
-    return _sandboxed(worktree, command, timeout=timeout, sandbox_mode=sandbox_mode)
+) -> CommandResult:
+    try:
+        return run_sandboxed(worktree, command, timeout=timeout, sandbox_mode=sandbox_mode)
+    except SandboxError as exc:
+        return CommandResult(1, execution_error=str(exc))
 
 
 def is_green(exit_code: int, green_exit_codes: Sequence[int]) -> bool:
     return exit_code in green_exit_codes
 
 
-def gate_is_green(command: Sequence[str], exit_code: int, green_exit_codes: Sequence[int]) -> bool:
+def gate_is_green(
+    command: Sequence[str], result: CommandResult, green_exit_codes: Sequence[int]
+) -> bool:
     """The gate and refactor baseline require collected tests, unlike tester RED."""
-    if exit_code == 5 and any("pytest" in part for part in command):
+    if not result.completed:
         return False
-    return is_green(exit_code, green_exit_codes)
+    if result.exit_code == 5 and any("pytest" in part for part in command):
+        return False
+    return is_green(result.exit_code, green_exit_codes)
 
 
 def write_allowed(rel_posix: str, write_roots: Sequence[str]) -> bool:

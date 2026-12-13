@@ -949,3 +949,29 @@ async def test_tester_rewriting_unlisted_existing_test_still_rejected(
     )
     assert result.exit_code == 1
     assert "tester modified existing tests" in result.reason
+
+
+@pytest.mark.parametrize("mode", ["on", None])
+async def test_forced_research_respects_auto_triage(nats_url, tmp_path, monkeypatch, mode):
+    monkeypatch.setenv("FAKE_TRIAGE_WORK_INTENT", "test-only")
+    result = await _run(
+        nats_url, tmp_path, "forced-research", repo=_copy_target(tmp_path),
+        strategy="auto", researcher=str(FAKE_RESEARCHER), research_mode=mode, cleanup=False,
+    )
+    assert result.strategy_id == "test-only"
+    assert result.exit_code == 0
+    events = await _events(nats_url, result.task_id)
+    types = [e["type"] for e in events]
+    decided = types.index("factory.triage.decided")
+    starts = [(i, e["payload"]["role"]) for i, e in enumerate(events)
+              if e["type"] == "factory.agent.started"]
+    assert [role for i, role in starts if i > decided] == ["researcher", "planner", "tester"]
+    assert not any(i < decided and role != "triage" for i, role in starts)
+    assert {"tester", "tester-lock"} <= {a["role"] for a in result.output_artifacts}
+    state = json.loads((tmp_path / "wt" / "_meta" / result.task_id / "state.json").read_text())
+    decision = events[decided]["payload"]
+    assert state["strategyId"] == decision["strategyId"] == result.strategy_id
+    assert state["strategySource"] == decision["source"] == result.strategy_source
+    assert state["effortClass"] == decision["classification"]["effortClass"] == result.effort_class
+    assert result.classification == decision["classification"]
+    assert result.architecture_shape == "existing-tree"

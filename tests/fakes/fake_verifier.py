@@ -24,7 +24,7 @@ from events.schema import AGENT_VERIFIER, SUBJECTS, make_event
 from orchestrator.changeset import changeset_hash, lock_intact, snapshot_changes
 from orchestrator.nats_client import connect_js, publish_event, replay_task_events
 from orchestrator.outputs import write_output
-from orchestrator.target_contract import is_green, run_command
+from orchestrator.target_contract import gate_is_green, run_command
 from orchestrator.worktree import git_diff
 
 
@@ -63,8 +63,9 @@ async def run(args: argparse.Namespace) -> int:
         forced = os.environ.get("FAKE_GATE", "").lower()
         command = list(args.test_command)
         greens = args.green_exit or [0]
-        exit_code, output = run_command(worktree, command, timeout=args.timeout)
-        tests_ok = is_green(exit_code, greens)
+        result = run_command(worktree, command, timeout=args.timeout)
+        output = result.output or result.execution_error or ""
+        tests_ok = gate_is_green(command, result, greens)
         live_hash = changeset_hash(snapshot_changes(worktree))
         if args.output_dir:
             artifact = write_output(Path(args.output_dir), "gate", "tests", output)
@@ -79,8 +80,8 @@ async def run(args: argparse.Namespace) -> int:
                         "kind": "tests",
                         **artifact,
                         "testCommand": command,
-                        "exitCode": exit_code,
-                        "timedOut": output == "timeout",
+                        "exitCode": result.exit_code,
+                        "timedOut": result.timed_out,
                     },
                 ),
             )
@@ -95,7 +96,7 @@ async def run(args: argparse.Namespace) -> int:
                     {
                         "reason": reason,
                         "testCommand": command,
-                        "exitCode": exit_code,
+                        "exitCode": result.exit_code,
                         "changesetHash": live_hash,
                     },
                 ),
@@ -116,7 +117,7 @@ async def run(args: argparse.Namespace) -> int:
                             {
                                 "reason": f"tester lock violated: {violated}",
                                 "testCommand": command,
-                                "exitCode": exit_code,
+                            "exitCode": result.exit_code,
                                 "changesetHash": live_hash,
                             },
                         ),
@@ -131,7 +132,7 @@ async def run(args: argparse.Namespace) -> int:
                 {
                     "reason": "tests passed; events and diff present",
                     "testCommand": command,
-                    "exitCode": exit_code,
+                    "exitCode": result.exit_code,
                     "changesetHash": live_hash,
                 },
             ),

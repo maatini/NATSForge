@@ -220,6 +220,7 @@ async def test_pipeline_passes_operator_max_turns_to_every_stage(
         max_turns=200,
         timeout=60,
         cleanup=True,
+        triage_agent=argv_for("triage"),
         planner=argv_for("planner"),
         tester=argv_for("tester"),
         builder=argv_for("builder"),
@@ -231,6 +232,7 @@ async def test_pipeline_passes_operator_max_turns_to_every_stage(
     assert result.gate == "passed"
     seen = json.loads(turns_out.read_text())
     assert seen == {
+        "triage": 200,
         "researcher": 200,
         "planner": 200,
         "tester": 200,
@@ -239,7 +241,7 @@ async def test_pipeline_passes_operator_max_turns_to_every_stage(
     }
 
 
-async def test_pipeline_max_turns_default_keeps_role_floors(
+async def test_pipeline_max_turns_keeps_standard_class_floors(
     nats_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     from orchestrator.main import run_pipeline
@@ -260,6 +262,7 @@ async def test_pipeline_max_turns_default_keeps_role_floors(
         max_turns=5,
         timeout=60,
         cleanup=True,
+        triage_agent=argv_for("triage"),
         planner=argv_for("planner"),
         tester=argv_for("tester"),
         builder=argv_for("builder"),
@@ -271,10 +274,11 @@ async def test_pipeline_max_turns_default_keeps_role_floors(
     assert result.gate == "passed"
     seen = json.loads(turns_out.read_text())
     assert seen == {
+        "triage": 12,
         "researcher": 30,
         "planner": 20,
         "tester": 20,
-        "builder": 5,
+        "builder": 20,
         "reviewer": 12,
     }
 

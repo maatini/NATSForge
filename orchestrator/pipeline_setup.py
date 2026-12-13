@@ -26,6 +26,7 @@ from orchestrator.pipeline_state import (
     ensure_strategy_matches,
 )
 from orchestrator.pipeline_types import PipelinePaths
+from orchestrator.sealing import ensure_seal_matches
 from orchestrator.strategies import (
     CATALOG_VERSION,
 )
@@ -62,11 +63,14 @@ class PipelineSetupMixin(PipelineContextBase):
         ensure_strategy_matches(state, self.strategy_hint)
         ensure_checkpoint_matches(state, worktree)
         history = await replay_task_events(self.js, self.task_id)
-        if not intact_history(
-            history,
-            require_seal=state.stage == "sealed"
-            and state.review in ("passed", "needs_human"),
+        # A receipt at the review checkpoint can mean a crash on either
+        # side of publication. Never recreate a seal missing from history.
+        if state.review in ("passed", "needs_human") and (
+            state.stage in ("sealed", "done")
+            or (state.stage == "review" and self._paths().receipt.exists())
         ):
+            ensure_seal_matches(history, state, self._paths().receipt, self.repo)
+        elif not intact_history(history):
             raise StateError(
                 "incomplete evidence: cannot resume without task origin and retained seal references"
             )

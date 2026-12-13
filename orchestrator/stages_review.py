@@ -1,9 +1,7 @@
-"""ReviewStageMixin: pipeline stage methods extracted verbatim from Pipeline
-(plan Phase 3A). Behaviour is unchanged; Pipeline composes the mixins."""
+"""Review the gated changeset, seal its receipt and optionally apply it."""
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import subprocess
@@ -28,6 +26,7 @@ from orchestrator.pipeline_events import (
     _command,
     _has_type,
     _latest_event_id,
+    _latest_gate,
     _latest_review,
     _latest_review_hash,
     _latest_review_mode,
@@ -35,9 +34,9 @@ from orchestrator.pipeline_events import (
     _run_process,
     gate_approved_hash,
 )
-from orchestrator.strategies import (
-    get_strategy,
-)
+from orchestrator.pipeline_state import StateError
+from orchestrator.sealing import ensure_seal_matches, seal_payload
+from orchestrator.strategies import get_strategy
 
 logger = logging.getLogger(__name__)
 
@@ -124,24 +123,39 @@ class ReviewStageMixin(PipelineContextBase):
         }:
             return True
         events = await replay_task_events(self.js, self.task_id)
-        if not (
-            intact_history(events)
-            and _latest_event_id(events, SUBJECTS["factory.gate.passed"])
-            and _review_event_id(events, self.state.review)
-        ):
-            self.state.reason = (
-                "incomplete evidence: missing task origin, gate or review"
-            )
+        if not intact_history(events):
+            self.state.reason = "sealing failed: incomplete evidence for task origin or seal"
             return False
-        if not _has_type(events, SUBJECTS["factory.run.sealed"]):
+        if _has_type(events, SUBJECTS["factory.run.sealed"]):
+            try:
+                ensure_seal_matches(events, self.state, self._paths().receipt, self.repo)
+            except StateError as exc:
+                self.state.reason = str(exc)
+                return False
+        else:
+            gate_id = _latest_event_id(events, SUBJECTS["factory.gate.passed"])
+            review_id = _review_event_id(events, self.state.review)
+            if not gate_id or not review_id:
+                self.state.reason = "sealing failed: incomplete evidence for gate or review ID"
+                return False
+            if self._paths().receipt.exists():
+                self.state.reason = "incomplete evidence: receipt exists without a seal"
+                return False
             entries = snapshot_changes(self.worktree_path)
             digest = changeset_hash(entries)
             approved = gate_approved_hash(events)
+            if _latest_gate(events)[0] != "passed":
+                self.state.reason = "sealing failed: gate approval withdrawn"
+                return False
             if not approved or approved != digest:
-                # Not sealed: no receipt, no sealed event. Stop here instead
-                # of checkpointing a "sealed" stage that never sealed.
-                self.state.apply_error = "worktree changed after gate"
-                self.state.reason = self.state.apply_error
+                self.state.reason = "sealing failed: worktree changed after gate"
+                return False
+            if (
+                self.state.review_hash != digest
+                or _latest_review_hash(events) != digest
+                or _latest_review(events)[0] != self.state.review
+            ):
+                self.state.reason = "sealing failed: review no longer matches the gated changeset"
                 return False
             baseline = json.loads(self._paths().baseline.read_text(encoding="utf-8"))
             receipt = Receipt(
@@ -149,8 +163,8 @@ class ReviewStageMixin(PipelineContextBase):
                 changeset_hash=digest,
                 files=entries,
                 baseline=baseline,
-                gate_event_id=_latest_event_id(events, SUBJECTS["factory.gate.passed"]),
-                review_event_id=_review_event_id(events, self.state.review),
+                gate_event_id=gate_id,
+                review_event_id=review_id,
                 review_verdict=self.state.review,
                 target=str(self.repo),
                 review_changeset_hash=self.state.review_hash,
@@ -162,19 +176,7 @@ class ReviewStageMixin(PipelineContextBase):
                     self.task_id,
                     AGENT_ORCHESTRATOR,
                     SUBJECTS["factory.run.sealed"],
-                    {
-                        "changesetHash": digest,
-                        "gateEventId": receipt.gate_event_id,
-                        "reviewEventId": receipt.review_event_id,
-                        "reviewVerdict": self.state.review,
-                        "reviewChangesetHash": self.state.review_hash,
-                        "awaitingHuman": self.state.review == "needs_human",
-                        "baselineHash": hashlib.sha256(
-                            json.dumps(
-                                baseline, sort_keys=True, separators=(",", ":")
-                            ).encode()
-                        ).hexdigest(),
-                    },
+                    seal_payload(receipt),
                 ),
             )
         await self._apply_sealed()
@@ -182,7 +184,12 @@ class ReviewStageMixin(PipelineContextBase):
 
     async def _apply_sealed(self) -> None:
         """Apply a sealed receipt; safe to call again after a crash."""
-        if not self.apply or self.state.review != "passed" or self.state.applied:
+        if (
+            not self.apply
+            or self.state.review != "passed"
+            or self.state.applied
+            or self.state.apply_error is not None
+        ):
             return
         try:
             receipt = load_receipt(self._paths().receipt)

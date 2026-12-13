@@ -125,9 +125,9 @@ def test_gate_rejects_pytest_exit_5(tmp_path: Path):
     tests_dir = tmp_path / "tests"
     tests_dir.mkdir()
     (tests_dir / "__init__.py").write_text("")
-    code, _output = run_command(tmp_path, [sys.executable, "-m", "pytest", "-q"])
-    assert code == 5
-    assert is_green(code, (0,)) is False
+    result = run_command(tmp_path, [sys.executable, "-m", "pytest", "-q"])
+    assert result.exit_code == 5
+    assert is_green(result.exit_code, (0,)) is False
     gate, reason = decide_gate(False, (), "", [], None)
     assert gate == "rejected"
     assert reason == "tests failed"

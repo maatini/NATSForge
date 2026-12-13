@@ -364,7 +364,7 @@ def test_reviewer_closes_on_review_event():
     assert reviewer.duration_s == 20.0
     assert reviewer.replayed_events == 30
     assert flow.outcome.review == "passed"
-    assert flow.outcome.merge_allowed is True
+    assert flow.outcome.merge_allowed is False  # no gate event or seal in this legacy history
     assert flow.outcome.completed is True
     assert flow.finished_at == "2026-12-05T10:05:21+00:00"
     assert flow.duration_s == 321.0

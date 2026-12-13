@@ -9,12 +9,25 @@ from fastapi.testclient import TestClient
 import monitor.cache as index_mod
 from events.schema import STREAM_NAME, event_json, make_event
 from monitor.app import create_app
+from monitor.dashboard import task_status
+from monitor.flow import build_flow
 from monitor.index import EventIndex
+from monitor.render import flow_view
 from orchestrator import nats_client as bus
+from tests.monitor_events import seal_events
 
 
 def event(task="a", kind="task.created"):
     return make_event(task, "orchestrator", "factory." + kind, {})
+
+
+def awaiting_events(task="a"):
+    return seal_events([
+        event(task),
+        event(task, "gate.passed"),
+        event(task, "review.needs_human"),
+        event(task, "task.completed"),
+    ])
 
 
 def message(seq, item):
@@ -154,10 +167,9 @@ async def test_bounded_cold_reload_and_retention(nats_url, monkeypatch):
     nc, js = await bus.connect_js(nats_url)
     try:
         for task in ("a", "b", "c"):
-            await bus.publish_event(js, event(task))
-            if task == "c":
-                await bus.publish_event(js, event(task, "review.needs_human"))
-            await bus.publish_event(js, event(task, "task.completed"))
+            events = awaiting_events(task) if task == "c" else [event(task), event(task, "task.completed")]
+            for item in events:
+                await bus.publish_event(js, item)
         idx = EventIndex()
         await idx.rebuild(js)
         assert len(idx.tasks()) == 3 and idx.summary("a").completed
@@ -169,6 +181,63 @@ async def test_bounded_cold_reload_and_retention(nats_url, monkeypatch):
         await idx.synchronize(js)
         assert idx.summary("a").incomplete
         assert not idx.summary("a").merge_allowed
+    finally:
+        await nc.close()
+
+
+@pytest.mark.parametrize("case", ["output", "failed", "approved"])
+async def test_monitor_decision_after_eviction_reconnect_and_replay(nats_url, monkeypatch, case):
+    monkeypatch.setenv("FACTORY_MONITOR_EVENT_CACHE_TASKS", "1")
+    if case == "approved":
+        rows = awaiting_events()
+        seal = rows[-2]["payload"]
+        rows.append(make_event("a", "human", "factory.human.decision", {
+            "decision": "approved", "reviewEventId": seal["reviewEventId"],
+            "changesetHash": seal["changesetHash"],
+        }))
+    else:
+        rows = [
+            event(),
+            make_event("a", "orchestrator", "factory.triage.decided",
+                       {"outcome": "run", "strategyId": "test-only"}),
+            make_event("a", "orchestrator", "factory.task.completed", {
+                "strategyId": "test-only", "gate": "rejected", "review": "missing",
+                "reason": "tester timeout" if case == "failed" else "",
+                "outputArtifacts": [{"role": role, "path": role, "sha256": "a" * 64}
+                                    for role in ("tester", "tester-lock")] if case == "output" else [],
+            }),
+        ]
+    idx = EventIndex()
+
+    async def projection():
+        async with idx.details("a"):
+            assert idx.events("a") == rows
+            summary = idx.summary("a")
+            view = flow_view(build_flow(idx.events("a")))
+            assert summary.merge_allowed == view["outcome"]["merge_allowed"] == (case == "approved")
+            assert task_status(summary) == ("failed" if case == "failed" else "done")
+            return summary, view["progress"], view["outcome"]
+
+    nc, js = await bus.connect_js(nats_url)
+    try:
+        for item in rows:
+            await bus.publish_event(js, item)
+        await idx.rebuild(js)
+        original = await projection()
+        await bus.publish_event(js, event("b"))
+        await bus.publish_event(js, event("b", "task.completed"))
+        await idx.synchronize(js)
+        assert not idx.events("a")
+        assert await projection() == original
+    finally:
+        await nc.close()
+
+    nc, js = await bus.connect_js(nats_url)
+    try:
+        await idx.synchronize(js)
+        assert await projection() == original
+        await idx.rebuild(js)
+        assert await projection() == original
     finally:
         await nc.close()
 
@@ -264,13 +333,9 @@ async def test_partial_live_history_does_not_authorize_decision():
 async def test_health_and_missing_seal_references(nats_url):
     nc, js = await bus.connect_js(nats_url)
     try:
-        gate = event("a", "gate.passed")
-        review = event("a", "review.passed")
-        seal = event("a", "run.sealed")
-        seal["payload"].update(
-            gateEventId=gate["eventId"], reviewEventId=review["eventId"]
-        )
-        for item in (event(), gate, review, seal, event("a", "task.completed")):
+        for item in seal_events([
+            event(), event("a", "gate.passed"), event("a", "review.passed"), event("a", "task.completed")
+        ]):
             await bus.publish_event(js, item)
         idx = EventIndex()
         await idx.synchronize(js)
@@ -308,15 +373,11 @@ async def test_real_migration_preserves_rows_and_metadata(nats_url, monkeypatch)
 
 
 async def test_automatic_expiry_with_open_approval(nats_url, monkeypatch):
-    monkeypatch.setenv("FACTORY_STREAM_MAX_MSGS", "3")
+    monkeypatch.setenv("FACTORY_STREAM_MAX_MSGS", "5")
     nc, js = await bus.connect_js(nats_url)
     try:
         idx = EventIndex()
-        for item in (
-            event(),
-            event("a", "review.needs_human"),
-            event("a", "task.completed"),
-        ):
+        for item in awaiting_events():
             await bus.publish_event(js, item)
         await idx.rebuild(js)
         assert idx.summary("a").awaiting_human

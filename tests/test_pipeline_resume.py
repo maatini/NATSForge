@@ -19,16 +19,19 @@ from __future__ import annotations
 import json
 import shutil
 from pathlib import Path
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from events.schema import SUBJECTS
-from orchestrator.changeset import changeset_hash, snapshot_changes
+from orchestrator.apply import ApplyError
+from orchestrator.changeset import FileEntry, changeset_hash, snapshot_changes
 from orchestrator.classification import classification_to_dict, parse_classification
 from orchestrator.nats_client import connect_js, replay_task_events
 from orchestrator.pipeline import (
     STAGES,
     Pipeline,
+    PipelinePaths,
     PipelineState,
     StateError,
     ensure_checkpoint_matches,
@@ -367,6 +370,165 @@ async def test_existing_worktree_without_state_raises_file_exists_error(tmp_path
     assert not (worktree_root / "_meta" / task_id / "state.json").exists()
     with pytest.raises(FileExistsError, match="worktree already exists"):
         await _pipeline(repo, worktree_root, task_id)._open_worktree()
+
+
+@pytest.fixture
+def reviewed(tmp_path, monkeypatch):
+    """Reopen the same real checkpoint against a retained in-memory history."""
+    p = _pipeline(_copy_target(tmp_path), tmp_path / "wt", "resume-review")
+    p.apply = True
+    p.paths = PipelinePaths.for_task(p.worktree_root, p.task_id)
+    p.paths.sidecar.mkdir(parents=True)
+    p.paths.baseline.write_text("{}")
+    (p.worktree_root / p.task_id).mkdir()
+    files = (FileEntry("utils.py", "new", "write"),)
+    digest = changeset_hash(files)
+    p.state = PipelineState(
+        task_id=p.task_id, stage="review", changeset_hash=digest,
+        gate="passed", review="passed", review_hash=digest,
+        reason="test command passed", classification=_classification_dict(),
+    )
+    p.state.save(p.paths.state)
+    events = [
+        {"type": "factory.task.created"},
+        {"type": "factory.gate.passed", "eventId": "g", "payload": {"changesetHash": digest}},
+        {"type": "factory.review.passed", "eventId": "r", "payload": {"changesetHash": digest}},
+    ]
+
+    async def publish(js, event):
+        js.append(event)
+
+    monkeypatch.setattr(
+        "orchestrator.pipeline.connect_js", AsyncMock(return_value=(AsyncMock(), events))
+    )
+    for module in ("pipeline", "stages_review", "pipeline_setup"):
+        monkeypatch.setattr(f"orchestrator.{module}.publish_event", publish)
+    for module in ("pipeline_setup", "stages_review"):
+        monkeypatch.setattr(
+            f"orchestrator.{module}.replay_task_events", AsyncMock(return_value=events)
+        )
+    for module in ("pipeline", "stages_review", "pipeline_state"):
+        monkeypatch.setattr(f"orchestrator.{module}.snapshot_changes", lambda _: files)
+    apply = Mock(return_value=["utils.py"])
+    monkeypatch.setattr("orchestrator.stages_review.apply_changes", apply)
+    return p, events, apply
+
+
+@pytest.mark.parametrize("stage", ["review", "sealed", "done"])
+async def test_resume_reuses_seal_once_and_never_reapplies(reviewed, stage):
+    p, events, apply = reviewed
+    result = await p.execute()
+    assert result.exit_code == 0 and result.applied == ("utils.py",)
+    assert result.reason == "test command passed"
+    # A crash can leave a review checkpoint with a seal and an applied path.
+    p.state.stage = stage
+    p.state.save(p.paths.state)
+    receipt = p.paths.receipt.read_bytes()
+    # The retained seal names its original reviews, even after another replay.
+    events.extend([{**events[1], "eventId": "g2"}, {**events[2], "eventId": "r2"}])
+    assert (await p.execute()).exit_code == 0
+    assert (await p.execute()).exit_code == 0
+    assert p.paths.receipt.read_bytes() == receipt
+    assert sum(e["type"] == "factory.run.sealed" for e in events) == 1
+    apply.assert_called_once()
+
+
+@pytest.mark.parametrize("stage", ["review", "sealed", "done"])
+@pytest.mark.parametrize("broken", ["seal", "gate", "review", "receipt", "hash", "no_receipt"])
+async def test_resume_refuses_missing_or_inconsistent_seal(reviewed, stage, broken):
+    p, events, apply = reviewed
+    p.apply = False
+    assert (await p.execute()).exit_code == 0
+    p.apply = True
+    p.state.stage = stage
+    p.state.save(p.paths.state)
+    if broken == "seal":
+        events[:] = [e for e in events if e["type"] != "factory.run.sealed"]
+    elif broken in ("gate", "review"):
+        # A newer event of the same type cannot replace the original ID.
+        events[1 if broken == "gate" else 2]["eventId"] = "other"
+    elif broken == "receipt":
+        data = json.loads(p.paths.receipt.read_text())
+        data["reviewEventId"] = "other"
+        p.paths.receipt.write_text(json.dumps(data))
+    elif broken == "no_receipt":
+        p.paths.receipt.unlink()
+    else:
+        events[2]["payload"]["changesetHash"] = "other"
+    original = p.paths.receipt.read_bytes() if p.paths.receipt.exists() else None
+    result = await p.execute()
+    assert result.exit_code == 1 and not result.merge_allowed
+    assert "evidence" in result.reason
+    assert (p.paths.receipt.read_bytes() if p.paths.receipt.exists() else None) == original
+    assert sum(e["type"] == "factory.run.sealed" for e in events) == int(broken != "seal")
+    apply.assert_not_called()
+
+
+@pytest.mark.parametrize("stage", ["review", "sealed", "done"])
+async def test_resume_keeps_recorded_apply_error_after_successful_seal(reviewed, stage):
+    p, events, apply = reviewed
+    apply.side_effect = ApplyError("target conflict: utils.py")
+    first = await p.execute()
+    p.state.stage = stage
+    p.state.save(p.paths.state)
+    second = await p.execute()
+    for result in (first, second):
+        assert result.exit_code == 1 and result.merge_allowed
+        assert result.apply_error == "target conflict: utils.py" and not result.applied
+    assert sum(e["type"] == "factory.run.sealed" for e in events) == 1
+    apply.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "event_type",
+    ["gate.rejected", "review.rejected", "gate.passed", "review.passed", "review.needs_human"],
+)
+async def test_resume_rejects_later_conflicting_verdicts(reviewed, event_type):
+    p, events, apply = reviewed
+    p.apply = False
+    if event_type == "review.needs_human":
+        events[2]["type"] = f"factory.{event_type}"
+        p.state.review = "needs_human"
+        p.state.save(p.paths.state)
+    await p.execute()
+    assert p.state.stage == "done"
+    # A new human request needs its own seal, even with an identical hash.
+    digest = p.state.review_hash if event_type == "review.needs_human" else "other"
+    events.append({
+        "type": f"factory.{event_type}", "eventId": "later", "payload": {"changesetHash": digest}
+    })
+    result = await p.execute()
+    assert result.exit_code == 1 and not result.merge_allowed and not result.pending
+    assert "evidence" in result.reason
+    apply.assert_not_called()
+
+
+@pytest.mark.parametrize("published", [False, True])
+async def test_interruption_during_seal_publication(reviewed, monkeypatch, published):
+    p, events, apply = reviewed
+
+    class Interrupted(BaseException):
+        pass
+
+    async def interrupt(js, event):
+        assert event["type"] == "factory.run.sealed"
+        if published:
+            js.append(event)
+        raise Interrupted
+
+    with monkeypatch.context() as patch:
+        patch.setattr("orchestrator.stages_review.publish_event", interrupt)
+        with pytest.raises(Interrupted):
+            await p.execute()
+    assert PipelineState.load(p.paths.state).stage == "review"
+    original = p.paths.receipt.read_bytes()
+    apply.assert_not_called()
+    result = await p.execute()
+    assert result.exit_code == (0 if published else 1)
+    assert (await p.execute()).exit_code == result.exit_code
+    assert sum(e["type"] == "factory.run.sealed" for e in events) == int(published)
+    assert p.paths.receipt.read_bytes() == original
+    assert apply.call_count == int(published)
 
 
 # -- integration: resume --------------------------------------------------

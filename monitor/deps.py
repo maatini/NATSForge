@@ -27,7 +27,7 @@ from events.schema import (
     SUBJECTS,
     make_event,
 )
-from monitor.dashboard import TaskQuery, dashboard_view
+from monitor.dashboard import TaskQuery, dashboard_view, failure_label
 from monitor.files import (
     changed_file_views,
     receipt_path,
@@ -150,7 +150,9 @@ def event_rows(deps: AppDeps, events: list[dict]) -> str:
 
 
 def flow(deps: AppDeps, task_id: str) -> dict:
-    flow = build_flow(deps.index.events(task_id), worktree_root=deps.root)
+    flow = build_flow(
+        deps.index.events(task_id), worktree_root=deps.root, summary=deps.index.summary(task_id)
+    )
     return flow_view(flow, now=datetime.now(timezone.utc))
 
 
@@ -182,11 +184,14 @@ def apply_block_reason(deps: AppDeps,
         return "Incomplete evidence: apply blocked."
     if not summary.completed:
         return "Apply is available after the run completes."
-    if summary.review == "needs_human":
-        if summary.human == "missing":
-            return "Waiting for a human decision on the reviewer's request."
-        if summary.human != "approved":
-            return "A human rejected this run; apply stays blocked."
+    if summary.awaiting_human:
+        return "Waiting for a human decision on the reviewer's request."
+    if summary.human == "invalid":
+        return "The decision does not match the sealed changeset or review."
+    if summary.human == "rejected":
+        return "A human rejected this run. Apply stays blocked."
+    if summary.gate == "passed" and summary.review in {"passed", "needs_human"} and not summary.merge_allowed:
+        return "No matching seal for the recorded gate and review."
     if not summary.merge_allowed:
         return f"Apply is blocked until gate and review both pass (gate {summary.gate}, review {summary.review})."
     if worktree is None:
@@ -213,8 +218,7 @@ def human_view(deps: AppDeps,
         return {"human": None, "human_notice": notice, "human_notice_tone": notice_tone}
     can_decide = bool(
         summary is not None
-        and not summary.incomplete
-        and summary.review == "needs_human"
+        and summary.awaiting_human
         and decision is None
     )
     worktree = task_worktree(deps.root, events)
@@ -370,6 +374,7 @@ def changes_view(deps: AppDeps, task_id: str, *, include_diff: bool = True) -> d
         "available": available,
         "recovery_required": recovery,
         "output_terminal": bool(summary and summary.output_terminal),
+        "output_strategy": bool(summary and summary.output_strategy),
         "reason": reason,
         "files": files,
         "file_count": len(files),
@@ -526,19 +531,14 @@ def next_action(deps: AppDeps, task_id: str, changes: dict) -> dict | None:
             "links": [{"href": "#changes", "label": "Open Changes & apply", "primary": True}],
         }
     if summary.completed or summary.cancelled:
-        if summary.gate != "passed":
-            blocked = f"gate {summary.gate}"
-        elif summary.review != "passed":
-            blocked = f"review {summary.review}"
-        else:
-            blocked = "blocked"
+        blocked = failure_label(summary)
         links = [{"href": "#flow", "label": "See flow result", "primary": True}]
         if run and run.get("can_repair"):
             links = [{"href": "#run-console", "label": "Repair as new run", "primary": True}]
-        verb = "Cancelled" if summary.cancelled else "Run finished"
+        message = "Cancelled" if summary.cancelled else f"Run finished · {blocked}"
         return {
             "tone": "fail",
-            "text": f"{verb} blocked ({blocked}). Repair it as a new run with a reason, or inspect the flow.",
+            "text": f"{message}. Inspect the flow for details.",
             "links": links,
         }
     return {

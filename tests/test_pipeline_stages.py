@@ -1,6 +1,10 @@
 """Exercise stage decisions with real checkpoints but no SDK, bus or subprocesses."""
 
+import hashlib
 import json
+import os
+import sys
+from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -13,9 +17,10 @@ from orchestrator import (
     stages_triage,
 )
 from orchestrator.apply import load_receipt
-from orchestrator.changeset import changeset_hash
+from orchestrator.changeset import FileEntry, changeset_hash
 from orchestrator.pipeline import Pipeline, PipelinePaths
 from orchestrator.pipeline_state import PipelineState, StateError
+from orchestrator.sandbox import CommandResult
 from tests.fakes.fake_triage import build_classification
 
 
@@ -95,10 +100,96 @@ async def test_empty_pytest_baseline_never_resumes_as_green(
     p = pipeline
     p.state.strategy_id = "refactor"
     p.state.baseline_exit_code = 5 if cached else None
-    monkeypatch.setattr(stages_build, "run_command", lambda *a, **k: (5, "no tests"))
+    monkeypatch.setattr(stages_build, "run_command", lambda *a, **k: CommandResult(5, "no tests"))
     assert not await p._build_gate()
     stages_build._run_process.assert_not_awaited()
     assert "baseline suite" in p.state.reason
+
+
+@pytest.mark.parametrize("strategy", ["test-only", "implement"])
+@pytest.mark.parametrize(
+    ("command", "diagnostic"),
+    [
+        ((sys.executable, "-c", "import time; time.sleep(30)"), "timeout"),
+        (("natsforge-no-such-test-command",), "command not found"),
+        pytest.param(
+            (sys.executable, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGTERM)"),
+            "signal",
+            marks=pytest.mark.skipif(os.name == "nt", reason="POSIX signal exit status"),
+        ),
+        ((sys.executable, "-c", "raise SystemExit(1)"), None),
+    ],
+    ids=["timeout", "missing-binary", "aborted", "test-failure"],
+)
+async def test_tester_command_must_confirm_red(
+    pipeline, monkeypatch, strategy, command, diagnostic
+):
+    p = pipeline
+    p.state.stage = "plan"
+    p.state.strategy_id = strategy
+    p.state.classification = build_classification()
+    p.state.effective_max_repairs = 0
+    p.contract = replace(p.contract, command=command)
+    monkeypatch.setenv("FACTORY_SANDBOX", "process")
+    if diagnostic == "timeout":
+        monkeypatch.setattr(p, "_stage_timeout", lambda: 0)
+    monkeypatch.setattr(
+        "orchestrator.pipeline.connect_js", AsyncMock(return_value=(AsyncMock(), p.js))
+    )
+    monkeypatch.setattr(p, "_open_worktree", AsyncMock(return_value=p.repo))
+    entries = []
+
+    async def write_test(*_args):
+        test = p.repo / "tests" / "test_new.py"
+        test.parent.mkdir()
+        test.write_text("def test_new():\n    assert False\n")
+        digest = hashlib.sha256(test.read_bytes()).hexdigest()
+        entries.append(FileEntry("tests/test_new.py", digest, "write"))
+        return 0, "", False
+
+    stages_plan._run_process.side_effect = write_test
+    for module in (stages_plan, pipeline_setup, stages_review):
+        monkeypatch.setattr(module, "snapshot_changes", lambda _: tuple(entries))
+    monkeypatch.setattr("orchestrator.pipeline.snapshot_changes", lambda _: tuple(entries))
+    # Reach a real tester stage, with the agent and its command independently controlled.
+    result = await p.execute()
+    assert stages_plan._run_process.await_args.args[-1] == "tester"
+    stage_roles = [call.args[-1] for call in stages_build._run_process.await_args_list]
+    if diagnostic is not None:
+        assert result.exit_code == 1
+        assert diagnostic in result.reason
+        assert not result.output_artifacts
+        assert not p.paths.lock.exists()
+        assert stage_roles == []
+        assert not any(e["type"] == "factory.changeset" for e in p.js)
+        assert PipelineState.load(p.paths.state).reason == result.reason
+    elif strategy == "test-only":
+        assert result.exit_code == 0
+        assert stage_roles == []
+        assert {"tester", "tester-lock"} <= {item["role"] for item in result.output_artifacts}
+    else:
+        assert stage_roles == ["builder", "verifier"]
+        assert p.paths.lock.exists()
+
+
+@pytest.mark.parametrize("exit_code", [124, 127])
+async def test_refactor_baseline_does_not_accept_execution_errors(
+    pipeline, monkeypatch, exit_code
+):
+    p = pipeline
+    p.state.strategy_id = "refactor"
+    p.state.effective_max_repairs = 0
+    monkeypatch.setenv("FACTORY_SANDBOX", "process")
+    if exit_code == 124:
+        command = (sys.executable, "-c", "import time; time.sleep(30)")
+        monkeypatch.setattr(p, "_stage_timeout", lambda: 0)
+    else:
+        command = ("natsforge-no-such-test-command",)
+    p.contract = replace(p.contract, command=command, green_exit_codes=(exit_code,))
+    assert not await p._build_gate()
+    stages_build._run_process.assert_not_awaited()
+    assert "baseline test command" in p.state.reason
+    assert PipelineState.load(p.paths.state).baseline_exit_code is None
 
 
 @pytest.mark.parametrize("review", ["passed", "needs_human", "wrong_hash", "missing"])
@@ -244,3 +335,55 @@ async def test_resume_runs_only_unfinished_stages(pipeline, monkeypatch, milesto
     assert apply.await_count == int(milestone == "sealed")
     assert PipelineState.load(p.paths.state).stage == "done"
     assert len(p.js) == int(milestone != "done")
+
+
+@pytest.mark.parametrize("missing", ["task.created", "gate.passed", "review.passed"])
+async def test_missing_evidence_stops_before_apply_and_denies_merge(
+    pipeline, monkeypatch, capsys, missing
+):
+    from orchestrator.main import _print_result
+
+    p = pipeline
+    p.apply = True
+    p.state.stage = "review"
+    p.state.classification = build_classification()
+    p.state.gate = p.state.review = "passed"
+    p.state.reason = "tests passed"
+    p.state.review_hash = p.state.changeset_hash = changeset_hash(())
+    for kind in ("task.created", "gate.passed", "review.passed"):
+        if missing == kind == "task.created":
+            continue
+        event = {"type": f"factory.{kind}", "payload": {"changesetHash": p.state.review_hash}}
+        if kind != missing:
+            event["eventId"] = kind
+        p.js.append(event)
+    apply = AsyncMock()
+    monkeypatch.setattr(p, "_apply_sealed", apply)
+    await p._run_stages()
+    await p._publish_completed()
+    result = p._result()
+    _print_result(result, p.repo)
+    output = capsys.readouterr().out
+    assert result.exit_code == 1, output
+    assert "incomplete evidence" in result.reason
+    assert p.js[-1]["payload"]["reason"] == result.reason
+    assert "Merge allowed: no" in output and "orchestrator.apply" not in output
+    assert p.state.stage == "review"
+    assert not p.paths.receipt.exists()
+    assert all(e["type"] != "factory.run.sealed" for e in p.js)
+    apply.assert_not_awaited()
+
+
+async def test_later_gate_rejection_prevents_new_seal(pipeline):
+    p = pipeline
+    digest = changeset_hash(())
+    p.state.gate = p.state.review = "passed"
+    p.state.review_hash = digest
+    p.js.extend([
+        {"type": "factory.task.created"},
+        {"type": "factory.gate.passed", "eventId": "g", "payload": {"changesetHash": digest}},
+        {"type": "factory.review.passed", "eventId": "r", "payload": {"changesetHash": digest}},
+        {"type": "factory.gate.rejected", "payload": {"reason": "withdrawn"}},
+    ])
+    assert not await p._seal_apply()
+    assert not p.paths.receipt.exists()

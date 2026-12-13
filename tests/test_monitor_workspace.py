@@ -8,6 +8,7 @@ from monitor.app import create_app
 from monitor.dashboard import TaskQuery, dashboard_view
 from monitor.index import EventIndex
 from monitor.status import progress_view, summarize
+from tests.monitor_events import seal_events
 
 
 def event(kind, task="run1", **payload):
@@ -75,9 +76,12 @@ def test_live_action_panel_exists_before_and_after_a_human_request(tmp_path):
     assert 'data-view="activity"' in page
     assert page.count('role="progressbar"') == 1
     assert client.get("/tasks/missing/actions").status_code == 404
-    index.ingest(event("gate.passed"))
-    index.ingest(event("review.needs_human", reason="Check registration"))
-    index.ingest(event("task.completed", gate="passed", review="needs_human"))
+    for row in seal_events([
+        event("gate.passed"),
+        event("review.needs_human", reason="Check registration"),
+        event("task.completed", gate="passed", review="needs_human"),
+    ]):
+        index.ingest(row)
     html = client.get("/tasks/run1/actions").text
     assert html.strip().startswith('<div id="run-actions"')
     assert "Check registration" in html and "Decide now" in html

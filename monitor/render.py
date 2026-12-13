@@ -12,9 +12,6 @@ from datetime import datetime, timezone
 from typing import Any
 
 from monitor.activity import (
-    Activity,
-    activity_view,
-    derive_activity,
     model_label,
     triple_of,
 )
@@ -29,7 +26,6 @@ from monitor.flow import (
     format_clock,
     format_count,
     format_duration,
-    format_relative,
     parse_timestamp,
     path_scope,
     shorten_path,
@@ -57,10 +53,9 @@ from monitor.render_lines import (  # noqa: F401  (re-exported helpers)
     _work_line,
     role_label,
 )
-from monitor.status import STALE_AFTER_S
+from monitor.status import progress_view
 from monitor.strategies import (
     strategy_allows_apply,
-    strategy_output_terminal,
     strategy_roles,
 )
 
@@ -353,7 +348,7 @@ def _completion_detail(flow: Flow) -> str:
     outcome = flow.outcome
     if not outcome.reason:
         if outcome.review == "needs_human":
-            if outcome.human == "missing":
+            if flow.summary.awaiting_human:
                 return (
                     f"gate {outcome.gate} · review needs_human · "
                     "waiting for a human decision"
@@ -366,17 +361,16 @@ def _completion_detail(flow: Flow) -> str:
 
     if outcome.cancelled:
         verdict = "run cancelled"
-    elif outcome.review == "needs_human" and outcome.human == "missing":
+    elif flow.summary.awaiting_human:
         verdict = "waiting for a human decision"
     else:
         verdict = "merge allowed" if outcome.merge_allowed else "merge blocked"
-    if _output_terminal(flow):
-        # An output terminal promises no merge; naming it "blocked" would
-        # read as a failure even when the run succeeded.
-        verdict = "output published"
+    headline = f"gate {outcome.gate} · review {outcome.review} · {verdict}"
+    if flow.summary.output_strategy:
+        headline = "run cancelled" if outcome.cancelled else "output incomplete"
     reason_lines = outcome.reason.splitlines() or [outcome.reason]
     lines = [
-        f"gate {outcome.gate} · review {outcome.review} · {verdict}",
+        headline,
         "",
         f"Reason: {reason_lines[0]}",
     ]
@@ -435,20 +429,6 @@ _STEP_DONE = {"ok", "passed", "approved"}
 _STEP_FAIL = {"failed", "timeout", "rejected", "invalid", "cancelled"}
 
 
-def _output_terminal(flow: Flow) -> bool:
-    """True when the run reached its strategy's output terminal.
-
-    A completed run of an ``output``-terminal strategy without a triage
-    outcome (research-only, test-only): the output is the result and no
-    merge is promised.
-    """
-    return (
-        strategy_output_terminal(flow.context.strategy_id or "")
-        and flow.outcome.completed
-        and not (flow.outcome.triage_outcome or flow.context.triage_outcome)
-    )
-
-
 def _step_state(status: str) -> tuple[str, str]:
     """(symbol, tone) for one pipeline step."""
     value = str(status or "").lower()
@@ -463,18 +443,6 @@ def _step_state(status: str) -> tuple[str, str]:
     if value == "incomplete":
         return "✗", "fail"
     return "○", "muted"
-
-
-# Stepper roles derive from the strategy catalog stages.
-_FULL_STEP_ROLES = (
-    "triage",
-    "researcher",
-    "planner",
-    "tester",
-    "builder",
-    "gate",
-    "reviewer",
-)
 
 
 def _stepper(flow: Flow, cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -520,121 +488,21 @@ def _stepper(flow: Flow, cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
         add("Triage", by_role.get("triage"), triage_status)
         return steps
 
-    roles = strategy_roles(strategy_id or "")
-    if roles is not None and strategy_id != "implement":
-        role_order = roles
-        allow_apply = strategy_allows_apply(strategy_id or "")
-    else:
-        role_order = _FULL_STEP_ROLES
-        allow_apply = True
-    for role in role_order:
+    for role_state in flow.summary.roles:
+        role = role_state.name
         card = by_role.get(role)
+        if role == "human":
+            if flow.summary.awaiting_human or card:
+                status = "needs_human" if flow.summary.awaiting_human else outcome.human
+                add("Human", card, status)
+            continue
         if card is None and role in {"researcher", "triage"}:
             continue
         add(_ROLE_LABEL[role], card, str(card["status"]) if card else "pending")
-    needs_human_step = outcome.review == "needs_human" or "human" in by_role
-    if needs_human_step:
-        human_status = (
-            "needs_human" if outcome.human == "missing" else outcome.human
-        )
-        add("Human", by_role.get("human"), human_status)
-    if allow_apply:
-        if outcome.merge_allowed:
-            apply_status = "ok"
-        elif outcome.completed:
-            apply_status = "rejected"
-        else:
-            apply_status = "pending"
-        add("Apply", None, apply_status)
+    if strategy_allows_apply(strategy_id or ""):
+        # No stream event records the result of a local apply.
+        add("Apply", None, "unknown" if outcome.completed else "pending")
     return steps
-
-
-def _flow_progress(
-    flow: Flow,
-    steps: list[dict[str, Any]],
-    cards: list[dict[str, Any]],
-    *,
-    now: datetime | None,
-    last_event_dt: datetime | None,
-    activity: Activity | None = None,
-) -> dict[str, Any]:
-    """Progress-bar derivation twin of monitor.status.progress_view.
-
-    The Apply step is excluded so the flow bar and the header/dashboard
-    bars (derived from role states) show the same numbers on one page.
-    Without an injected ``now`` the last event timestamp stands in, so a
-    running stage reports elapsed up to its latest event.
-    """
-    core = [step for step in steps if step["label"] != "Apply"]
-    total = len(core)
-    finished = sum(1 for step in core if step["tone"] in {"ok", "fail"})
-    awaiting = flow.outcome.review == "needs_human" and flow.outcome.human == "missing"
-    settled = flow.outcome.completed and not awaiting
-    success = settled and not flow.outcome.cancelled and (
-        flow.outcome.merge_allowed or _output_terminal(flow)
-    )
-    percent = 100 if success else (round(100 * finished / total) if total else 0)
-    if success:
-        # The bar reads 100%; the step count must not contradict it.
-        finished = total
-    running = next((step for step in core if step["tone"] == "run"), None)
-    if flow.outcome.cancelled:
-        current_label = "Cancelled"
-    elif awaiting:
-        current_label = "Human decision"
-    elif settled:
-        # Output-terminal strategies (research-only, test-only) read Done
-        # (spec §6), like the status.py progress twin; a rejected triage
-        # stays fail.
-        if _output_terminal(flow):
-            current_label = "Done"
-        else:
-            current_label = "Done" if flow.outcome.merge_allowed else "Finished"
-    elif running is not None:
-        current_label = str(running["label"])
-    else:
-        current_label = "Queued"
-    running_card = next(
-        (card for card in reversed(cards) if card["status"] == "running"), None
-    )
-    elapsed = str(running_card["elapsed"]) if running_card else ""
-    effective_now = now or last_event_dt
-    idle_s: float | None = None
-    if not settled and effective_now is not None and last_event_dt is not None:
-        if effective_now.tzinfo is None:
-            effective_now = effective_now.replace(tzinfo=timezone.utc)
-        last_dt = last_event_dt
-        if last_dt.tzinfo is None:
-            last_dt = last_dt.replace(tzinfo=timezone.utc)
-        delta = (effective_now - last_dt).total_seconds()
-        idle_s = delta if delta >= 0 else None
-    stale = bool(
-        not settled
-        and not awaiting
-        and idle_s is not None
-        and idle_s >= STALE_AFTER_S
-    )
-    return {
-        "percent": percent,
-        "finished_steps": finished,
-        "total_steps": total,
-        "active": not settled,
-        "current_label": current_label,
-        "stage": current_label.lower(),
-        "tone": "ok"
-        if flow.outcome.merge_allowed or _output_terminal(flow)
-        else ("fail" if settled else "run"),
-        "elapsed_s": None,
-        "elapsed": elapsed,
-        "idle_s": idle_s,
-        "idle_label": format_relative(
-            last_event_dt.isoformat() if last_event_dt else None, now=effective_now
-        ),
-        "idle_duration": format_duration(idle_s),
-        "stale": stale,
-        "last_event_at": last_event_dt.isoformat() if last_event_dt else "",
-        "activity": activity_view(activity) if not settled and not awaiting else None,
-    }
 
 
 def flow_view(flow: Flow, *, now: datetime | None = None) -> dict[str, Any]:
@@ -739,6 +607,7 @@ def flow_view(flow: Flow, *, now: datetime | None = None) -> dict[str, Any]:
         published = "cancelled"
     else:
         published = "completed" if flow.outcome.completed else "in progress"
+    progress = progress_view(flow.summary, now=effective_now)
     outcome = {
         "gate": flow.outcome.gate,
         "review": flow.outcome.review,
@@ -759,9 +628,7 @@ def flow_view(flow: Flow, *, now: datetime | None = None) -> dict[str, Any]:
         "reason_detail": _completion_detail(flow),
         "merge_allowed": flow.outcome.merge_allowed,
         "merge_label": "YES" if flow.outcome.merge_allowed else "NO",
-        "tone": "ok"
-        if flow.outcome.merge_allowed or _output_terminal(flow)
-        else ("fail" if flow.outcome.completed else "run"),
+        "tone": progress["tone"],
         "completed": flow.outcome.completed,
         "cancelled": flow.outcome.cancelled,
         "status": published,
@@ -774,22 +641,7 @@ def flow_view(flow: Flow, *, now: datetime | None = None) -> dict[str, Any]:
         "created": format_clock(flow.created_at),
         "finished": format_clock(flow.finished_at),
         "stepper": stepper,
-        "progress": _flow_progress(
-            flow,
-            stepper,
-            cards,
-            now=effective_now,
-            last_event_dt=last_event_dt,
-            activity=derive_activity(
-                [event for stage in flow.runs for event in stage.events],
-                stage=next(
-                    (stage.role for stage in reversed(flow.runs) if stage.status == "running"),
-                    "queued",
-                ),
-                worktree=worktree,
-                sidecar_dir=sidecar,
-            ),
-        ),
+        "progress": progress,
         "outcome": outcome,
         "context": {
             "ticket": _path_view(context.ticket_path, worktree=worktree, sidecar_dir=sidecar),

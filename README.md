@@ -72,7 +72,7 @@ Sie teilen kein Gedächtnis. Gate und Reviewer bekommen das Ticket nicht als Ein
 
 Die gemeinsame Evidence-Quelle ist **NATS JetStream**, Stream `FACTORY`. Er enthält unter anderem protokollierte Werkzeugaufrufe, Dateiänderungen, Prüfergebnisse und Hashes. Diese Ereignisse dokumentieren den Ablauf; sie ersetzen weder die Dateien noch ein dauerhaftes Archiv.
 
-Am Ende stehen **Gate** (`passed` / `rejected`) und **Review** (`passed` / `rejected` / `needs_human`; ohne gültiges Urteil `unavailable`). Ein `needs_human` versiegelt den Stand und wartet auf eine menschliche Entscheidung. Ein erfolgreicher `merge`-Lauf lässt die Änderungen im Worktree und schreibt ein Receipt. Die [Output-Strategien](#strategiekatalog-v3) liefern stattdessen Plan oder Tests. Mit `--apply` kopiert der Orchestrator genau diesen geprüften Stand nach `--repo` (ohne Commit); ohne das Flag nennt die Ausgabe den passenden Befehl. Der Exit-Code ist `0` (erfolgreich), `1` (Lauf fehlgeschlagen) oder `2` (Vertragsfehler vor dem Start, siehe „Testlauf ohne KI“ unten).
+Am Ende stehen **Gate** (`passed` / `rejected`) und **Review** (`passed` / `rejected` / `needs_human`; ohne gültiges Urteil `unavailable`). Ein `needs_human` versiegelt den Stand und wartet auf eine menschliche Entscheidung. Ein erfolgreicher `merge`-Lauf lässt die Änderungen im Worktree und schreibt ein Receipt. Die [Output-Strategien](#strategiekatalog-v3) liefern stattdessen Plan oder Tests. Mit `--apply` kopiert der Orchestrator genau diesen geprüften Stand nach `--repo` (ohne Commit); ohne das Flag zeigt die CLI den passenden Befehl für einen freigegebenen und erhaltenen Worktree. Der Exit-Code ist `0` (erfolgreich), `1` (Lauf fehlgeschlagen) oder `2` (Vertragsfehler vor dem Start, siehe „Testlauf ohne KI“ unten).
 
 ### Die wichtigen Wörter
 
@@ -91,7 +91,7 @@ Am Ende stehen **Gate** (`passed` / `rejected`) und **Review** (`passed` / `reje
 | Sidecar | Plan und Research unter `_meta/{taskId}/`. Nicht im git Diff. |
 | Repair | Nach Gate-Reject nur Builder+Gate nochmal, je nach Aufwand ein-, zwei- oder dreimal, sofern `--max-repairs` nichts anderes festlegt. |
 | NATS JetStream | Der Nachrichten-Speicher. Hier liegt der Beweis. |
-| Merge allowed | Ob Gate und Review bestanden sind. Mit `--apply` werden die Änderungen danach nach `--repo` übernommen, ohne Commit. |
+| Merge allowed | Freigabe für den versiegelten Stand. Die CLI meldet den lokalen Ausgang einer angeforderten Übernahme separat. |
 
 ### Prozess-Policy und Grenzen
 
@@ -413,7 +413,7 @@ Aus dem Record leitet die Pipeline deterministisch ab:
 - **Aufwandsklasse**. Hohes Risiko, großer Umfang oder eine neue Web-App bzw. ein neuer Service ab mittlerem Umfang führen zu `thorough`. Kleine oder triviale Aufgaben mit niedrigem Risiko erhalten `lean`, die übrigen `standard`.
 - **Denkbudget**. Nach der Triage gilt bei `lean` mindestens `medium` und bei `thorough` mindestens `high`. Höhere Rollenwerte bleiben erhalten. Bei `standard` und für die Triage selbst gilt der konfigurierte Wert oder der SDK-Standard.
 - **Laufzeit**. Die Klassen `lean`, `standard` und `thorough` erlauben je Stufe 300, 600 bzw. 900 Sekunden und insgesamt 1, 2 bzw. 3 Reparaturrunden. `--timeout` und `--max-repairs` ersetzen diese Werte. `--max-turns` kann die Mindestzahl der Turns pro Rolle erhöhen. Für `standard` sind es nach der Triage 30 für Researcher, je 20 für Planner, Tester und Builder sowie 12 für Reviewer.
-- **Researcher**: läuft bei `needsResearch`, bei Workflow `research-only` oder `--research-mode on`.
+- **Researcher** läuft erst nach der Triage. `auto` folgt `needsResearch`, `on` erzwingt die Recherche und `off` unterdrückt die optionale Recherche. Bei `research-only` läuft sie immer genau einmal. Auch `--researcher` ohne Modus wartet auf die Triage.
 
 Validierungsregeln (fail-closed, ein Retry für den Agenten): `microservices` braucht Alternativen + Scope ≥ medium; neue Shape auf nicht-leerem Baum braucht Alternativen; `existing-tree` braucht einen nicht-leeren Baum; `monorepo` + `existing-tree` ist verboten; `refactor` braucht Bestandssuite; `test-only` braucht Write-Roots; `research-only` braucht `needsResearch`.
 
@@ -434,7 +434,21 @@ Der geschlossene Katalog in `orchestrator/strategies.py` (`CATALOG_VERSION = 3`)
 
 Bei `refactor` ohne Lock-Schutz (`write_roots` auf `"."` gesetzt, was den ganzen Baum einfrieren würde) fehlt der Baseline-Lock; dann schützt nur die Reviewer-Checkliste. Mit explizitem Output-Hint + `--apply` endet der Start mit Exit `2`; klassifiziert die Triage einen Output-Workflow, wird Apply mit Evidence geräumt. Wegen des Katalog-Bumps auf v3 fallen v2-Checkpoints fail-closed (`StateError` beim Resume), ebenso Checkpoints hinter der Triage-Stage ohne gespeicherte Klassifikation — betroffene Läufe müssen neu gestartet werden.
 
-Exit-Code `0` nur wenn das letzte Gate `passed` ist, `factory.review.passed` existiert **und** ein etwaiges `--apply` ohne Fehler durchlief. `output`-Strategien (`research-only`, `test-only`) enden erfolgreich mit `0`, ohne Merge-Versprechen (`Merge allowed: no`). `unavailable`, Reject, `needs_human`, Timeout, Crash und ein schon grüner Tester enden mit `1` und `Merge allowed: no`. Exit-Code `2` bedeutet: Vertragsfehler vor dem Start (ungültige `factory.toml`, Stack-Marker ohne Vertrag, fehlende Gate-Binary) — der Lauf startet gar nicht erst.
+### Ergebnis eines Laufs
+
+| Befund | CLI-Exit | Merge allowed | Bedeutung |
+|---|---:|---|---|
+| Recherche und Plan oder Tests und Lock vollständig | 0 | no | Output prüfen. Es gibt keinen Apply-Schritt. |
+| Output fehlt, Prozessfehler oder Ablehnung durch Preflight, Gate oder Review | 1 | no | Grund und letzte Stufe prüfen. |
+| Prozess abgebrochen | prozessabhängig | keine Freigabe | Abbruch im Monitor prüfen. |
+| Gate und Review bestanden, Siegel fehlt oder ist ungültig | 1 | no | Die Nachweise reichen für eine Übernahme nicht aus. |
+| Versiegeltes Review mit `needs_human` | 1 | pending | Entscheidung im Monitor abwarten. |
+| Freigegeben, kein Apply angefordert | 0 | yes | Bei erhaltenem Worktree später übernehmbar. |
+| Freigegeben, Apply fehlgeschlagen | 1 | yes | Freigabe bleibt erhalten. Ursache vor dem nächsten Versuch klären. |
+| Freigegeben und erfolgreich übernommen | 0 | yes | Die CLI meldet die Anzahl der kopierten oder gelöschten Dateien. |
+| Explizite Output-Strategie mit `--apply` | 2 | keine Freigabe | Ungültiger Aufruf vor dem Start. |
+
+Bei einer Triage-Eskalation hält der Lauf vor der Recherche an. Ein späteres menschliches Urteil ändert die ursprüngliche CLI-Ausgabe nicht. `factory.task.completed` allein belegt weder einen vollständigen Output noch eine Dateiübernahme. Nach `--cleanup` sind Worktree und lokale Zwischenstände entfernt. Für eine spätere Prüfung oder Übernahme den Lauf ohne dieses Flag starten.
 
 </details>
 
@@ -462,7 +476,7 @@ python -m orchestrator.apply --worktree "$WT/$TASK_ID" --repo examples/target --
 
 Apply ist eine Kopie, kein git merge. Staging unter `{ziel}/.factory-apply-staging/{taskId}/` arbeitet mit Journal und Backups: Ein Absturz hinterlässt ein Journal, das `python -m orchestrator.apply --recover <taskId> --repo <ziel>` auf den vorherigen Stand zurückrollt (nicht crash-atomar über viele Dateien, aber wiederherstellbar). Ein `needs_human`-Receipt lässt sich nicht über die Standalone-CLI anwenden: Die Freigabe ist an Review-Event und Changeset-Hash gebunden und wird nur im Monitor aus den Stream-Events gelesen.
 
-Nach dem Tester muss der Testbefehl rot sein: ein Exit-Code aus `green_exit_codes` wird abgelehnt, der Builder startet nicht. Beim Python-Default sind das `0` (grün) und `5` (keine Tests); Collection-Fehler (zum Beispiel fehlendes `add()`, Exit `2`) zählen als rot.
+Der Testbefehl muss nach dem Tester regulär enden und einen Fehler gemäß [Testvertrag](docs/TARGET-CONTRACT.md) melden. Ein Timeout, ein Startfehler oder ein Signalabbruch sperrt den Builder. Python schließt `0` und `5` als RED aus und erlaubt `2` für Collection-Fehler wie ein noch fehlendes `add()`.
 
 Repair läuft nur nach einem Gate-Reject, und nur wenn der Builder schon einmal gelaufen ist. Reviewer-Reject beendet den Lauf ohne Repair.
 
@@ -551,6 +565,8 @@ Die CLI-Flags des Orchestrators stehen unter [Flags](#flags); diese Tabelle list
 Nicht in diesem Baum (Erweiterungen): containerisierte Agenten, NATS-Auth, signierte Hash-Ketten, WORM-Archiv, `duplicate_window` auf einem bestehenden Stream, OS-Bash-Confinement (Landlock, Seatbelt, gVisor).
 
 ## Tests
+
+Die [unabhängige Qualitätsprüfung](docs/QUALITY.md) enthält zehn Pilotaufgaben und einen vollständigen Katalog mit 30 Aufgaben. `mise exec -- python -m scripts.quality controls` prüft die Auswertung offline mit bekannten Lösungen.
 
 Die schnelle Suite benötigt kein NATS. Die Integrationssuite startet einen eigenen JetStream-Testserver.
 

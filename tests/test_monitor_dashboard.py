@@ -16,6 +16,8 @@ from monitor.dashboard import (
 )
 from monitor.index import EventIndex
 from monitor.status import TaskSummary
+from orchestrator.outcome import decide_outcome
+from tests.monitor_events import seal_events
 
 NOW = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
 
@@ -48,6 +50,10 @@ def _summary(
         ticket_name=ticket,
         cancelled=cancelled,
         human=human,
+        outcome=decide_outcome(
+            strategy_id="implement", completed=completed, gate=gate, review=review,
+            sealed=True, human_approved=human == "approved", aborted=cancelled,
+        ),
     )
 
 
@@ -152,7 +158,7 @@ def _failed_index() -> EventIndex:
                 {"gate": gate, "review": review},
             )
         )
-        for event in events:
+        for event in seal_events(events) if review == "passed" else events:
             index.ingest(event)
     return index
 

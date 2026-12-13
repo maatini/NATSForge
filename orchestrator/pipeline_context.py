@@ -177,12 +177,8 @@ class PipelineContextBase:
     def _research_module(self) -> str:
         raise NotImplementedError
 
-    def _result(self) -> PipelineResult:
-        raise NotImplementedError
-
-    def _terminal_result(self) -> PipelineResult:
+    def _result(self, *, error: str = "") -> PipelineResult:
         raise NotImplementedError
 
     def _paths(self) -> PipelinePaths:
         raise NotImplementedError
-

@@ -3,6 +3,11 @@
 from dataclasses import dataclass
 from typing import Any
 
+from monitor.strategies import strategy_output_terminal
+from orchestrator.evidence import verified_seal
+from orchestrator.outcome import Outcome, decide_outcome
+from orchestrator.strategies import CATALOG
+
 GATE_EVENTS = {"factory.gate.passed": "passed", "factory.gate.rejected": "rejected"}
 REVIEW_EVENTS = {
     "factory.review.passed": "passed",
@@ -18,19 +23,15 @@ def role_of(event: dict[str, Any]) -> str:
     return "gate" if role == "verifier" else role
 
 
-def merge_allowed(gate: str, review: str, human: str) -> bool:
-    return gate == "passed" and (
-        review == "passed" or (review == "needs_human" and human == "approved")
-    )
-
-
 @dataclass
 class Verdicts:
     gate: str = "pending"
     review: str = "missing"
     human: str = "missing"
-    review_request_id: str = ""
+    review_id: str = ""
     sealed_hash: str = ""
+    reason: str = ""
+    artifacts: tuple[dict, ...] = ()
 
     def consume(self, event: dict[str, Any]) -> None:
         kind = event.get("type", "")
@@ -42,14 +43,17 @@ class Verdicts:
         elif kind in REVIEW_EVENTS:
             self.review = REVIEW_EVENTS[kind]
             self.human = "missing"
-            self.review_request_id = ""
-            if self.review == "needs_human":
-                self.review_request_id = str(event.get("eventId") or "")
+            self.review_id = str(event.get("eventId") or "")
         elif kind == "factory.run.sealed":
             self.sealed_hash = str(payload.get("changesetHash") or "")
         elif kind == "factory.human.decision":
             self.human = self._decision(payload)
+        elif kind == "factory.task.cancelled":
+            self.reason = str(payload.get("reason") or "run cancelled")
         elif kind == "factory.task.completed":
+            self.reason = str(payload.get("reason") or "")
+            raw = payload.get("outputArtifacts")
+            self.artifacts = tuple(raw) if isinstance(raw, list) else ()
             # Older histories may report the gate only at completion. Never
             # promote a rejection or substitute completion for a review event.
             if (
@@ -65,11 +69,30 @@ class Verdicts:
 
     def _decision(self, payload: dict[str, Any]) -> str:
         if (
-            not self.review_request_id
-            or payload.get("reviewEventId") != self.review_request_id
+            self.review != "needs_human"
+            or not self.review_id
+            or payload.get("reviewEventId") != self.review_id
+            or not self.sealed_hash
+            or payload.get("changesetHash") != self.sealed_hash
         ):
             return "invalid"
-        changeset = str(payload.get("changesetHash") or "")
-        if self.sealed_hash and changeset and changeset != self.sealed_hash:
-            return "invalid"
         return "approved" if payload.get("decision") == "approved" else "rejected"
+
+    def outcome(
+        self, events: list[dict], *, strategy_id: str, triage_outcome: str,
+        completed: bool, cancelled: bool, role_state: dict[str, str],
+    ) -> Outcome:
+        if strategy_id not in CATALOG:
+            return Outcome()
+        seal = verified_seal(events) if self.sealed_hash else None
+        # A failed gate attempt may be repaired on a merge workflow. Output
+        # workflows have no gate stage, so an explicit rejection is terminal.
+        output_failed = strategy_output_terminal(strategy_id) and any(
+            state in {"failed", "running"} for state in role_state.values()
+        )
+        return decide_outcome(
+            strategy_id=strategy_id, completed=completed, gate=self.gate, review=self.review,
+            sealed=seal is not None, triage_outcome=triage_outcome, artifacts=self.artifacts,
+            reason=self.reason, aborted=cancelled or output_failed or self.human in {"rejected", "invalid"},
+            human_approved=self.human == "approved",
+        )

@@ -191,6 +191,16 @@ def get_strategy(strategy_id: str) -> Strategy:
         raise UnknownStrategyError(f"unknown strategy: {strategy_id}") from None
 
 
+def next_stage(strategy: Strategy, checkpoint: str, research_required: bool) -> str | None:
+    """First unacknowledged catalog stage, including optional research."""
+    for stage in STAGES[STAGES.index(checkpoint) + 1:]:
+        if stage in strategy.stages:
+            return stage
+        if stage == "research" and strategy.allow_researcher and research_required:
+            return stage
+    return None
+
+
 def is_valid_strategy_id(strategy_id: object) -> bool:
     return isinstance(strategy_id, str) and strategy_id in CATALOG
 

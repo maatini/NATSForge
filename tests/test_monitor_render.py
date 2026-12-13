@@ -242,7 +242,7 @@ def test_repair_started_shows_attempt_and_reason():
     assert line.tone == "fail"
 
 
-def test_task_completed_reports_merge_gate():
+def test_task_completed_reports_recorded_verdicts_without_inferring_clearance():
     blocked = render_event(
         ev(
             AGENT_ORCHESTRATOR,
@@ -251,10 +251,10 @@ def test_task_completed_reports_merge_gate():
         )
     )
     assert blocked.text == (
-        "Run finished · Merge allowed: NO · gate rejected · review missing · gate rejected"
+        "Run finished · gate rejected · review missing · gate rejected"
     )
-    assert blocked.tone == "fail"
-    assert blocked.chips == ("merge blocked",)
+    assert blocked.tone == "muted"
+    assert not blocked.chips
 
     allowed = render_event(
         ev(
@@ -263,9 +263,9 @@ def test_task_completed_reports_merge_gate():
             {"gate": "passed", "review": "passed"},
         )
     )
-    assert "Merge allowed: YES" in allowed.text
-    assert allowed.tone == "ok"
-    assert allowed.chips == ("merge allowed",)
+    assert allowed.text == "Run finished · gate passed · review passed"
+    assert allowed.tone == "muted"
+    assert not allowed.chips
 
 
 def test_unknown_type_and_missing_payload():

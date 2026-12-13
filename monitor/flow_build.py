@@ -28,9 +28,9 @@ from monitor.projection import (
     GATE_EVENTS,
     REVIEW_EVENTS,
     Verdicts,
-    merge_allowed,
     role_of,
 )
+from monitor.status import TaskSummary, summarize
 
 
 class _FlowBuilder:
@@ -50,15 +50,8 @@ class _FlowBuilder:
         self.repair_reason: str | None = None
         self.repair_attempt = 0
         self.verdicts = Verdicts()
-        self.outcome_reason = ""
-        self.cancelled = False
-        self.strategy_id: str | None = None
         self.strategy_hint: str | None = None
-        self.triage_outcome: str | None = None
-        self.triage_reason_code: str | None = None
         self.outcome_strategy_id: str | None = None
-        self.outcome_triage_outcome: str | None = None
-        self.outcome_triage_reason_code: str | None = None
         self.classification: dict[str, Any] | None = None
         self.outcome_classification: dict[str, Any] | None = None
 
@@ -197,7 +190,7 @@ class _FlowBuilder:
         if self.open_runs.get(run.role) is run:
             self.open_runs.pop(run.role, None)
 
-    def build(self, events: list[dict[str, Any]]) -> Flow:
+    def build(self, events: list[dict[str, Any]], summary: TaskSummary | None) -> Flow:
         self._reset(events)
         for index, event in enumerate(events):
             self.verdicts.consume(event)
@@ -218,7 +211,7 @@ class _FlowBuilder:
                 self._agent(event)
             else:
                 self._artifacts(index, event)
-        return self._result(len(events))
+        return self._result(summary or summarize(self.task_id, events))
 
     def _closing_run(self, role: str, event: dict[str, Any]) -> StageRun:
         run = self.open_runs.get(role) or self.last_runs.get(role)
@@ -241,10 +234,7 @@ class _FlowBuilder:
             raw_command = payload.get("testCommand")
             if isinstance(raw_command, list):
                 self.test_command = tuple(str(part) for part in raw_command)
-            self.strategy_id = str(payload.get("strategyId") or "") or None
             self.strategy_hint = str(payload.get("strategyHint") or "") or None
-            self.triage_outcome = str(payload.get("triageOutcome") or "") or None
-            self.triage_reason_code = str(payload.get("triageReasonCode") or "") or None
         elif event_type == SUBJECTS["factory.repair.started"]:
             raw_attempt = payload.get("attempt")
             self.repair_attempt = (
@@ -271,14 +261,7 @@ class _FlowBuilder:
             self.last_runs["repair"] = run
         elif event_type == SUBJECTS["factory.task.completed"]:
             self.finished_at = timestamp
-            self.outcome_reason = str(payload.get("reason") or self.outcome_reason)
             self.outcome_strategy_id = str(payload.get("strategyId") or "") or None
-            self.outcome_triage_outcome = (
-                str(payload.get("triageOutcome") or "") or None
-            )
-            self.outcome_triage_reason_code = (
-                str(payload.get("reasonCode") or "") or None
-            )
             completed_classification = self.classification_of(payload)
             if completed_classification:
                 self.outcome_classification = completed_classification
@@ -293,8 +276,6 @@ class _FlowBuilder:
 
         elif event_type == SUBJECTS["factory.task.cancelled"]:
             self.finished_at = timestamp
-            self.cancelled = True
-            self.outcome_reason = str(payload.get("reason") or "run cancelled")
             for run in list(self.open_runs.values()):
                 self.finish(run, "cancelled", timestamp)
 
@@ -306,11 +287,6 @@ class _FlowBuilder:
             # Deterministic reject chain (spec §6): created -> rejected ->
             # completed. The event becomes its own triage stage card so the
             # flow shows it; the run context picks up strategy/outcome.
-            self.strategy_id = str(payload.get("strategyId") or "") or self.strategy_id
-            self.triage_outcome = "reject"
-            self.triage_reason_code = (
-                str(payload.get("reasonCode") or "") or self.triage_reason_code
-            )
             run = StageRun(
                 role="triage",
                 attempt=1,
@@ -370,15 +346,7 @@ class _FlowBuilder:
             # Planner adoption / escalation (spec §5). Only terminal
             # outcomes (reject/needs_human) get a stage card; a plain
             # "run" adoption stays visible as context + outcome fields.
-            decided_strategy = str(payload.get("strategyId") or "") or None
             decided_outcome = str(payload.get("outcome") or "") or None
-            decided_reason_code = str(payload.get("reasonCode") or "") or None
-            if decided_strategy:
-                self.strategy_id = decided_strategy
-            if decided_outcome:
-                self.triage_outcome = decided_outcome
-            if decided_reason_code:
-                self.triage_reason_code = decided_reason_code
             decided_classification = self.classification_of(payload)
             if decided_classification:
                 self.classification = decided_classification
@@ -574,26 +542,18 @@ class _FlowBuilder:
                     StageInput(kind=kind, path=path, chars=chars, event_index=index)
                 )
 
-    def _result(self, event_count: int) -> Flow:
-        # Terminal event wins for the outcome fields; the context keeps the
-        # resolved strategy (a planner adoption after plan still counts).
-        self.final_strategy_id = (
-            self.outcome_strategy_id or self.strategy_id or "implement"
-        )
+    def _result(self, summary: TaskSummary) -> Flow:
         self.outcome = Outcome(
-            gate=self.verdicts.gate,
-            review=self.verdicts.review,
-            reason=self.outcome_reason,
-            merge_allowed=merge_allowed(
-                self.verdicts.gate, self.verdicts.review, self.verdicts.human
-            ),
-            completed=self.finished_at is not None,
-            cancelled=self.cancelled,
-            human=self.verdicts.human,
+            gate=summary.gate,
+            review=summary.review,
+            reason=summary.reason,
+            merge_allowed=summary.merge_allowed,
+            completed=summary.completed,
+            cancelled=summary.cancelled,
+            human=summary.human,
             strategy_id=self.outcome_strategy_id,
-            triage_outcome=self.outcome_triage_outcome or self.triage_outcome,
-            triage_reason_code=self.outcome_triage_reason_code
-            or self.triage_reason_code,
+            triage_outcome=summary.triage_outcome or None,
+            triage_reason_code=summary.triage_reason_code or None,
             classification=self.outcome_classification or self.classification,
         )
         self.context = RunContext(
@@ -603,18 +563,19 @@ class _FlowBuilder:
             worktree=self.worktree,
             sidecar_dir=self.sidecar_dir,
             test_command=self.test_command,
-            strategy_id=self.final_strategy_id,
+            strategy_id=summary.strategy_id,
             strategy_hint=self.strategy_hint,
-            triage_outcome=self.triage_outcome,
-            triage_reason_code=self.triage_reason_code,
+            triage_outcome=summary.triage_outcome or None,
+            triage_reason_code=summary.triage_reason_code or None,
             classification=self.classification,
         )
         return Flow(
             context=self.context,
             runs=self.runs,
             outcome=self.outcome,
+            summary=summary,
             orphans=self.orphans,
-            event_count=event_count,
+            event_count=summary.event_count,
             created_at=self.created_at,
             finished_at=self.finished_at,
             duration_s=_duration(self.created_at, self.finished_at),

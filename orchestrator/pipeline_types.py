@@ -71,5 +71,6 @@ class PipelineResult:
     classification: dict[str, Any] | None = None
     effort_class: str = ""
     architecture_shape: str = ""
-
-
+    merge_allowed: bool = False
+    pending: bool = False
+    cleaned_up: bool = False

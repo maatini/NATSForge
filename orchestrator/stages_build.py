@@ -11,6 +11,7 @@ from orchestrator.changeset import freeze_paths
 from orchestrator.nats_client import publish_event, replay_task_events
 from orchestrator.pipeline_context import PipelineContextBase
 from orchestrator.pipeline_events import _command, _latest_gate, _run_process
+from orchestrator.sandbox import CommandResult
 from orchestrator.strategies import get_strategy
 from orchestrator.target_contract import (
     gate_cli_flags,
@@ -59,15 +60,19 @@ class BuildGateMixin(PipelineContextBase):
         """Re-evaluate cached exits too: a failed baseline can be checkpointed."""
         contract = self.contract
         exit_code = self.state.baseline_exit_code
-        output = f"cached exit {exit_code}"
         if exit_code is None:
-            exit_code, output = run_command(
+            result = run_command(
                 self.worktree_path, contract.command, timeout=self._stage_timeout()
             )
-            self.state.baseline_exit_code = exit_code
+            if result.execution_error is not None:
+                await self._reject(f"baseline test command failed to execute: {result.execution_error}")
+                return False
+            self.state.baseline_exit_code = result.exit_code
             self.state.save(self._paths().state)
-        if not gate_is_green(contract.command, exit_code, contract.green_exit_codes):
-            await self._reject(f"baseline suite is not green: {output[-2000:]}")
+        else:
+            result = CommandResult(exit_code, f"cached exit {exit_code}")
+        if not gate_is_green(contract.command, result, contract.green_exit_codes):
+            await self._reject(f"baseline suite is not green: {result.output[-2000:]}")
             return False
         if "." in contract.write_roots:
             logger.warning("refactor baseline lock skipped: write_roots=['.']")

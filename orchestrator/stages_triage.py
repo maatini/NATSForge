@@ -140,7 +140,10 @@ class TriageStageMixin(PipelineContextBase):
             or f"triage classified work intent {cls.work_intent!r}",
             suggested=self.state.strategy_id,
         )
-        return self.state.triage_outcome != "needs_human"
+        if self.state.triage_outcome == "needs_human":
+            self._advance("done")
+            return False
+        return True
 
     def _apply_classification(self, cls: Classification) -> None:
         """Resolve workflow, budgets and research duty from a record."""
@@ -179,16 +182,19 @@ class TriageStageMixin(PipelineContextBase):
                 f"triage agent escalated the ticket ({escalation}); "
                 "a human decides whether this run should continue"
             )
-            self.state.strategy_source = "triage-agent"
+            self.strategy_source = self.state.strategy_source = "triage-agent"
+            self.state.reason = self.state.triage_reason
             return
         if explicit_hint:
             # Operator hint wins the workflow; the classification (and
             # its budgets/research duty) is still recorded as evidence.
             self.state.strategy_id = self.strategy_hint
-            self.strategy_source = "operator"
+            self.state.strategy_source = "operator"
         else:
             self.state.strategy_id = workflow
             self.state.strategy_source = "triage-agent"
+        self.strategy_source = self.state.strategy_source
+        self.strategy_id = self.state.strategy_id
         self.strategy = get_strategy(self.state.strategy_id)
         if self.strategy.terminal != "merge" and self.apply:
             # An adopted output terminal never applies; clearing is
