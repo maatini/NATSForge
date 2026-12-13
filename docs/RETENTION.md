@@ -192,3 +192,49 @@ abgeschlossenen Tasks belegen weder das Startzeit- noch das RAM-Ziel für
 einen vollen Stream. Das Nachladen einzelner Tasks aus JetStream und das
 Replay unter paralleler Last verdienen besondere Aufmerksamkeit. Siehe
 [Warnzeichen und Rückweg](OPERATIONS.md#reichweite-und-rückweg).
+
+## Linux-Nachmessung vom 13. Dezember 2026
+
+Stand: Änderungen auf Basis von `c5a27b5`, Linux aarch64, Python 3.11.18,
+nats-py 2.17.0, nativer nats-server 2.15.3, isolierter JetStream. Die
+13 Fälle von `mise run bench:stream` bestanden. Die Zielwerte gelten hier
+als Vergleichsmaßstab, **nicht als Abnahme des Mac Studio**. Parallel liefen
+zeitweise weitere Tests. Keine Stream-Limits im Betrieb geändert.
+
+Das Profil des bisherigen Verfahrens zeigte höhere Kosten beim batchweisen
+Abruf als bei der Dekodierung. Für den vollständigen Neuaufbau oberhalb einer
+Charge auf Streams mit `Limits`-Retention liefert ein temporärer Push-Consumer
+jeweils maximal eine Charge vorab. Der Monitor bestätigt die Charge für diesen
+Consumer, nicht den fachlichen Abschluss. Eine lokale Queue allein reichte nicht:
+Bei einer Million Events erreichte ein Vorversuch 1.167,9 MiB. Die serverseitige
+Begrenzung auf 256 unbestätigte Nachrichten hält auch den Client-Puffer klein.
+Zählung, Sequenzprüfung, obere Sequenzgrenze und Timeout bleiben wirksam. Die
+neue Projektion ersetzt die alte erst nach abgeschlossenem Replay. Für einzelne
+Tasks, Cursor-Nachlauf und andere Retention-Modi bleibt der Pull-Abruf erhalten.
+
+Je Größe ein Durchlauf; p95 und Nachlauf in ms, kumulierter Prozesshöchststand
+in MiB. Die ersten drei Größen wurden vor der Umstellung auf demselben System
+mit derselben Testkonfiguration gemessen. Keine Hochrechnung für größere Läufe.
+
+| Events | Vorher s | Jetzt s | Publish p95 | Task p95 | Warm p95 | Dashboard p95 | Nachlauf | Spitze |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2.000 | 0,078 | 0,041 | 0,252 | 5,554 | 0,009 | 3,175 | 1,628 | 68,2 |
+| 20.000 | 0,788 | 0,417 | 0,245 | 11,956 | 0,008 | 9,441 | 2,008 | 100,3 |
+| 100.000 | 3,922 | 2,161 | 0,460 | 10,401 | 0,017 | 7,333 | 2,002 | 132,8 |
+| 500.000 | – | 11,466 | 0,298 | 19,830 | 0,026 | 13,648 | 5,807 | 216,7 |
+| 1.000.000 | – | 24,453 | 0,265 | 10,410 | 0,020 | 24,114 | 7,108 | 262,4 |
+
+Nutzlastprofile mit jeweils 12.000 Events, zwei Durchläufe. Je Messgröße der
+höhere Wert. Wiederverbindung enthält den Nachlauf von 100 Events.
+
+| Profil | Start s | Publish p95 | Task p95 | Warm p95 | Dashboard p95 | Wiederverbindung ms | Spitze MiB | Tage mit Reserve |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Klein | 0,394 | 0,386 | 5,332 | 0,015 | 6,274 | 6,153 | 295,6 | 30 |
+| Typisch | 0,264 | 0,362 | 5,588 | 0,015 | 6,657 | 6,467 | 335,9 | 30 |
+| Groß | 0,821 | 0,771 | 10,765 | 0,017 | 7,956 | 12,139 | 629,2 | 21,18 |
+| Gemischt | 0,312 | 0,419 | 9,543 | 0,016 | 6,184 | 6,572 | 773,4 | 30 |
+
+Alle Zeit- und RAM-Ziele wurden auf dieser Umgebung erreicht. Die Reichweite
+bleibt bei großen Ausgaben (21,18 Tage) und 500 Events pro Task (13,33 Tage)
+unter den gewünschten 30 Tagen. Vor einer Betriebsfreigabe die Messung mit
+realer Last auf dem Zielgerät wiederholen; kein Anlass für pauschal höhere Limits.

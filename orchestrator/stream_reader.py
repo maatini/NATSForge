@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -41,6 +43,7 @@ async def snapshot_rows(
     window: tuple[int, int] | None = None,
     batch: int | None = None,
     timeout: float = 5.0,
+    prefetch: bool = False,
 ) -> AsyncIterator[tuple[int, dict[str, Any] | None]]:
     """Yield sequence and event (None for invalid payloads, which count too).
 
@@ -65,12 +68,33 @@ async def snapshot_rows(
         inactive_threshold=30,
         mem_storage=True,
     )
-    sub = await js.pull_subscribe(subject, stream=STREAM_NAME, config=config)
+    buffered = prefetch and remaining > size
+    if buffered:
+        # Use a private, ephemeral consumer on a limits-retention stream only.
+        # Bound both server delivery and the local queue to one batch. One
+        # cumulative acknowledgement grants credit for the next batch; it
+        # neither deletes events nor acknowledges a factory task.
+        queue: asyncio.Queue[Any] = asyncio.Queue(maxsize=size)
+        config.name = f"rebuild-{uuid.uuid4().hex}"
+        config.ack_policy = AckPolicy.ALL
+        config.max_ack_pending = size
+        config.max_deliver = 1
+        sub = await js.subscribe(
+            subject, stream=STREAM_NAME, config=config, cb=queue.put,
+            manual_ack=True,
+        )
+
+        async def fetch(count: int, timeout: float) -> list[Any]:
+            async with asyncio.timeout(timeout):
+                return [await queue.get() for _ in range(count)]
+    else:
+        sub = await js.pull_subscribe(subject, stream=STREAM_NAME, config=config)
+        fetch = sub.fetch
     previous = start - 1
     try:
         while remaining:
             try:
-                rows = await sub.fetch(min(size, remaining), timeout=timeout)
+                rows = await fetch(min(size, remaining), timeout=timeout)
             except TimeoutError as exc:
                 raise IncompleteReplay(
                     f"incomplete replay of {subject}: {remaining} missing"
@@ -92,6 +116,8 @@ async def snapshot_rows(
                 except (ValueError, TypeError):
                     item = None
                 yield seq, item
+            if buffered and remaining:
+                await rows[-1].ack()
     finally:
         with contextlib.suppress(Exception):
             await sub.unsubscribe()

@@ -171,6 +171,7 @@ def test_verifier_entrypoint(
         str(tmp_path / "missing-test-runner")
     ]
     argv = _agent_argv(worktree) + [
+        "--strategy", "implement",
         "--tester-lock", str(lock),
         "--output-dir", str(tmp_path / "outputs"),
         "--green-exit", str(green_code),

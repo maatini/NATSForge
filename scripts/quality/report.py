@@ -233,8 +233,16 @@ def _stats(group: list[dict]) -> dict:
     approvals = [r for r in checked if r["approved"]]
     times = [r["seconds"] for r in group]
     accepted = [not r["failed_criteria"] for r in checked]
+    count = sum(accepted)
+    cost = math.fsum(r.get("cost_usd") or 0 for r in group)
+    unknown = sum(r.get("cost_usd") is None for r in group)
     return {
         "runs": n,
+        "accepted_without_repair": [
+            sum(not r["failed_criteria"] and not r["repairs"] for r in checked), len(checked)
+        ],
+        "seconds_per_accepted": sum(times) / count if count else None,
+        "cost_per_accepted_usd": cost / count if count and not unknown else None,
         "classified": [sum(r["classified"] == r["expected"] for r in group), n],
         "classification_errors": [sum(r["classified"] != r["expected"] for r in group), n],
         "first_pass": [sum(r["successful"] and not r["repairs"] for r in group), n],
@@ -251,8 +259,8 @@ def _stats(group: list[dict]) -> dict:
         "seconds_range": [min(times), max(times)],
         "seconds_sd": pstdev(times),
         "acceptance_sd": pstdev(accepted) if accepted else None,
-        "cost_usd": math.fsum(r.get("cost_usd") or 0 for r in group),
-        "unknown_costs": sum(r.get("cost_usd") is None for r in group),
+        "cost_usd": cost,
+        "unknown_costs": unknown,
     }
 
 

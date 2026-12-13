@@ -25,7 +25,14 @@ Abschluss Worktree **und** Metadaten verworfen. Auch ein endgültig abgelehnter
 Lauf kann diese Bedingung erfüllen. Bei offener Zustellung, unklarem Apply
 oder fehlgeschlagener Wiederaufnahme bleiben die Nachweise erhalten.
 
-Für eine spätere Prüfung, menschliche Entscheidung oder Übernahme
+`cleanup deferred` bedeutet: Lieferdateien (`test-only`, `research-only`), offene
+Triage- oder Review-Entscheidungen sowie fehlgeschlagene oder unterbrochene Apply-
+Vorgänge behalten Worktree und Metadaten. Nach einem erfolgreichen Review ohne
+`--apply` löscht ein ausdrücklich angefordertes `--cleanup` dagegen die lokale
+Grundlage für eine spätere Übernahme. Bei `cleanup incomplete` die angezeigten
+Pfade prüfen; die Zustellung des Abschlusses wird dadurch nicht wiederholt.
+
+Für eine spätere Prüfung oder Übernahme
 `--cleanup` weglassen. Vor dem Löschen den Worktree und das gesamte
 Metadatenverzeichnis zusammen sichern. Bei `research-only` gehören dazu
 `research.md` und `plan.md`, bei `test-only` die relativen Testdateien
@@ -149,7 +156,9 @@ mise run cleanup -- --older-than-days 30 --execute
   Ergebnisse und die gesamten alten Metadaten entfernt werden. Danach ist ein
   späteres Apply aus diesem Lauf nicht mehr möglich.
 - Unvollständige Apply-Journale werden nicht durch Cleanup wiederhergestellt
-  oder gelöscht. Die Aufbewahrung in JetStream ist unabhängig vom lokalen
+  oder gelöscht. Auch die zugehörigen lokalen Laufdateien bleiben bei bekanntem
+  Ziel selbst mit `--include-receipts` geschützt. Für abgeschlossene Output-Läufe
+  gilt der separate Alters-Cleanup: vorher die Lieferdateien sichern. Die Aufbewahrung in JetStream ist unabhängig vom lokalen
   Cleanup; lokale Dateien verlängern die Stream-Retention nicht.
 
 ## JetStream

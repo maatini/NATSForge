@@ -139,6 +139,13 @@ def test_cli_matrix(workflow, capsys, monkeypatch, case, exit_code, allowed, off
         p.state.applied = ("module.py",) if case == "applied" else ()
         p.cleanup = case == "cleanup"
     result = p._result(error=case if case == "aborted" else "")
+    if case == "cleanup":
+        assert not result.cleaned_up  # Request alone is not evidence of deletion.
+        result.worktree = p.repo / "disposable"
+        result.worktree.mkdir()
+        monkeypatch.setattr("orchestrator.pipeline.remove_worktree", lambda repo, path, task: path.rmdir())
+        p._cleanup_completed(result)
+        assert result.cleaned_up and not p.paths.sidecar.exists()
     _print_result(result, p.repo)
     output = capsys.readouterr().out
     assert result.exit_code == exit_code
@@ -219,3 +226,23 @@ async def test_triage_stops_without_a_monitor_decision(workflow, monkeypatch, ca
     summary = summarize(p.task_id, [*p.js, event])
     assert task_status(summary) == "failed"
     assert not summary.awaiting_human and not summary.outcome.pending
+
+
+@pytest.mark.parametrize("cause", ["apply", "triage", "journal", "failed removal"])
+def test_cleanup_preserves_recovery_and_reports_failed_removal(workflow, cause, monkeypatch):
+    p, _ = workflow
+    p.state.stage = "done"
+    p.state.delivered = True
+    if cause == "apply":
+        p.state.apply_error = "conflict"
+    elif cause == "triage":
+        p.state.triage_outcome = "needs_human"
+    elif cause == "journal":
+        (p.repo / ".factory-apply-staging" / p.task_id).mkdir(parents=True)
+    remove = []
+    monkeypatch.setattr("orchestrator.pipeline.remove_worktree", lambda *_: remove.append(True))
+    result = p._result()
+    p._cleanup_completed(result)
+    assert not result.cleaned_up and p.paths.sidecar.exists()
+    assert bool(remove) == (cause == "failed removal")
+    assert ("incomplete" if remove else "deferred") in result.cleanup_note

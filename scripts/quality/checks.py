@@ -36,11 +36,15 @@ class Unchecked(Exception):
     """No trustworthy probe verdict is available."""
 
 
-def _run(source: str, *, tests: str | list[str] | None = None, **request) -> int:
+def _run(
+    source: str, *, tests: str | list[str] | None = None, client: str | None = None, **request
+) -> int:
     # Never materialize arbitrary submitted paths or copy the checkout.
     with tempfile.TemporaryDirectory(prefix="factory-assess-") as tmp:
         root = Path(tmp)
         (root / "solution.py").write_text(source, encoding="utf-8")
+        if client is not None:
+            (root / "client.py").write_text(client, encoding="utf-8")
         mode = "behavior"
         if tests is not None:
             (root / "tests").mkdir()
@@ -118,7 +122,8 @@ def _implementation(case: Case, files: dict[str, str]) -> tuple[bool, ...]:
         return *behavior, False, False
     mutants = [ordinary, edge, *ADDITIONAL[name].values()]
     detected = any(_run(solution(case, body), tests=tests) == 1 for body in mutants)
-    return *behavior, True, detected
+    submitted_passes = bool(source) and _run(source, tests=tests) == 0
+    return *behavior, submitted_passes, detected
 
 
 def _tests(case: Case, files: dict[str, str]) -> tuple[bool, ...]:

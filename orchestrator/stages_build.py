@@ -159,6 +159,7 @@ class BuildGateMixin(PipelineContextBase):
         v_cmd = (
             _command(self.verifier)
             + self.common
+            + ["--strategy", self.state.strategy_id]
             + gate_cli_flags(self.contract)
             + [
                 "--timeout",
@@ -167,6 +168,8 @@ class BuildGateMixin(PipelineContextBase):
                 str(self._paths().outputs),
             ]
         )
+        if self.state.strategy_id == "docs":
+            v_cmd += ["--docs-scope", self.state.order["docsScope"]]
         if lock_path is not None:
             v_cmd += ["--tester-lock", str(lock_path)]
         v_code, v_out, v_timeout = await _run_process(

@@ -12,6 +12,7 @@ IMPLEMENT = {
         "[s for s in items if query and query.casefold() in s.casefold()]",
         [
             ((["SS"], "ß"), ["SS"]),
+            ((["a b", "ab"], " "), ["a b"]),
             ((["Straße", "xy", "STRASSE", "Straße"], "sSe"), ["Straße", "STRASSE", "Straße"]),
             ((["hello", "Aloha"], "LO"), ["hello", "Aloha"]),
             ((["a"], "z"), []),
@@ -78,6 +79,7 @@ IMPLEMENT = {
 # More plausible defects an implementation test can detect.
 ADDITIONAL = {
     "search": {
+        "trimmed-query": "[s for s in items if query.strip().casefold() in s.casefold()]",
         "item-lower": "[s for s in items if query.casefold() in s.lower()]",
         "case-sensitive": "[s for s in items if query in s]",
         "whole-string": "[s for s in items if query.casefold() == s.casefold()]",

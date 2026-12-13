@@ -8,7 +8,7 @@ from collections import Counter
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
-from nats.js.api import ConsumerConfig, DeliverPolicy
+from nats.js.api import ConsumerConfig, DeliverPolicy, RetentionPolicy
 
 from events.schema import STREAM_NAME, parse_event
 from monitor.cache import Event, Projection
@@ -60,8 +60,9 @@ class EventIndex:
         started = time.monotonic()
         state = info.state
         cache = Projection(self._limit, self._pins)
+        retention = getattr(getattr(info, "config", None), "retention", None)
         async for seq, item in snapshot_rows(
-            js, window=(state.last_seq, state.messages)
+            js, window=(state.last_seq, state.messages), prefetch=retention == RetentionPolicy.LIMITS
         ):
             await self._append(js, cache, seq, item)
         await self.metrics.sample(js, info, state.last_seq)

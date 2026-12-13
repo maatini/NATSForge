@@ -1,5 +1,7 @@
 """Replay the actual fake-agent pipeline into both monitor views."""
 
+import hashlib
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -8,6 +10,7 @@ from monitor.dashboard import task_status
 from monitor.flow import build_flow
 from monitor.index import EventIndex
 from monitor.render import flow_view
+from monitor.scaffolding import scaffold_target_repo
 from orchestrator.main import _print_result
 from orchestrator.target_contract import run_command
 from tests.test_triage import FAKE_RESEARCHER, _copy_target, _events, _run
@@ -66,8 +69,10 @@ async def test_pipeline_evidence_in_monitor(nats_url, tmp_path, monkeypatch, cap
 
 
 @pytest.mark.parametrize("strategy", ["test-only", "implement"])
-async def test_invalid_pytest_settings_stop_before_delivery(nats_url, tmp_path, capsys, strategy):
-    repo = _copy_target(tmp_path)
+@pytest.mark.parametrize("scaffold", [False, True])
+async def test_invalid_pytest_settings_stop_before_delivery(nats_url, tmp_path, capsys, strategy, scaffold):
+    repo = scaffold_target_repo(tmp_path, "target-test") if scaffold else _copy_target(tmp_path)
+    (repo / "utils.py").touch()
     (repo / "pytest.ini").write_text("[pytest]\naddopts = --unknown-project-setting\n")
     result = await _run(nats_url, tmp_path, "bad-addopts", repo=repo, cleanup=False, strategy=strategy)
     assert result.exit_code == 1
@@ -133,3 +138,91 @@ def test_apply_failure_keeps_approval_but_fails_projection():
     assert task_status(flow.summary) == "failed"
     assert flow_view(flow)["outcome"]["tone"] == "fail"
     assert "target conflict" in flow.summary.reason
+
+
+@pytest.mark.parametrize("strategy", ["research-only", "test-only", "implement"])
+async def test_cleanup_keeps_deliveries_and_decisions(nats_url, tmp_path, monkeypatch, capsys, strategy):
+    from monitor.deps import decision_receipt
+    from tests.test_monitor_human import _capture_publish
+
+    repo = _copy_target(tmp_path)
+    monkeypatch.setenv("FAKE_REVIEW", "needs_human")
+    monkeypatch.setenv("FAKE_TRIAGE_WORK_INTENT", strategy)
+    if strategy == "research-only":
+        monkeypatch.setenv("FAKE_TRIAGE_NEEDS_RESEARCH", "1")
+        monkeypatch.setenv("FAKE_TRIAGE_RESEARCH_REASON", "investigate")
+    for _ in range(2):
+        result = await _run(nats_url, tmp_path, "keep", repo=repo, cleanup=True,
+                            strategy="auto", researcher=str(FAKE_RESEARCHER))
+        assert result.pending == (strategy == "implement"), result.reason
+        assert not result.cleaned_up and result.worktree.is_dir(), result.reason
+        assert (tmp_path / "wt/_meta/keep/state.json").is_file()
+        _print_result(result, repo)
+        assert "cleanup deferred" in capsys.readouterr().out
+        if not result.pending:
+            assert result.exit_code == 0 and result.output_artifacts
+            for item in result.output_artifacts:
+                path = result.worktree / item["path"]
+                assert hashlib.sha256(path.read_bytes()).hexdigest() == item["sha256"]
+    events = await _events(nats_url, "keep")
+    assert sum(e["type"] == "factory.task.completed" for e in events) == 1
+    if result.pending:
+        root = tmp_path / "wt"
+        receipt = decision_receipt(root, "keep", events)
+        index = EventIndex()
+        for event in events:
+            index.ingest(event)
+        published = _capture_publish(monkeypatch)
+        with TestClient(create_app(index=index, worktree_root=root)) as client:
+            response = client.post("/tasks/keep/decision", data={
+                "token": client.app.state.control_token, "decision": "approved", "reason": "verified",
+                "reviewEventId": receipt.review_event_id, "changesetHash": receipt.changeset_hash,
+            })
+            assert response.status_code == 204
+            assert published[0]["payload"]["changesetHash"] == receipt.changeset_hash
+
+
+@pytest.mark.parametrize("strategy", ["auto", "docs"])
+async def test_docs_gate_rejects_code(nats_url, tmp_path, monkeypatch, strategy):
+    repo = _copy_target(tmp_path)
+    (repo / "tests/test_old.py").write_text("def test_old(): pass\n")
+    ticket = tmp_path / "docs.md"
+    ticket.write_text("Update README.md only.")
+    monkeypatch.setenv("FAKE_DOCS_CODE", "1")
+    monkeypatch.setenv("FAKE_TRIAGE_WORK_INTENT", "docs" if strategy == "auto" else "implement")
+    result = await _run(nats_url, tmp_path, "scope", repo=repo, cleanup=False, ticket=ticket,
+                        verifier="agents.verifier", strategy=strategy, max_repairs=0)
+    assert result.strategy_id == "docs" and result.gate == "rejected", result.reason
+    assert "utils.py" in result.reason and not result.merge_allowed
+    assert not (tmp_path / "wt/_meta/scope/receipt.json").exists()
+
+
+async def test_docs_scope_persists_through_repair_and_resume(nats_url, tmp_path, monkeypatch):
+    repo = _copy_target(tmp_path)
+    (repo / 'tests/test_old.py').write_text('def test_old(): pass\n')
+    ticket = tmp_path / 'docs.md'
+    ticket.write_text('Update README.md only.')
+    monkeypatch.setenv('FAKE_DOCS_EXTRA', '1')
+    for _ in range(2):
+        result = await _run(nats_url, tmp_path, 'repair-docs', repo=repo, cleanup=False,
+                            ticket=ticket, verifier='agents.verifier', strategy='docs', max_repairs=1)
+        assert result.exit_code == 0 and result.repairs == 1, result.reason
+        assert (result.worktree / 'README.md').exists()
+        assert not (result.worktree / 'docs/extra.md').exists()
+    events = await _events(nats_url, 'repair-docs')
+    rejected = [e for e in events if e['type'] == 'factory.gate.rejected']
+    assert len(rejected) == 1 and 'docs/extra.md' in rejected[0]['payload']['reason']
+    assert sum(e['type'] == 'factory.gate.passed' for e in events) == 1
+    ticket.write_text('Update documentation.')
+    result = await _run(nats_url, tmp_path, 'repair-docs', repo=repo, cleanup=False,
+                        ticket=ticket, verifier='agents.verifier', strategy='docs', max_repairs=1)
+    assert result.exit_code == 1 and 'differs from checkpoint' in result.reason
+
+
+async def test_docs_unclear_restriction_stops_at_triage(nats_url, tmp_path):
+    ticket = tmp_path / 'docs.md'
+    ticket.write_text('Only update the release folder.')
+    result = await _run(nats_url, tmp_path, 'unclear', repo=_copy_target(tmp_path),
+                        ticket=ticket, strategy='docs')
+    assert result.triage_outcome == 'needs_human' and result.worktree.exists()
+    assert result.triage_reason_code == 'ambiguous_ticket'

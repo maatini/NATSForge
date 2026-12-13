@@ -74,3 +74,4 @@ class PipelineResult:
     merge_allowed: bool = False
     pending: bool = False
     cleaned_up: bool = False
+    cleanup_note: str = ""

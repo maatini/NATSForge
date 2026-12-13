@@ -2,7 +2,7 @@
 
 Stand 13. Dezember 2026 · [Abnahme der Auftragskonsistenz](#abnahme-der-auftragskonsistenz-vom-13-dezember-2026) · [Ergebnismatrix der CLI](../README.md#ergebnis-eines-laufs)
 
-Bei `search(["SS"], "ß")` ist `["SS"]` der erwartete Treffer. Die frühere Prüfung akzeptierte `query.lower() in s.casefold()`. Der [Qualitätskatalog v2](../scripts/quality/catalog.py) prüft beide Argumente mit Unicode-Beispielen. Eine korrekte Suche ohne die geforderten Regressionstests scheitert unabhängig davon an den beiden Testkriterien.
+Bei `search(["SS"], "ß")` ist `["SS"]` der erwartete Treffer. Die frühere Prüfung akzeptierte `query.lower() in s.casefold()`. Der [Qualitätskatalog v3](../scripts/quality/catalog.py) prüft beide Argumente mit Unicode-Beispielen. Eine korrekte Suche ohne die geforderten Regressionstests scheitert unabhängig davon an den beiden Testkriterien.
 
 ## Pilot wiederholen
 
@@ -14,6 +14,8 @@ mise exec -- python -m scripts.quality controls > "$report_dir/pilot.json"
 mise exec -- python -m scripts.quality controls > "$report_dir/pilot2.json"
 cmp "$report_dir/pilot.json" "$report_dir/pilot2.json"
 mise exec -- python -m scripts.quality controls --full > "$report_dir/full.json"
+mise exec -- python -m scripts.quality controls --full > "$report_dir/full2.json"
+cmp "$report_dir/full.json" "$report_dir/full2.json"
 shasum -a 256 "$report_dir"/*.json
 ```
 
@@ -21,20 +23,36 @@ Der Pilot enthält zwei Aufgaben je Strategie, die Vollserie sechs. Jede Aufgabe
 
 | Strategie | Unabhängige Prüfung | Positivkontrollen | Negativkontrollen |
 |---|---|---:|---:|
-| implement | Unicode, Reihenfolge, leere Eingaben, Grenzen und unveränderte Argumente. Die Tests bestehen auf der Referenz und erkennen mindestens eine passende fehlerhafte Variante durch eine Assertion. | 6/6 | 0/46 |
+| implement | Unicode, Reihenfolge, leere Eingaben, Grenzen und unveränderte Argumente. Die Tests bestehen auf Referenz und Einreichung und erkennen mindestens eine passende fehlerhafte Variante durch eine Assertion. | 6/6 | 0/47 |
 | test-only | Nur die geforderte Testdatei ändert sich. Die Tests bestehen auf der Referenz und erkennen drei bis fünf Fehlerklassen. Leere, übersprungene oder immer fehlschlagende Tests sowie Import- und Ausführungsfehler zählen nicht als Nachweis. | 6/6 | 0/57 |
 | refactor | Verhalten beider APIs mit Positions- und Schlüsselwortargumenten, verschiedenen Eingabeklassen und leeren Listen. Beide Funktionen müssen den Rückgabewert des Helpers verwenden. Die Bestandstests bleiben unverändert. | 6/6 | 0/36 |
 | docs | Ausschließlich README geändert. Option und Standardwert müssen zusammenpassen, der Beispielbefehl muss ausführbar sein und der exakte Fehler zum Wert null gehören. | 6/6 | 0/48 |
 | research-only | Beide Messwerte aus der richtigen Quelle, einzig zulässige Option einschließlich Gleichheit am Grenzwert, Prüfbedingung, korrekter Rückweg, vollständiger Plan und unverändertes Projekt. | 6/6 | 0/54 |
 
-**Ergebnis der Kalibrierung.** Zwei Pilotläufe mit je 95 Kontrollen waren bytegleich. 10/10 Positivkontrollen und 0/85 Negativkontrollen wurden angenommen. Die Vollserie umfasste 271 Kontrollen mit 30/30 und 0/241 Annahmen. Für die drei Merge-Strategien simuliert der Bericht immer eine Freigabe. Unter den Positivkontrollen waren 0/18 Freigaben falsch, unter den Negativkontrollen 130/130. Für Output-Strategien bleibt die Quote undefiniert. Alle Prozessdaten im Kontrollbericht sind simuliert. Sie erlauben keine Rangfolge realer Modelle.
+**Ergebnis der Kalibrierung.** Zwei Pilotläufe mit je 96 Kontrollen waren bytegleich. 10/10 Positivkontrollen und 0/86 Negativkontrollen wurden angenommen. Die Vollserie umfasste 272 Kontrollen mit 30/30 und 0/242 Annahmen. Für die drei Merge-Strategien simuliert der Bericht immer eine Freigabe. Unter den Positivkontrollen waren 0/18 Freigaben falsch, unter den Negativkontrollen 131/131. Für Output-Strategien bleibt die Quote undefiniert. Alle Prozessdaten im Kontrollbericht sind simuliert. Sie erlauben keine Rangfolge realer Modelle.
 
-- SHA-256 des Pilotberichts `cb330b38676543c3be9da794ee58b183159477821c78fb2321613fc7a9748637`
-- SHA-256 des vollständigen Berichts `a4fbb9774d1d4db8fcc6dea903968b38853c9b0f00f4dd8527e48df10a8434f7`
+- SHA-256 des Pilotberichts `0d269fa1b1f8719643c06922d4edda389ce914ba1a671cffa8092d1e19e766eb`
+- SHA-256 des vollständigen Berichts `6340791bf0874a9a9d3bfdd4b22b549234c435286691dc17c064a65f22902af8`
 
-**Versionen und Grenzen.** `quality_version: 2` und die Aufgabenkennung wie `search-v2` bezeichnen die unabhängige Prüfung. Der Strategiekatalog der Pipeline bleibt v3. Bei Änderungen an Eingaben oder Kriterien die Qualitätsversion erhöhen. Manifeste und Berichte mit `-v1` gehören weiter zum Stand `0a3ac11`. Der aktuelle Vergleich weist alte Kennungen zurück, auch wenn ein Eingabe-Hash gleich geblieben ist.
+**Versionen und Grenzen.** `quality_version: 3` und die Aufgabenkennung wie `search-v3` bezeichnen die unabhängige Prüfung. Der Strategiekatalog der Pipeline bleibt v3. Bei Änderungen an Eingaben oder Kriterien die Qualitätsversion erhöhen. Manifeste und Berichte mit `-v1` gehören weiter zum Stand `0a3ac11`. Der aktuelle Vergleich weist alte Kennungen zurück, auch wenn ein Eingabe-Hash gleich geblieben ist.
 
 Die Beispiele prüfen endliche Eingabemengen und typische Fehler. Für `implement` berücksichtigt die Prüfung eigenständige Module `tests/**/test_*.py` und `tests/**/*_test.py` mit unittest oder pytest. Prüfungen, die zusätzliche Projektdateien, Plugins oder conftest.py voraussetzen, können scheitern. Die Textprüfungen erkennen feste Formulierungen und ausgewählte Widersprüche. Freie Umschreibungen oder zusätzliche Tatsachenbehauptungen brauchen eine manuelle Prüfung.
+
+Die Vollkontrolle war in zwei Durchläufen ebenfalls bytegleich, ohne ungeprüfte
+Fälle. Bei `search(["a b", "ab"], " ")` darf nur `"a b"` gefunden werden.
+Eine Negativkontrolle mit `strip()` prüft das Verhalten. Zusätzlich laufen die
+eingereichten Regressionstests auf dem Kandidaten, selbst wenn alle festen
+Beispiele bestanden sind. Die v2-Berichte von `c5a27b5` bleiben getrennt.
+
+### Separater Mehrdatei-Katalog mf1
+
+`mise exec -- python -m scripts.quality.multifile` kalibriert drei unabhängige
+[Testaufbauten](../scripts/quality/multifile.py): eine optionale Versandgebühr
+in API und Aufrufer, eine wiederholbare SQLite-Migration und einen Rabatt als
+Folgeticket auf dem akzeptierten Versandstand. Die unveränderten Bestandstests
+laufen zusammen mit zurückgehaltenen Prüfungen. Alle drei Referenzen bestehen;
+alle drei unvollständigen Lösungen scheitern. Diese rein lokalen Fälle sind
+nicht Teil der 20 bzw. 180 geplanten Vergleichsläufe.
 
 ## Modellvergleich offline vorbereiten
 
@@ -107,6 +125,7 @@ Die Beispiele prüfen endliche Eingabemengen und typische Fehler. Für `implemen
 - `first_pass` zählt Erfolge ohne Reparatur, `final_pass` alle Erfolge. `rework` erfasst Läufe mit Reparaturen und `repair_count` die Zahl der Reparaturrunden. `classification_errors` zählt falsche und fehlende Klassifikationen.
 - `acceptance` bezieht sich auf fachlich geprüfte Stände. `failed_criteria` nennt pro Lauf die verletzten Kriterien und pro Gruppe die Zahl der Verstöße je Kriterium. Bei fehlendem Stand, Timeout oder fehlendem Prüfergebnis ist die Liste `null`. `unchecked_reason` nennt die Ursache und `unchecked` zählt die betroffenen Läufe.
 - `false_approvals` teilt fachlich gescheiterte Freigaben durch alle fachlich geprüften Freigaben. `unchecked_approvals` zählt ungeprüfte Freigaben separat.
+- `accepted_without_repair` zählt fachlich akzeptierte Stände ohne Reparatur unter den prüfbaren Ständen. `seconds_per_accepted` und `cost_per_accepted_usd` teilen die Gesamtdauer bzw. Gesamtkosten **aller** Versuche durch die Anzahl fachlicher Annahmen. Ohne Annahme sind beide `null`, bei unbekannten Kosten bleibt der Kostenquotient `null`.
 - `failures` zählt gemeldete Ausfälle. `cost_usd` summiert bekannte Kosten und `unknown_costs` zählt fehlende Beträge.
 - Für jede Falschfreigabe nennt die Liste `false_approvals` auf oberster Ebene Aufgabe, Profil, Wiederholung und verletzte Kriterien. Den betroffenen Stand lokal sichern, die Ursache isolieren und eine minimierte fehlerhafte Variante mit passender Positivkontrolle in die nächste Katalogversion aufnehmen. Die fachliche Prüfung ändert keine Events, Receipts oder Freigaben.
 

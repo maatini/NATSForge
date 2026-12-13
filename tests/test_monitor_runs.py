@@ -87,9 +87,9 @@ def test_scaffold_target_repo_writes_python_pytest_scaffold(tmp_path: Path):
         "__pycache__/\n*.py[cod]\n.pytest_cache/\n.venv/\n"
     )
     assert (target / "tests" / "__init__.py").read_text() == ""
-    # The scaffold now carries an explicit contract, not just the pytest
-    # default: load_contract must read it back with the default semantics.
     contract = load_contract(target)
+    assert contract == load_contract(factory / "examples/target-a")
+    assert contract.builtin_pytest
     assert contract.command[-2:] == ("pytest", "-q")
     assert contract.green_exit_codes == (0,)
     assert contract.tester_red_exit_codes == (0, 5)
@@ -243,7 +243,7 @@ async def test_start_creates_new_target_repo_and_runs_there(tmp_path: Path):
     assert handle.repo == target.resolve()
     assert handle.extra.get("repoCreated") is True
     assert handle.extra.get("repoStack") == "python"
-    assert (target / "factory.toml").is_file()
+    assert load_contract(target).builtin_pytest
     assert "created target repo: examples/target-pomodoro (stack: python)" in (
         manager.tail(handle.task_id)
     )

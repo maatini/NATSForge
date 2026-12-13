@@ -66,7 +66,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--cleanup",
         action="store_true",
-        help="Remove the git worktree after the run",
+        help="Discard settled worktree and metadata (no later apply); retain outputs and pending decisions",
     )
     parser.add_argument(
         "--apply",
@@ -255,12 +255,17 @@ def _print_result(result: PipelineResult, repo: Path) -> None:
     guidance = triage_guidance(result.triage_outcome, result.triage_reason_code)
     if guidance and guidance != result.reason:
         print(f"next:          {guidance}")
-    print(f"worktree:      {'removed by --cleanup' if result.cleaned_up else result.worktree}")
+    removed = result.cleaned_up or (result.cleanup_note and not result.worktree.exists())
+    print(f"worktree:      {'removed by --cleanup' if removed else result.worktree}")
+    if result.cleanup_note:
+        print(f"cleanup:       {result.cleanup_note}")
+    elif result.cleaned_up and result.merge_allowed and not result.applied:
+        print("cleanup:       later apply is no longer available")
     if result.applied:
         print(f"applied:       {len(result.applied)} file(s) -> {repo}")
     elif result.apply_error:
         print(f"apply:         failed: {result.apply_error}")
-    elif result.merge_allowed and not result.cleaned_up:
+    elif result.merge_allowed and not result.cleaned_up and not result.cleanup_note:
         print(
             "Apply:         "
             f"python -m orchestrator.apply --worktree {result.worktree} --repo {repo}"

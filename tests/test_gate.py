@@ -195,6 +195,7 @@ async def test_run_verifier_rejects_mutation_during_tests(nats_url: str, tmp_pat
 
     args = parse_args(
         [
+            "--strategy", "implement",
             "--task-id",
             task_id,
             "--worktree",
@@ -278,6 +279,7 @@ async def test_run_verifier_rejects_hidden_lock_violation(nats_url: str, tmp_pat
     code = await run_verifier(
         parse_args(
             [
+                "--strategy", "implement",
                 "--task-id",
                 task_id,
                 "--worktree",
@@ -329,3 +331,27 @@ def test_ignored_reason_lists_at_most_three_paths():
     assert reason.startswith("ignored file in changeset: a.so, b.so, c.so")
     assert "d.so" not in reason
     assert "…" in reason
+
+
+def test_docs_scope_checks_all_entries_including_deletions():
+    from orchestrator.changeset import documentation_scope
+
+    def verdict(scope, *files):
+        entries, digest, event = _changeset_event(*files)
+        return decide_gate(True, entries, digest, [event], None, strategy="docs", docs_scope=scope)[0]
+
+    readme = _entry("README.md")
+    extra = _entry("docs/extra.md")
+    for scope in ("", None, "utils.py"):
+        assert verdict(scope, readme) == "rejected"
+    for invalid in (_entry("utils.py"), _entry("docs/tool.py"), _entry("utils.py", action="delete"),
+                    _entry("docs/link.md", action="symlink"), _entry("docs/../other.md")):
+        assert verdict("*", readme, invalid) == "rejected"
+    assert verdict("*", readme, extra) == "passed"
+    for ticket in ("Ausschließlich die README ändern.", "Update `README.md` only."):
+        scope = documentation_scope(ticket)
+        assert verdict(scope, readme) == "passed"
+        assert verdict(scope, readme, extra) == "rejected"
+    assert documentation_scope("Update docs/extra.md") == "docs/extra.md"
+    assert documentation_scope("Only change files in the release folder") == ""
+    assert documentation_scope("Update the documentation") == "*"

@@ -29,7 +29,7 @@ def test_independent_assessment_denominator_and_repeats():
     assert stats["failures"] == 1 and stats["rework"] == [1, 4]
     assert stats["unknown_costs"] == 1 and stats["cost_usd"] == 1.5
     assert result["by_case"]["positive"][case.id]["seconds_range"] == [0, 6]
-    assert result["false_approvals"][0]["failed_criteria"] == [case.criteria[0]]
+    assert result["false_approvals"][0]["failed_criteria"] == [case.criteria[0], case.criteria[3]]
 
 
 @pytest.mark.parametrize(
@@ -56,10 +56,10 @@ def test_unpaired_or_inconsistent_rows_are_refused(change):
 def test_pilot_materialization_separates_inputs_and_answers(tmp_path):
     root = tmp_path / "pilot"
     prepare(root, CASES[:10])
-    assert (root / "search-v2" / "repo" / "solution.py").read_text() == CASES[0].baseline[
+    assert (root / "search-v3" / "repo" / "solution.py").read_text() == CASES[0].baseline[
         "solution.py"
     ]
-    assert set(p.name for p in (root / "search-v2").iterdir()) == {"ticket.md", "repo"}
+    assert set(p.name for p in (root / "search-v3").iterdir()) == {"ticket.md", "repo"}
     manifest = json.loads((root / "manifest.json").read_text())
     assert len(manifest) == 10
     assert manifest[0]["input_sha256"] == control(CASES[0], True)["input_sha256"]
@@ -96,7 +96,7 @@ def test_version_and_distinct_failed_criteria_for_all_runs(tmp_path):
     row = control(case, True)
     row["files"] = {"solution.py": "def search(items, query):\n    return []\n"}
     report = compare([row])
-    assert manifest[0]["quality_version"] == report["quality_version"] == 2
+    assert manifest[0]["quality_version"] == report["quality_version"] == 3
     assert report["runs"][0]["failed_criteria"] == list(case.criteria[:2] + case.criteria[3:5])
     assert report["profiles"]["positive"]["implement"]["failed_criteria"][case.criteria[0]] == 1
     with pytest.raises(ValueError, match="unknown case"):
@@ -141,7 +141,7 @@ def test_prepare_optional_offline_protocol(tmp_path, full, count):
     root = tmp_path / "inputs"
     main(["prepare", str(root), "--protocol", str(settings), *(["--full"] if full else [])])
     protocol = json.loads((root / "protocol.json").read_text())
-    assert protocol["quality_version"] == 2 and protocol["strategy_version"] == 3
+    assert protocol["quality_version"] == 3 and protocol["strategy_version"] == 3
     assert protocol["commit"] == "a" * 40
     assert protocol["settings"] == {
         "strategy": "auto",
@@ -215,3 +215,16 @@ def test_unchecked_partial_runs_are_counted_per_profile():
     assert total["false_approvals"] == [0, 0]
     with pytest.raises(ValueError, match="version"):
         compare([row | {"quality_version": 1} for row in rows])
+
+
+def test_cost_and_duration_include_unsuccessful_attempts():
+    good = control(CASES[0], True) | {"seconds": 2.0, "cost_usd": 1.0}
+    bad = good | {"repeat": 2, "seconds": 4.0, "cost_usd": 0.5, "files": reference(CASES[0], False)}
+    stats = compare([good, bad])["profile_totals"]["positive"]
+    assert stats["cost_per_accepted_usd"] == 1.5
+    assert stats["seconds_per_accepted"] == 6.0
+    assert stats["accepted_without_repair"] == [1, 2]
+    no_pass = compare([bad | {"repeat": 1}])["profile_totals"]["positive"]
+    assert no_pass["cost_per_accepted_usd"] is no_pass["seconds_per_accepted"] is None
+    unknown = compare([good | {"cost_usd": None}])["profile_totals"]["positive"]
+    assert unknown["cost_per_accepted_usd"] is None

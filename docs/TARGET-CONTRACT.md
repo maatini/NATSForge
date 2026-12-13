@@ -25,6 +25,19 @@ Ohne Datei gilt für Python der eingebaute pytest-Vertrag. Nicht-Python-Marker w
 
 ### Eingebauter Python-Vertrag
 
+Neue Python-Ziele aus dem Monitor verwenden denselben Standard wie die CLI.
+Das Gerüst erstellt `pytest.ini`, `.gitignore` und `tests/__init__.py`, **keine**
+`factory.toml`. Vorhandene Verträge werden nie überschrieben. Andere Stacks
+behalten ihre expliziten Vorlagen.
+
+**Bestehende Python-Ziele:** Die frühere Monitorvorlage mit `python3 -m pytest -q`,
+`green_exit_codes = [0]`, `write_roots = ["tests"]` und `tester_red_exit_codes = [0, 5]`
+kann Konfigurationsfehler als RED zählen. Für reine Python-Projekte vor dem nächsten
+neuen Auftrag die Datei prüfen, außerhalb des Repositories sichern und nur die
+unveränderte Vorlage entfernen. Eigene Regeln und gemischte Projekte gesondert
+prüfen. Nicht während eines offenen Auftrags wechseln: Resume prüft den gebundenen
+Vertrag. Eine längere Ausschlussliste aktiviert den Hook nicht.
+
 Nach dem Tester prüft die Fabrik mit pytest und einem Hook, ob ein neuer Test unter `tests/` das fehlende Verhalten belegt (RED). Jeder Aufruf schreibt seinen eigenen Bericht außerhalb des Worktrees. Die Fabrik gleicht Aufrufkennung, Exitcode und gemeldete Testdateien ab. Fehlende Berichte, frühere Befunde und Textausgaben reichen für RED nicht aus.
 
 | pytest-Exit | Entscheidung nach dem Tester |

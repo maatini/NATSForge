@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from agents.harness import role_max_turns
+from orchestrator.changeset import documentation_scope
 from orchestrator.classification import (
     EFFORT_FLOOR,
     effort_at_least,
@@ -57,6 +58,7 @@ def order_record(
         raise StateError(f"ticket unreadable: {p.original_ticket}")
     record = {
         "version": VERSION,
+        "docsScope": documentation_scope((ticket or b"").decode("utf-8", errors="replace")),
         "ticketPath": str(p.original_ticket),
         "ticketSha256": hashlib.sha256(ticket).hexdigest() if ticket is not None else None,
         "repo": str(p.repo),
@@ -87,6 +89,9 @@ def resume_spec(spec: RunSpec, state: PipelineState) -> RunSpec:
 
 def check_order(p: PipelineContextBase, worktree: Path, state: PipelineState) -> None:
     current = order_record(p, worktree, signals=state.order["signals"])
+    # Older non-docs runs have no scope binding. A docs checkpoint must have one.
+    if "docsScope" not in state.order and state.strategy_id != "docs":
+        current.pop("docsScope")
     for name in current:
         if current[name] != state.order.get(name):
             raise StateError(f"resume {name} differs from checkpoint")

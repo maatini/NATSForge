@@ -347,11 +347,12 @@ async def test_docs_skips_tester_and_gate_without_lock(
     # already carries a passing test, so the gate can go green without
     # a tester stage (and without a tester lock).
     (repo / "tests").mkdir(exist_ok=True)
+    (repo / "utils.py").write_text("def add(a, b):\n    return a + b\n")
     (repo / "tests" / "test_utils.py").write_text(
         "from utils import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n"
     )
     result = await _run(
-        nats_url, tmp_path, "triage-docs-1", repo=repo, strategy="docs", **_fakes()
+        nats_url, tmp_path, "triage-docs-1", repo=repo, strategy="docs", **_fakes(verifier="agents.verifier")
     )
     assert result.exit_code == 0
     assert result.strategy_id == "docs"
@@ -428,12 +429,13 @@ async def test_triage_docs_intent_runs_docs_workflow(
     repo = _copy_target(tmp_path)
     # Docs also needs an already-green declared command.
     (repo / "tests").mkdir(exist_ok=True)
+    (repo / "utils.py").write_text("def add(a, b):\n    return a + b\n")
     (repo / "tests" / "test_utils.py").write_text(
         "from utils import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n"
     )
     monkeypatch.setenv("FAKE_TRIAGE_WORK_INTENT", "docs")
     result = await _run(
-        nats_url, tmp_path, "triage-adopt-docs-1", repo=repo, **_fakes()
+        nats_url, tmp_path, "triage-adopt-docs-1", repo=repo, **_fakes(verifier="agents.verifier")
     )
     assert result.exit_code == 0
     assert result.strategy_id == "docs"

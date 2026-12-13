@@ -53,7 +53,7 @@
       <input name="new_repo" id="run-new-repo" type="text"
              value="{{ form.get('new_repo', '') }}" placeholder="target-pomodoro"
              pattern="[a-z0-9][a-z0-9_-]*" maxlength="64">
-      <span class="hint">Creates examples/&lt;name&gt; as a complete target project: the stack is detected from the ticket (Python by default) and gets its scaffold plus a matching factory.toml (gate + tester contract). An existing folder keeps its files; only missing scaffold files are added.</span>
+      <span class="hint">Creates examples/&lt;name&gt; as a complete target project: the stack is detected from the ticket (Python by default) and gets its scaffold. Python uses the built-in pytest contract; other stacks get a matching factory.toml. An existing folder keeps its files; only missing scaffold files are added.</span>
     </label>
     <label>
       <span>Review mode</span>

@@ -14,7 +14,7 @@ def test_versioned_pilot_and_full_catalog_are_balanced():
     for batch, count in ((CASES[:10], 2), (CASES, 6)):
         assert Counter(c.strategy for c in batch) == dict.fromkeys(strategies, count)
     for case in CASES:
-        assert case.id.endswith("-v2")
+        assert case.id.endswith("-v3")
         assert case.ticket and case.baseline and case.criteria
 
 
@@ -30,7 +30,7 @@ def test_controls_distinguish_accepted_and_defective_results(case):
 
 def test_search_rejects_case_sensitive_result_even_with_passing_agent_test():
     case = CASES[0]
-    assert case.id == "search-v2"
+    assert case.id == "search-v3"
     files = {
         "solution.py": "def search(items, query):\n    return [s for s in items if query in s]\n",
         "tests/test_solution.py": (
@@ -53,7 +53,7 @@ def test_probe_stages_only_the_solution_without_inheriting_the_operator_environm
     files["solution.py"] = (
         "import os\n"
         "assert 'QUALITY_SENTINEL' not in os.environ\n"
-        "assert os.listdir('.') == ['solution.py']\n"
+        "assert set(os.listdir('.')) <= {'solution.py', 'tests'}\n"
         "open('generated.txt', 'w').close()\n"
     ) + files["solution.py"]
     assert assess(case, files) == ()
@@ -105,7 +105,7 @@ def test_search_v1_asymmetric_casefold_and_missing_tests_are_independent():
     case = CASES[0]
     files = reference(case, good=True)
     files["solution.py"] = files["solution.py"].replace("query.casefold()", "query.lower()")
-    assert assess(case, files) == (case.criteria[0],)
+    assert assess(case, files) == (case.criteria[0], case.criteria[3])
     files = reference(case, good=True)
     del files["tests/test_solution.py"]
     assert assess(case, files) == case.criteria[3:5]
@@ -269,3 +269,23 @@ def test_research_reject_conflicting_sidecar_recommendation():
     files = reference(case, True)
     files["research.md"] += "Select disk\n"
     assert assess(case, files) == (case.criteria[1],)
+
+
+@pytest.mark.parametrize("pytest_style", [True, False])
+def test_implementation_must_pass_submitted_tests(pytest_style):
+    case = CASES[0]
+    files = reference(case, True)
+    path = "tests/test_solution.py"
+    if pytest_style:
+        files[path] = (
+            "from solution import search\ndef test_query():\n"
+            "    assert search(['SS'], 'ß') == ['SS']\n"
+            "    assert search(['a b', 'ab'], ' ') == ['a b']\n"
+        )
+        match = "query.strip().casefold()"
+    else:
+        files[path] += "        self.assertEqual(search(['unique'], 'uni'), ['unique'])\n"
+        match = "('bad' if query == 'uni' else query.casefold())"
+    assert assess(case, files) == ()
+    files["solution.py"] = files["solution.py"].replace("query.casefold()", match)
+    assert case.criteria[3] in assess(case, files)

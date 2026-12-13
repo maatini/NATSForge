@@ -180,6 +180,9 @@ class TriageStageMixin(PipelineContextBase):
             or self.research_mode == "on"
         )
         escalation = escalation_reason_code(cls)
+        effective = self.strategy_hint if explicit_hint else workflow
+        if effective == "docs" and self.state.order and not self.state.order.get("docsScope"):
+            escalation = escalation or "ambiguous_ticket"
         if escalation:
             self.state.triage_outcome = "needs_human"
             self.state.triage_reason_code = escalation

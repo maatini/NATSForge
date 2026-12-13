@@ -78,12 +78,20 @@ Stream `FACTORY` is a **best-effort local log**:
   and review references on a retained seal block these monitor actions.
   This detects common truncation, not arbitrary interior deletions. The
   standalone receipt-based apply path is independent of the monitor.
+- Cold monitor rebuilds on limits-retention streams may use an ephemeral
+  push consumer with bounded outstanding messages. Cumulative batch ACKs
+  grant delivery credit only, not task approval. Other retention modes
+  keep the pull path. A partial snapshot never replaces the live index.
 - CLI follow uses one ordered consumer (`DeliverPolicy.ALL` or `NEW`)
 - New events are scoped as task subjects such as `factory.abc.gate.passed` for task `abc`; the payload
   `type` stays authoritative. Verifier, reviewer, and orchestrator
   replay only `factory.<taskId>.>`. Legacy events under global
   `factory.*` subjects are read only as a fallback when no scoped
   events exist. `factory.command.requested` stays global
+
+For `docs`, the verifier receives the effective strategy and frozen path
+constraint, not the ticket. Its check covers the reported filesystem changes,
+not the truth of the prose or every free-form instruction in the ticket.
 
 This is not a signed audit chain. Optional `NATS_TOKEN`, signed hash
 chains, and an external immutable archive are documented extensions,

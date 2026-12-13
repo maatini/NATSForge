@@ -25,7 +25,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from orchestrator.apply import done_apply_journals
+from orchestrator.apply import done_apply_journals, incomplete_apply_tasks
 from orchestrator.pipeline_state import PipelineState
 from orchestrator.policy import is_valid_task_id
 from orchestrator.worktree import remove_worktree
@@ -65,16 +65,22 @@ def _settled(root: Path, task_id: str, registers: dict[str, dict]) -> bool:
     if register is not None and register.get("state") not in SETTLED_STATES:
         return False
     state_path = root / "_meta" / task_id / "state.json"
-    if state_path.is_file():
-        try:
-            data = json.loads(state_path.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and ("checksums" in data or data.get("order")):
-                state = PipelineState.from_dict(data)
-                return state.stage == "done" and state.delivered and not state.applying
-        except (OSError, ValueError, TypeError):
+    try:
+        repo = (register or {}).get("repo")
+        if repo and task_id in incomplete_apply_tasks(Path(repo)):
             return False
+        if not state_path.is_file():
+            return register is not None
+        data = json.loads(state_path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and ("checksums" in data or data.get("order")):
+            state = PipelineState.from_dict(data)
+            target = state.order.get("repo")
+            if target and target != repo and task_id in incomplete_apply_tasks(Path(target)):
+                return False
+            return state.stage == "done" and state.delivered and not state.applying
         return register is not None or (isinstance(data, dict) and data.get("stage") == "done")
-    return register is not None
+    except (OSError, ValueError, TypeError):
+        return False
 
 
 def _is_old(path: Path, cutoff: float) -> bool:

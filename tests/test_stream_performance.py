@@ -440,6 +440,8 @@ async def test_retention_during_disconnect_blocks_partial_tasks(nats_url, monkey
             event(task, "task.completed"),
         ])
 
+    # Exercise bounded prefetch during both the initial and fresh rebuild.
+    monkeypatch.setenv("FACTORY_REPLAY_BATCH", "3")
     # A sealed run with its completion still held back and a complete positive control.
     pending = reviewed("pend")
     completion = pending.pop()

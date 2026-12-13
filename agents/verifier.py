@@ -33,6 +33,7 @@ from events.schema import AGENT_VERIFIER, SUBJECTS, make_event
 from orchestrator.changeset import (
     FileEntry,
     changeset_hash,
+    documentation_violation,
     ignored_paths,
     lock_intact,
     snapshot_changes,
@@ -52,6 +53,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--worktree", required=True)
     parser.add_argument("--nats-url", required=True)
     parser.add_argument("--max-turns", type=int, default=20)
+    parser.add_argument("--strategy", required=True, choices=("implement", "docs", "refactor"))
+    parser.add_argument("--docs-scope")
     parser.add_argument("--test-command", action="append", required=True)
     parser.add_argument("--green-exit", action="append", type=int)
     parser.add_argument("--timeout", type=int, default=None)
@@ -86,9 +89,18 @@ def decide_gate(
     events: list,
     tester_lock: Mapping[str, str] | None,
     ignored: Sequence[str] = (),
+    *,
+    strategy: str = "implement",
+    docs_scope: str | None = None,
 ) -> tuple[str, str]:
     if not tests_ok:
         return "rejected", "tests failed"
+    if strategy == "docs":
+        violation = documentation_violation(entries, docs_scope)
+        if violation:
+            return "rejected", violation
+    elif strategy not in ("implement", "refactor") or docs_scope is not None:
+        return "rejected", "invalid strategy or unexpected documentation scope"
     writes = [item for item in entries if item.action != "delete"]
     if not writes:
         return "rejected", "changeset is empty"
@@ -154,7 +166,10 @@ async def run_verifier(args: argparse.Namespace) -> int:
         entries = snapshot_changes(worktree)
         live_hash = changeset_hash(entries)
         ignored = ignored_paths(worktree, tuple(args.ignored_allow or ()))
-        gate, reason = decide_gate(tests_ok, entries, live_hash, events, lock, ignored)
+        gate, reason = decide_gate(
+            tests_ok, entries, live_hash, events, lock, ignored,
+            strategy=args.strategy, docs_scope=args.docs_scope,
+        )
         if gate == "passed" and lock:
             violated = lock_intact(worktree, lock)
             if violated:

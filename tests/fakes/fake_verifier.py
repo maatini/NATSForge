@@ -20,26 +20,13 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from agents.verifier import parse_args
 from events.schema import AGENT_VERIFIER, SUBJECTS, make_event
 from orchestrator.changeset import changeset_hash, lock_intact, snapshot_changes
 from orchestrator.nats_client import connect_js, publish_event, replay_task_events
 from orchestrator.outputs import write_output
 from orchestrator.target_contract import gate_is_green, run_command
 from orchestrator.worktree import git_diff
-
-
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--task-id", required=True)
-    parser.add_argument("--worktree", required=True)
-    parser.add_argument("--nats-url", required=True)
-    parser.add_argument("--max-turns", type=int, default=20)
-    parser.add_argument("--test-command", action="append", required=True)
-    parser.add_argument("--green-exit", action="append", type=int)
-    parser.add_argument("--timeout", type=int, default=None)
-    parser.add_argument("--tester-lock", default=None)
-    parser.add_argument("--output-dir", default=None)
-    return parser.parse_args(argv)
 
 
 async def run(args: argparse.Namespace) -> int:

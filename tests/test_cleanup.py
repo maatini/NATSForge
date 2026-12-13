@@ -201,3 +201,34 @@ def test_pending_delivery_overrides_settled_register(tmp_path):
                           completion={"eventId": "pending"})
     state.save(root / "_meta/old-task/state.json")
     assert cleanup(root, 30, include_receipts=True) == []
+
+
+def test_age_cleanup_preserves_incomplete_apply_even_with_receipts(tmp_path):
+    root = tmp_path / 'wt'
+    repo = tmp_path / 'repo'
+    (repo / '.factory-apply-staging/old-task').mkdir(parents=True)
+    _settled_task(root)
+    _age(_write_register(root, 'old-task', 'exited', repo), 40)
+    assert not cleanup(root, 30, execute=True, include_receipts=True)
+    assert (root / 'old-task/file.txt').is_file()
+
+
+def test_age_cleanup_checks_cli_order_for_unfinished_journal(tmp_path):
+    from orchestrator.pipeline_state import PipelineState
+
+    root = tmp_path / 'wt'
+    repo = tmp_path / 'repo'
+    (repo / '.factory-apply-staging/old-task').mkdir(parents=True)
+    _settled_task(root)
+    (root / '_runs/old-task.json').unlink()
+    state = PipelineState(task_id='old-task', stage='done', order={'version': 1, 'repo': str(repo)},
+                          delivered=True, completion={'eventId': 'confirmed'})
+    state.save(root / '_meta/old-task/state.json')
+    assert cleanup(root, 30, include_receipts=True) == []
+
+
+def test_unreadable_registered_target_never_proves_cleanup_safe(tmp_path):
+    root = tmp_path / 'wt'
+    _settled_task(root)
+    (root / '_runs/old-task.json').write_text('{"state":"exited","repo":[1]}')
+    assert cleanup(root, 30, include_receipts=True) == []

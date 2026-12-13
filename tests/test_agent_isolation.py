@@ -26,7 +26,7 @@ SHARED = ["--task-id", "abc", "--worktree", "/tmp/wt", "--nats-url", "nats://127
 # Fresh-context CLIs: parse function plus the extra flags each one needs.
 FRESH_CONTEXT = {
     "reviewer": (reviewer_module.parse_args, []),
-    "verifier": (verifier_module.parse_args, ["--test-command", "/bin/true"]),
+    "verifier": (verifier_module.parse_args, ["--strategy", "implement", "--test-command", "/bin/true"]),
 }
 
 

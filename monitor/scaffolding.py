@@ -90,41 +90,27 @@ def _existing_marker_stack(target: Path) -> str | None:
 
 
 def factory_toml_text(stack: str, name: str = "") -> str:
-    """Explicit gate/tester contract for a scaffolded target.
-
-    Mirrors the semantics ``load_contract`` would otherwise derive:
-    Python keeps green ``0`` plus tester-red ``0``/``5`` (the pytest
-    default); every other stack gates on its native test command with
-    green ``0`` only. ``name`` is currently informational only.
-    """
-    if stack not in TARGET_STACKS:
-        raise RunRequestError(f"Unknown target stack: {stack}.")
+    """Explicit contracts are only needed for non-Python stacks."""
+    if stack not in TARGET_STACKS or stack == "python":
+        raise RunRequestError(f"No explicit test contract for stack: {stack}.")
     # The deterministic gate rejects ignored worktree files fail-closed.
     # Stacks whose test command writes a gitignored build directory must
     # therefore allow exactly that directory, or the gate would reject
     # its own build byproducts ("ignored file in changeset: target/").
     ignored_allow = ""
-    if stack == "python":
-        command = 'command = ["python3", "-m", "pytest", "-q"]'
-        reds = "tester_red_exit_codes = [0, 5]\n"
-        roots = 'write_roots = ["tests"]'
-    elif stack == "go":
+    if stack == "go":
         command = 'command = ["go", "test", "./..."]'
-        reds = ""
         roots = 'write_roots = ["."]'
     elif stack == "java":
         command = 'command = ["mvn", "test"]'
-        reds = ""
         roots = 'write_roots = ["src/test"]'
         ignored_allow = 'ignored_allow = ["target/"]\n'
     elif stack == "node":
         command = 'command = ["npm", "test"]'
-        reds = ""
         roots = 'write_roots = ["tests"]'
         ignored_allow = 'ignored_allow = ["node_modules/", "dist/"]\n'
     else:  # rust
         command = 'command = ["cargo", "test"]'
-        reds = ""
         roots = 'write_roots = ["tests"]'
         ignored_allow = 'ignored_allow = ["target/"]\n'
     return (
@@ -137,13 +123,13 @@ def factory_toml_text(stack: str, name: str = "") -> str:
         "\n"
         "[tester]\n"
         f"{roots}\n"
-        f"{reds}"
     )
 
 
 def _scaffold_files(stack: str, name: str) -> list[tuple[str, str]]:
     """(relative path, text) the scaffold adds when the file is missing."""
-    files: list[tuple[str, str]] = [("factory.toml", factory_toml_text(stack, name))]
+    # An explicit command bypasses the built-in pytest RED report check.
+    files = [] if stack == "python" else [("factory.toml", factory_toml_text(stack, name))]
     if stack == "python":
         files += [
             ("pytest.ini", PYTEST_INI_TEXT),
@@ -220,7 +206,7 @@ def validate_repo_name(value: str) -> str:
 def scaffold_target_repo(factory_root: Path, name: str, stack: str = "python") -> Path:
     """Create ``examples/<name>`` as a complete target project.
 
-    Writes the stack scaffold (``factory.toml`` gate/tester contract,
+    Writes the stack scaffold (explicit contract for non-Python stacks,
     the stack's marker file, ``.gitignore``, test-folder skeleton).
     Idempotent and additive: an existing directory keeps its files;
     only missing scaffold files are written and existing content is

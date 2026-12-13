@@ -164,3 +164,39 @@ async def test_follow_appends(nats_url: str):
             pass
     finally:
         await nc.close()
+
+
+async def test_prefetched_rebuild_rejects_gaps_and_keeps_old_projection(monkeypatch):
+    import pytest
+
+    from events.schema import event_json
+    from orchestrator.stream_reader import IncompleteReplay
+
+    index = EventIndex()
+    index.ingest(make_event('old', 'orchestrator', 'factory.task.created', {}))
+    monkeypatch.setenv("FACTORY_REPLAY_BATCH", "2")
+    js = fake_stream(3)
+    js.stream_info.return_value.config = SimpleNamespace(retention="limits")
+    sub = SimpleNamespace(unsubscribe=AsyncMock())
+    js.delete_consumer = AsyncMock()
+
+    async def subscribe(*args, cb, config, **kwargs):
+        assert config.max_ack_pending == 2
+        assert config.ack_policy == "all"
+        config.name = 'rebuild'
+
+        async def send():
+            for seq in (1, 3, 4):
+                await cb(SimpleNamespace(
+                    data=event_json(make_event('new', 'orchestrator', 'factory.task.created', {})),
+                    metadata=SimpleNamespace(sequence=SimpleNamespace(stream=seq)), ack=AsyncMock(),
+                ))
+        sub.producer = asyncio.create_task(send())
+        return sub
+
+    js.subscribe = subscribe
+    with pytest.raises(IncompleteReplay, match='sequence'):
+        await index.rebuild(js)
+    assert index.known('old') and not index.known('new')
+    sub.unsubscribe.assert_awaited_once()
+    js.delete_consumer.assert_awaited_once()

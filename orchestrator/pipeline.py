@@ -24,6 +24,7 @@ from typing import Any
 
 from agents.harness import role_max_turns
 from events.schema import new_task_id
+from orchestrator.apply import incomplete_apply_tasks
 from orchestrator.changeset import (
     changeset_hash,
     snapshot_changes,
@@ -270,12 +271,37 @@ class Pipeline(
                     ))
                 return self._result(error=f"orchestrator error: {detail}")
             result = self._result()
-            if result.cleaned_up:
-                remove_worktree(self.repo, self.worktree, self.task_id)
-                remove_task_metadata(self.worktree_root, self.task_id)
+            if self.cleanup and self.state.stage == "done" and self.state.delivered:
+                self._cleanup_completed(result)
             return result
         finally:
             await self.nc.close()
+
+    def _cleanup_completed(self, result: PipelineResult) -> None:
+        """Only discard settled results that no longer need local evidence."""
+        if result.pending or result.triage_outcome == "needs_human":
+            result.cleanup_note = "cleanup deferred: human action required"
+            return
+        if get_strategy(result.strategy_id).terminal == "output" and result.output_artifacts:
+            result.cleanup_note = "cleanup deferred: output files retained"
+            return
+        sidecar = self._paths().sidecar
+        try:
+            if (self.state.applying or result.apply_error is not None
+                    or self.task_id in incomplete_apply_tasks(self.repo)):
+                result.cleanup_note = "cleanup deferred: check apply recovery"
+                return
+            remove_worktree(self.repo, result.worktree, self.task_id)
+            if result.worktree.exists():
+                raise OSError(f"worktree retained at {result.worktree}")
+            remove_task_metadata(self.worktree_root, self.task_id)
+            if sidecar.exists():
+                raise OSError(f"metadata retained at {sidecar}")
+        except OSError as exc:
+            result.cleanup_note = f"cleanup incomplete: {exc}; inspect {sidecar} before retrying"
+            result.exit_code = 1
+            return
+        result.cleaned_up = True
 
     async def _execute_attempt(self) -> None:
         if self.state.delivered:
@@ -440,7 +466,6 @@ class Pipeline(
             architecture_shape=(summary or {}).get("architectureShape", ""),
             merge_allowed=outcome.merge_allowed,
             pending=outcome.pending,
-            cleaned_up=self.cleanup and self.worktree is not None and done and not error,
         )
 
     def _paths(self) -> PipelinePaths:

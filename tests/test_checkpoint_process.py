@@ -98,7 +98,8 @@ def _argv(tmp_path, repo, root, launcher, strategy, nats_url):
     ("confirmed", "monitor", "output"), ("server", "cli", "rejection"),
     ("done", "cli", "preflight"), ("server", "cli", "ambiguous"),
     ("copied", "cli", "apply"), ("server", "cli", "apply"),
-    ("server", "cli", "conflict"),
+    ("server", "cli", "conflict"), ("confirmed", "cli", "pending"),
+    ("confirmed", "cli", "apply-cleanup"),
 ])
 async def test_killed_child_resumes_once(nats_url, tmp_path, point, launcher, case):
     root = tmp_path / "wt"
@@ -116,7 +117,11 @@ async def test_killed_child_resumes_once(nats_url, tmp_path, point, launcher, ca
         env["FAKE_REVIEW"] = "reject"
     if case == "conflict":
         env["TEST_CONFLICT"] = "1"
-    if case in ("apply", "conflict"):
+    if case == "pending":
+        env["FAKE_REVIEW"] = "needs_human"
+    if point == "confirmed" or case == "conflict":
+        argv.append("--cleanup")
+    if case in ("apply", "conflict", "apply-cleanup"):
         argv.append("--apply")
     # Only the test harness selects the agent modules. Queue payloads never do.
     for role, module in _fakes(researcher=FAKE_RESEARCHER).items():
@@ -139,8 +144,16 @@ async def test_killed_child_resumes_once(nats_url, tmp_path, point, launcher, ca
     await asyncio.sleep(0.15)
     result = subprocess.run([sys.executable, "-m", "orchestrator.main", *argv],
                             env=env, capture_output=True, timeout=60)
-    failed = case in ("ambiguous", "preflight", "rejection", "conflict")
+    failed = case in ("pending", "ambiguous", "preflight", "rejection", "conflict")
     assert result.returncode == int(failed), (result.stdout, result.stderr)
+    if case == "apply-cleanup":
+        assert "utils.py" in old.applied and "def add(" in (repo / "utils.py").read_text()
+        assert not paths.sidecar.exists() and not (root / task).exists()
+        assert await _events(nats_url, task) == before
+        return
+    if case == "pending":
+        assert paths.receipt.is_file() and (root / task).is_dir()
+        assert b"cleanup deferred" in result.stdout
     state = PipelineState.load(paths.state)
     assert state.stage == "done" and state.delivered
     assert state.roles["builder"]["turns"] == 80

@@ -363,7 +363,7 @@ Gekürzte Auswahl eines erfolgreichen `implement`-Laufs. Maßgeblich ist `type` 
 | `--nats-url` | Default `nats://127.0.0.1:4222` bzw. `NATS_URL` |
 | `--max-turns` | Optionaler Operator-Wert (Untergrenze pro Stufe). Ohne Wert leitet die Triage-Klassifikation die Budgets aus der Aufwand-Klasse ab (`lean`/`standard`/`thorough`); Env `FACTORY_MAX_TURNS` wirkt als gesetzter Wert |
 | `--timeout` | Timeout **pro Stufe** in Sekunden, auch Repair-Builder. Optional; ohne Wert Faktor der Aufwand-Klasse auf 600 s (0,5× / 1× / 1,5×) |
-| `--cleanup` | Worktree und `_meta/{taskId}` nach endgültigem, bestätigtem Abschluss entfernen |
+| `--cleanup` | Nach bestätigtem Abschluss verwerfen; Lieferdateien, offene Entscheidungen und Recovery behalten. Kein späteres Apply nach Löschung. |
 | `--apply` | Nach `gate: passed` und `review: passed` den **versiegelten** Stand (Receipt) nach `--repo` kopieren |
 | `--review-mode` | `strict` (Default, `FACTORY_REVIEW_MODE`) oder `demo` (Opt-in, Ergebnis `passed (demo)`) |
 | `--planner` | Default `agents.planner` |
@@ -426,11 +426,21 @@ Der geschlossene Katalog in `orchestrator/strategies.py` (`CATALOG_VERSION = 3`)
 | Strategie | Stages | Gate | Terminal | `--apply` |
 | --- | --- | --- | --- | --- |
 | `implement` | Triage, Research (?), Plan, Test, Build+Gate, Review, Sealed | Tester-RED + Tester-Lock | `merge` | erlaubt |
-| `docs` | Triage, Research (?), Plan, Build+Gate, Review, Sealed | Contract-Befehl grün, kein Lock | `merge` | erlaubt |
+| `docs` | Triage, Research (?), Plan, Build+Gate, Review, Sealed | Contract-Befehl grün und Dokumentationspfade geprüft, kein Lock | `merge` | erlaubt |
 | `refactor` | Triage, Research (?), Plan, Build+Gate, Review, Sealed | Baseline: Bestandssuite grün vor dem Builder + Baseline-Lock (`baseline.lock.json`) | `merge` | erlaubt |
 | `research-only` | Triage, Research, Plan | keins | `output` | verboten |
 | `test-only` | Triage, Research (?), Plan, Test | keins — bestätigtes RED ist der Erfolg | `output` | verboten |
 | `reject` | — | — | `reject` | verboten |
+
+Bei `docs` erlaubt das Gate `README.md` im Projektstamm sowie Markdown-Dateien
+(`.md`) unter `docs/`. Es prüft auch Löschungen und beide Seiten einer Umbenennung.
+Symlinks und Produktivcode sind ausgeschlossen. Nennt das Ticket einen einzelnen
+Markdown-Pfad oder die README, gilt nur dieser Pfad. Mehrere unterschiedliche
+Pfade, unzulässige Markdown-Pfade oder eine erkennbare Einschränkung wie `nur`
+ohne konkreten Pfad führen zur Klärung. Bei mehreren Dateien den Auftrag aufteilen.
+Das ist eine konservative Pfadregel, kein vollständiges Verständnis von Freitext.
+Der Umfang gehört zum gespeicherten Auftrag; alte `docs`-Checkpoints ohne Bindung
+benötigen einen Neustart mit neuer Task-ID.
 
 Bei `refactor` ohne Lock-Schutz (`write_roots` auf `"."` gesetzt, was den ganzen Baum einfrieren würde) fehlt der Baseline-Lock; dann schützt nur die Reviewer-Checkliste. Mit explizitem Output-Hint + `--apply` endet der Start mit Exit `2`; klassifiziert die Triage einen Output-Workflow, wird Apply mit Evidence geräumt. Wegen des Katalog-Bumps auf v3 fallen v2-Checkpoints fail-closed (`StateError` beim Resume), ebenso Checkpoints hinter der Triage-Stage ohne gespeicherte Klassifikation — betroffene Läufe müssen neu gestartet werden.
 
@@ -449,7 +459,7 @@ Bei `refactor` ohne Lock-Schutz (`write_roots` auf `"."` gesetzt, was den ganzen
 | Freigegeben und erfolgreich übernommen | 0 | yes | Die CLI meldet die Anzahl der kopierten oder gelöschten Dateien. |
 | Explizite Output-Strategie mit `--apply` | 2 | keine Freigabe | Ungültiger Aufruf vor dem Start. |
 
-Bei einer Triage-Eskalation hält der Lauf vor der Recherche an. Ein späteres menschliches Urteil ändert die ursprüngliche CLI-Ausgabe nicht. `factory.task.completed` allein belegt weder einen vollständigen Output noch eine Dateiübernahme. Nach `--cleanup` sind Worktree und lokale Zwischenstände entfernt. Für eine spätere Prüfung oder Übernahme den Lauf ohne dieses Flag starten.
+Bei einer Triage-Eskalation hält der Lauf vor der Recherche an. Ein späteres menschliches Urteil ändert die ursprüngliche CLI-Ausgabe nicht. `factory.task.completed` allein belegt weder einen vollständigen Output noch eine Dateiübernahme. `--cleanup` behält Ausgaben und offene Entscheidungen (`cleanup deferred`); nach tatsächlicher Löschung ist kein späteres Apply möglich. Für eine spätere Prüfung oder Übernahme den Lauf ohne dieses Flag starten.
 
 </details>
 

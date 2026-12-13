@@ -1,6 +1,6 @@
 """LLM-free builder used by pipeline tests.
 
-Writes add() only. Tests come from the tester fake. NATS remains the
+Writes add() or documentation. Tests come from the tester fake. NATS remains the
 only evidence log.
 """
 
@@ -63,6 +63,16 @@ async def run(args: argparse.Namespace) -> int:
         else:
             ticket = Path(args.ticket).read_text()
             content = "def add(a, b):\n    return a + b\n"
+            filename = "utils.py"
+            if args.strategy == "docs" and not os.getenv("FAKE_DOCS_CODE"):
+                filename, content = "README.md", "# Updated documentation\n"
+                if os.getenv("FAKE_DOCS_EXTRA"):
+                    extra = worktree / "docs/extra.md"
+                    extra.parent.mkdir(exist_ok=True)
+                    if args.repair_reason:
+                        extra.unlink(missing_ok=True)
+                    else:
+                        extra.write_text(content)
             await publish_event(
                 js,
                 make_event(
@@ -72,13 +82,13 @@ async def run(args: argparse.Namespace) -> int:
                     {
                         "tool": "Write",
                         "summary": summarize_tool_input(
-                            "Write", {"file_path": "utils.py", "content": ticket[:40]}
+                            "Write", {"file_path": filename, "content": ticket[:40]}
                         ),
                     },
                 ),
             )
-            (worktree / "utils.py").write_text(content)
-            diff = git_diff(worktree, "utils.py")
+            (worktree / filename).write_text(content)
+            diff = git_diff(worktree, filename)
             digest = hashlib.sha256(diff.encode()).hexdigest()[:16]
             await publish_event(
                 js,
@@ -86,7 +96,7 @@ async def run(args: argparse.Namespace) -> int:
                     task_id,
                     AGENT_BUILDER,
                     SUBJECTS["factory.file.changed"],
-                    {"path": "utils.py", "diffSize": len(diff.encode()), "diffHash": digest},
+                    {"path": filename, "diffSize": len(diff.encode()), "diffHash": digest},
                 ),
             )
         await publish_event(

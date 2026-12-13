@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-QUALITY_VERSION = 2
+QUALITY_VERSION = 3
 
 
 @dataclass(frozen=True)
@@ -30,7 +30,7 @@ def _implement(name: str, args: str, behavior: str, edge: str) -> Case:
             behavior,
             edge,
             "Preserve the caller's inputs.",
-            "Regression tests run and pass on the reference implementation.",
+            "Regression tests run and pass on both reference and submitted implementations.",
             "A regression assertion detects at least one relevant defect.",
         ),
         {"solution.py": f"def {name}({args}):\n    raise NotImplementedError\n"},

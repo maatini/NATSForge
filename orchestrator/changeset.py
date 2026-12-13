@@ -11,6 +11,7 @@ import fnmatch
 import hashlib
 import json
 import os
+import re
 import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -193,6 +194,40 @@ def snapshot_changes(worktree: Path) -> tuple[FileEntry, ...]:
         collected.append(FileEntry(path=path, digest=digest, action=kind))
     collected.sort(key=lambda item: item.path)
     return tuple(collected)
+
+
+def _documentation_path(path: str) -> bool:
+    parts = path.split("/")
+    return path == "README.md" or (
+        parts[0] == "docs" and path.endswith(".md") and "\\" not in path
+        and all(part not in ("", ".", "..") for part in parts)
+    )
+
+
+def documentation_scope(ticket: str) -> str:
+    """Narrow the docs policy for a literal Markdown path or README request.
+
+    '*' denotes the default documentation set, '' requires clarification.
+    Never treat a free-text filename as permission to leave that set.
+    """
+    names = re.findall(r"(?<![\w/.-])(?:[\w./-]+\.md|README)\b", ticket, re.I)
+    paths = {"README.md" if n.lower() in ("readme", "readme.md") else n for n in names}
+    if len(paths) == 1:
+        path = paths.pop()
+        return path if _documentation_path(path) else ""
+    if paths or re.search(r"\b(only|exclusively|nur|ausschließlich|ausschliesslich)\b", ticket, re.I):
+        return ""
+    return "*"
+
+
+def documentation_violation(entries: Sequence[FileEntry], scope: str | None) -> str:
+    if not scope or (scope != "*" and not _documentation_path(scope)):
+        return "missing or invalid documentation scope"
+    for entry in entries:
+        if (entry.action not in ("write", "delete") or not _documentation_path(entry.path)
+                or (scope != "*" and entry.path != scope)):
+            return f"outside documentation scope: {entry.path}"
+    return ""
 
 
 def changeset_hash(entries: Sequence[FileEntry]) -> str:
