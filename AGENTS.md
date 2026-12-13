@@ -1,12 +1,16 @@
 # NATSForge — guidance for coding agents
 
-A small software factory: ticket → planner → tester → builder → deterministic
-gate → reviewer → sealed receipt → optional apply. Agents run as separate
-processes and share evidence only via NATS JetStream (stream `FACTORY`).
-Entry points: `orchestrator/` (pipeline, worker, gate, apply), `agents/`
-(planner/tester/builder/reviewer/verifier/researcher + `harness.py` shared
-guards), `events/schema.py` (closed event schema), `monitor/` (FastAPI +
-Jinja2 + HTMX UI, read-only projection of the stream).
+NATSForge runs a deterministic preflight followed by read-only triage.
+Classification selects the workflow and budgets in `orchestrator/classification.py`
+and `orchestrator/strategies.py` (catalog v3). The implement workflow continues
+through optional research, planning, testing, building, a deterministic gate,
+review, a sealed receipt and optional apply. Output workflows end earlier.
+Agents run as separate processes. NATS JetStream (stream `FACTORY`) records
+evidence. The pipeline also passes files such as plans between stages.
+Entry points include `orchestrator/` (pipeline, worker, gate, apply), `agents/`
+(six model roles, deterministic verifier and shared guards in `harness.py`),
+`events/schema.py` (closed event schema) and `monitor/` (FastAPI, Jinja2, HTMX).
+The monitor projects evidence and can request runs via subprocess or queue.
 
 Read `README.md` for setup, `docs/README.md` for the operator guides and printable sheets, `docs/THREAT-MODEL.md` for the security
 model, and `docs/superpowers/specs/` for design specs. `HANDOFF.md` is a
@@ -46,12 +50,16 @@ mise run bench:stream # optional, separate load matrix (up to 1M messages)
   + `orchestrator/changeset.py`. Do not copy a guard into a second agent —
   security fixes must land once. `tests/test_harness.py` is the canonical
   policy matrix; guard tests keep only entry-point-unique cases.
+- **Model routing.** Keep local `models.toml` and provider keys out of Git.
+  `orchestrator/models.py` resolves role settings. Class floors can raise
+  effort after triage. Check real agent parsers in `tests/test_agent_effort.py`
+  when changing pipeline arguments, since the fakes have their own parsers.
 - **Fail closed.** Reviewer verdicts other than an explicit `passed` are
   `unavailable`; pytest exit 5 never passes the gate; unknown strategy ids
   raise instead of falling back (`orchestrator/strategies.py`).
 - **Evidence rules:** new event types need a closed-schema entry in
   `events/schema.py`; `event_subject()` inserts the task ID after `factory.` with the
-  payload `type` authoritative. Monitor code is a pure projection — no new
+  payload `type` authoritative. Monitor evidence views are pure projections — no new
   store, no new evidence source, no schema invention there.
 - **No git writes from agents.** Builder bash must never run
   `git commit/push/merge`; the factory itself never commits. Apply copies a

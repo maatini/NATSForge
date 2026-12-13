@@ -1,0 +1,53 @@
+# Mixed routing. Both providers can receive task data, including on retry.
+# Set DEEPSEEK_API_KEY and OPENROUTER_API_KEY in the process environment.
+# The primary reviewer differs from the builder. Failover can remove that split.
+
+[providers.openrouter]
+base_url = "https://openrouter.ai/api"
+api_key_env = "OPENROUTER_API_KEY"
+
+[providers.deepseek]
+base_url = "https://api.deepseek.com/anthropic"
+api_key_env = "DEEPSEEK_API_KEY"
+
+[roles.triage]
+provider = "deepseek"
+model = "deepseek-flash"
+effort = "medium"
+fallback_provider = "openrouter"
+fallback_model = "meta/muse-ember-1.1:free"
+
+[roles.researcher]
+provider = "deepseek"
+model = "deepseek-flash"
+effort = "medium"
+fallback_provider = "openrouter"
+fallback_model = "meta/muse-ember-1.1:free"
+
+[roles.planner]
+provider = "deepseek"
+model = "deepseek-flash"
+effort = "xhigh"
+fallback_provider = "openrouter"
+fallback_model = "meta/muse-ember-1.1:free"
+
+[roles.tester]
+provider = "deepseek"
+model = "deepseek-flash"
+effort = "high"
+fallback_provider = "openrouter"
+fallback_model = "meta/muse-ember-1.1:free"
+
+[roles.builder]
+provider = "deepseek"
+model = "deepseek-flash"
+effort = "xhigh"
+fallback_provider = "openrouter"
+fallback_model = "meta/muse-ember-1.1:free"
+
+[roles.reviewer]
+provider = "openrouter"
+model = "meta/muse-ember-1.1:free"
+effort = "xhigh"
+fallback_provider = "deepseek"
+fallback_model = "deepseek-flash"

@@ -30,6 +30,7 @@ from agents.harness import (
 )
 from events.schema import AGENT_RESEARCHER, SUBJECTS, make_event
 from orchestrator.logsetup import configure_logging
+from orchestrator.models import EFFORT_LEVELS
 from orchestrator.nats_client import connect_js, publish_event
 
 logger = logging.getLogger(__name__)
@@ -63,6 +64,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--nats-url", required=True)
     parser.add_argument("--max-turns", type=int, default=DEFAULT_MAX_TURNS["researcher"])
     parser.add_argument("--output", required=True)
+    parser.add_argument("--effort", choices=EFFORT_LEVELS)
     return parser.parse_args(argv)
 
 
@@ -74,6 +76,7 @@ async def run_researcher(args: argparse.Namespace) -> int:
     nc, js = await connect_js(args.nats_url)
     task_id = args.task_id
     model = agent_model("researcher")
+    effort = args.effort or agent_effort("researcher")
     user_prompt = (
         "Research this ticket and write notes.\n\n"
         + fenced_block(
@@ -95,7 +98,7 @@ async def run_researcher(args: argparse.Namespace) -> int:
                     "pid": os.getpid(),
                     "model": model,
                     "provider": agent_provider_name("researcher"),
-                    "effort": agent_effort("researcher"),
+                    "effort": effort,
                     "promptHash": prompt_hash(RESEARCHER_SYSTEM, user_prompt),
                 },
             ),
@@ -118,7 +121,7 @@ async def run_researcher(args: argparse.Namespace) -> int:
             disallowed_tools=["Bash", "Write", "Edit", "NotebookEdit"],
             hooks=make_hooks(js, task_id, AGENT_RESEARCHER, policy=policy),
             model=model,
-            effort=agent_effort("researcher"),
+            effort=effort,
             env=agent_sdk_env("researcher"),
             setting_sources=[],
         )

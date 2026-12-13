@@ -208,6 +208,18 @@ Kurzform: `mise run run`.
 
 #### Modelle pro Rolle mit `models.toml` routen (optional)
 
+Für getrennte Primärmodelle von Builder und Reviewer gibt es das
+[gemischte Profil](models.mixed.example.toml). Mit
+`FACTORY_MODELS=models.mixed.example.toml` lässt es sich ohne Überschreiben
+der lokalen Datei auswählen. Es benötigt `DEEPSEEK_API_KEY` und
+`OPENROUTER_API_KEY`. Die Triage verwendet DeepSeek Flash mit `medium`.
+Der Reviewer startet mit Muse Ember über OpenRouter, die übrigen Rollen
+mit DeepSeek Flash. Bei einem erkannten Providerfehler startet die Rolle
+einmal eine neue Sitzung beim jeweils anderen Anbieter. Dadurch können
+beide Anbieter Ticket- und Projektdaten erhalten und Builder und Reviewer
+im Fehlerfall dasselbe Modell verwenden. Ein gesetztes `FACTORY_MODEL_<ROLE>`
+umgeht die Providerbindung und den Fallback für diese Rolle.
+
 Ohne Datei bleibt alles wie oben: ein globaler Upstream aus `.env`. Für gemischte Upstreams pro Rolle (z. B. OpenRouter für alle Agenten, DeepSeek als Fallback) `models.example.toml` nach `models.toml` kopieren. Jeder Provider nennt `base_url` und die Env-Variante mit seinem Key (`OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY` in `.env`); jede Rolle bindet `provider` + `model` und optional `fallback_provider` + `fallback_model` + `effort` (`low`|`medium`|`high`|`xhigh`|`max`, das SDK-Denkenbudget pro Stufe). Der Key wandert nie in die TOML-Datei, sondern wird dem SDK-Prozess der Rolle als `ANTHROPIC_API_KEY` injiziert. Das Muster in `models.example.toml` routet alle sechs LLM-Rollen (inkl. Triage) auf OpenRouter (`meta/muse-ember-1.1:free`, Anthropic-kompatible API unter `https://openrouter.ai/api`) mit DeepSeek (`deepseek-flash`) als Fallback in einer neuen SDK-Sitzung. Reihenfolge: `FACTORY_MODEL_<ROLE>` schlägt die TOML-Datei, diese schlägt `FACTORY_MODEL`; für `effort` gilt analog `FACTORY_EFFORT_<ROLE>` > TOML > `FACTORY_EFFORT` (ein ungültiger Wert bricht den Start ab). Pfad per `FACTORY_MODELS` setzbar (Default `./models.toml`); eine ungültige Datei bricht den Start mit Fehler ab statt still den falschen Upstream zu nutzen. `factory.agent.started` publiziert `model`, `provider` und `effort`.
 
 Das Gate braucht keinen Key. Es entscheidet nur über den Testbefehl und den gehashten Änderungsstand. Triage, Planner, Tester, Builder und der Live-Reviewer brauchen den Key (oder die Fake-Module aus Schritt 3). Bei aktiviertem Research benötigt auch der Researcher einen Provider. Ohne Key endet der Live-Reviewer im Default `FACTORY_REVIEW_MODE=strict` mit `unavailable` und Exit `1`. Für einen Demo-Lauf ohne Modell bleibt Schritt 3 (Fakes); `--review-mode demo` ist ein explizites Opt-in und kennzeichnet das Ergebnis als `passed (demo)`.
@@ -395,7 +407,9 @@ Beispiel-Record (Auszug aus `triage.json`):
 Aus dem Record leitet die Pipeline deterministisch ab:
 
 - **Workflow**: `workIntent` → Katalog-ID 1:1. `reject`-Intent oder `confidence: low` eskalieren immer zu `needs_human` (das LLM rejectet nie terminal).
-- **Aufwand-Klasse**: `thorough` bei hohem Risiko, großem Scope oder neuer Web-App/Service ≥ medium; `lean` bei trivial/klein + niedrigem Risiko; sonst `standard`. Daraus folgen Rollen-Turn-Fußböden (z. B. `standard`: triage 12 / researcher 30 / planner 20 / tester 20 / builder 20 / reviewer 12), Timeout-Faktor (0,5× / 1× / 1,5× von 600 s), Repair-Cap (1/2/3) und Effort-Fußboden (`lean` ≥ medium, `thorough` ≥ high). Explizite `--max-turns`/`--timeout`/`--max-repairs` gewinnen immer.
+- **Aufwandsklasse**. Hohes Risiko, großer Umfang oder eine neue Web-App bzw. ein neuer Service ab mittlerem Umfang führen zu `thorough`. Kleine oder triviale Aufgaben mit niedrigem Risiko erhalten `lean`, die übrigen `standard`.
+- **Denkbudget**. Nach der Triage gilt bei `lean` mindestens `medium` und bei `thorough` mindestens `high`. Höhere Rollenwerte bleiben erhalten. Bei `standard` und für die Triage selbst gilt der konfigurierte Wert oder der SDK-Standard.
+- **Laufzeit**. Die Klassen `lean`, `standard` und `thorough` erlauben je Stufe 300, 600 bzw. 900 Sekunden und insgesamt 1, 2 bzw. 3 Reparaturrunden. `--timeout` und `--max-repairs` ersetzen diese Werte. `--max-turns` kann die Mindestzahl der Turns pro Rolle erhöhen. Für `standard` sind es nach der Triage 30 für Researcher, je 20 für Planner, Tester und Builder sowie 12 für Reviewer.
 - **Researcher**: läuft bei `needsResearch`, bei Workflow `research-only` oder `--research-mode on`.
 
 Validierungsregeln (fail-closed, ein Retry für den Agenten): `microservices` braucht Alternativen + Scope ≥ medium; neue Shape auf nicht-leerem Baum braucht Alternativen; `existing-tree` braucht einen nicht-leeren Baum; `monorepo` + `existing-tree` ist verboten; `refactor` braucht Bestandssuite; `test-only` braucht Write-Roots; `research-only` braucht `needsResearch`.

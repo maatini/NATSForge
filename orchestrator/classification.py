@@ -29,6 +29,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from orchestrator.models import EFFORT_LEVELS
 from orchestrator.strategies import PLANNER_REASON_CODES
 
 WORK_INTENTS = ("implement", "docs", "refactor", "test-only", "research-only", "reject")
@@ -40,8 +41,6 @@ ARCH_SHAPES = ("existing-tree", "modular-monolith", "vertical-slice", "library-p
 ARCH_LAYOUTS = ("existing-tree", "single-repo", "monorepo")
 ARCH_ORGANIZATIONS = ("layered", "vertical-slice", "none")
 EFFORT_CLASSES = ("lean", "standard", "thorough")
-# Mirrors orchestrator.models.EFFORT_LEVELS (the SDK effort literal).
-EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 
 # Minimum model effort per effort class; the configured per-role effort
 # is raised to the floor via effort_at_least(), never lowered.

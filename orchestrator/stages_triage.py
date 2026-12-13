@@ -10,6 +10,7 @@ from typing import Any
 
 from events.schema import AGENT_ORCHESTRATOR, SUBJECTS, make_event
 from orchestrator.classification import (
+    EFFORT_FLOOR,
     Classification,
     RepoSignals,
     classification_from_dict,
@@ -25,6 +26,7 @@ from orchestrator.classification import (
     validate_classification,
     workflow_for,
 )
+from orchestrator.models import agent_effort
 from orchestrator.nats_client import publish_event, replay_task_events
 from orchestrator.pipeline_context import PipelineContextBase
 from orchestrator.pipeline_events import _command, _has_type, _run_process
@@ -74,7 +76,6 @@ class TriageStageMixin(PipelineContextBase):
         """
         # On resume the classification is already stored; _run_stages
         # skips this stage by index, so reaching here means a fresh run.
-        triage_effort = "medium" if self.state.effort_class == "lean" else None
         cmd = _command(self.triage_agent) + self.common + [
             "--max-turns",
             str(self._role_turns("triage")),
@@ -85,8 +86,7 @@ class TriageStageMixin(PipelineContextBase):
         ]
         if self._classification_signals().has_write_roots:
             cmd.append("--has-write-roots")
-        if triage_effort:
-            cmd += ["--effort", triage_effort]
+        cmd += self._effort_flag("triage")
         code, out, timed_out = await _run_process(
             cmd, self._stage_timeout(), self.env, "triage"
         )
@@ -232,12 +232,11 @@ class TriageStageMixin(PipelineContextBase):
         )
 
     def _effort_flag(self, role: str) -> list[str]:
-        if not self.state.effort_class:
+        # Without a class floor the agent resolves its own configuration.
+        floor = EFFORT_FLOOR.get(self.state.effort_class)
+        if floor is None:
             return []
-        floor = {"lean": "medium", "thorough": "high"}.get(self.state.effort_class)
-        if not floor:
-            return []
-        return ["--effort", effort_at_least(None, floor) or floor] if floor else []
+        return ["--effort", effort_at_least(agent_effort(role), floor) or floor]
 
     async def _publish_triage_terminal(self) -> None:
         """Evidence chain for a deterministic reject / needs_human."""

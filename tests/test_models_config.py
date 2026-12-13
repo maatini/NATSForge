@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from orchestrator.models import (
+    LLM_ROLES,
     ModelConfigError,
     agent_effort,
     agent_fallback_model,
@@ -23,12 +24,14 @@ EXAMPLE = Path(__file__).resolve().parents[1] / "models.example.toml"
 MODEL_ENV_KEYS = (
     "FACTORY_MODELS",
     "FACTORY_MODEL",
+    "FACTORY_MODEL_TRIAGE",
     "FACTORY_MODEL_RESEARCHER",
     "FACTORY_MODEL_PLANNER",
     "FACTORY_MODEL_TESTER",
     "FACTORY_MODEL_BUILDER",
     "FACTORY_MODEL_REVIEWER",
     "FACTORY_EFFORT",
+    "FACTORY_EFFORT_TRIAGE",
     "FACTORY_EFFORT_RESEARCHER",
     "FACTORY_EFFORT_PLANNER",
     "FACTORY_EFFORT_TESTER",
@@ -295,3 +298,24 @@ def test_fallback_session_disabled_by_role_env_override(
     _use(monkeypatch, _write(tmp_path, OPENROUTER_TOML))
     monkeypatch.setenv("FACTORY_MODEL_BUILDER", "override-model")
     assert agent_fallback_session("builder") is None
+
+
+def test_mixed_profile_routes_all_roles_across_providers(monkeypatch):
+    _use(monkeypatch, EXAMPLE.with_name("models.mixed.example.toml"))
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "deepseek-test")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "openrouter-test")
+    config = load_model_config()
+    assert config is not None
+    assert set(config.roles) == set(LLM_ROLES)
+    assert agent_effort("triage") == "medium"
+    for role in LLM_ROLES:
+        primary = "openrouter" if role == "reviewer" else "deepseek"
+        secondary = "deepseek" if role == "reviewer" else "openrouter"
+        assert agent_provider_name(role) == primary
+        assert agent_sdk_env(role)["ANTHROPIC_API_KEY"] == f"{primary}-test"
+        fallback_model, env = agent_fallback_session(role)
+        assert env["ANTHROPIC_API_KEY"] == f"{secondary}-test"
+        assert env["ANTHROPIC_BASE_URL"] != agent_sdk_env(role)["ANTHROPIC_BASE_URL"]
+        assert fallback_model != agent_model(role)
+        assert fallback_model == agent_model("builder" if role == "reviewer" else "reviewer")
+    assert agent_model("builder") != agent_model("reviewer")
