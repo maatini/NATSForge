@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NATSForge · Vom Ticket zur geprüften Änderung</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#0c2336;--teal:#086681;--sky:#94edfa;--gold:#ffbf62;--muted:#425969;--line:#cbd9df}
+body{margin:0;background:#e8eef1;color:var(--ink);font:16px/1.45 "Helvetica Neue",Arial,sans-serif}
+header,footer,.head,.row{display:flex;align-items:center;justify-content:space-between;gap:14px}
+header{position:sticky;top:0;background:var(--ink);color:white;z-index:5;padding:12px max(16px,calc((100vw - 1060px)/2));box-shadow:0 6px 12px #001c3020}
+audio{width:min(55vw,600px);height:40px}
+a{color:inherit;text-decoration:none}
+section{margin:24px auto;background:white;width:min(1080px,96%);padding:4%;box-shadow:0 6px 20px #0218250c;scroll-margin-top:80px;position:relative}
+.head,footer,.tag,small,time,.num,button{font:600 .81em/1.45 Menlo,monospace;letter-spacing:.06em}
+.head,.tag,small,time,.num{color:var(--teal)}
+.head,footer{border-bottom:1px solid var(--line);padding-bottom:14px;text-transform:uppercase}
+footer{padding:10px 0 0;margin-top:30px;border:0;border-top:1px solid var(--line);color:var(--muted)}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(34px,5vw,63px);line-height:1.04;letter-spacing:-.04em;margin:28px 0}
+h2{font-size:2.22em;letter-spacing:-.035em;line-height:1.1;margin:24px 0 26px}
+h3{font-size:1.14em;line-height:1.22}
+b{font-weight:650}
+.hero{background:linear-gradient(115deg,#081826,#103a4e);color:white;border-top:5px solid var(--gold);padding:38px;margin-bottom:30px}
+.hero p{color:#d2e3e9;max-width:42em;font-size:1.14em}
+.hero .tag,header a{color:var(--sky)}
+em{color:var(--gold);font-style:normal}
+.toc a{padding:10px 0;border-bottom:1px solid var(--line)}
+.row span:nth-child(2){flex:1}
+.toc a:hover{color:var(--teal);background:#eff9fc}
+aside{background:#edf5f7;border-left:4px solid #21a6c4;padding:16px 21px;margin:18px 0 0;line-height:1.5}
+article{border-top:1px solid var(--line);padding:18px 0;scroll-margin-top:105px}
+article.on{box-shadow:-5px 0 #e69b35;background:#fff9ed}
+article.on .spoken .current{background:#ffe5af}
+button{color:var(--teal);border:0;background:#e4f4f6;padding:6px 9px;border-radius:4px;cursor:pointer;font-size:.95em}
+button:hover{background:#bbecf2}
+.cells{display:grid;grid-template-columns:42% 1fr;gap:30px;margin-top:13px}
+.action{color:var(--muted);font-size:.96em}
+small{display:block;text-transform:uppercase;margin-bottom:5px}
+.spoken{font-weight:450;font-size:1.06em}
+.panel{padding:16px 0;border-top:1px solid var(--line)}
+.panel h3{margin-bottom:7px}
+pre{margin:12px 0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45;font-size:.9em;background:#f1f5f7;padding:15px}
+code,pre{font-family:Menlo,monospace}
+img{display:block;width:100%;height:auto}
+figure{margin:15px 0}
+figcaption{color:var(--muted);font-size:.9em;margin:6px 0}
+.ref{display:grid;grid-template-columns:1fr 1fr 1.6fr;gap:16px;align-items:center}
+@media screen and (max-width:720px){.cells{grid-template-columns:1fr;gap:14px}section{width:100%;padding:22px}.hero{padding:23px}.ref{grid-template-columns:1fr 1fr}.ref p{grid-column:span 2}.head,footer{font-size:.7em}header span{display:none}audio{width:69vw}h2{font-size:1.75em}}
+@page{size:A4;margin:0}
+@media print{
+ *{print-color-adjust:exact;-webkit-print-color-adjust:exact}
+ body{background:white;font-size:10.7pt;line-height:1.38}
+ header,button,.screen{display:none}
+ section{margin:0;width:210mm;height:296.5mm;break-after:page;padding:15mm 16mm;box-shadow:none}
+ section:last-of-type{break-after:auto}
+ footer{position:absolute;bottom:12mm;left:16mm;right:16mm;margin:0}
+ h1{font-size:34pt}h2{font-size:23pt;margin:7mm 0}
+ .hero{padding:9mm}.toc a{padding:2.8mm 0}
+ article{padding:4.7mm 0;break-inside:avoid}
+ article.on,article.on .spoken .current{box-shadow:none;background:none}
+ .cells{margin-top:3mm;gap:7mm}.action{font-size:10pt}.spoken{font-size:11.2pt}
+ .panel{padding:3mm 0}aside{margin-top:4mm}.ref img{max-height:70mm;object-fit:contain}
+ #form{max-height:124mm;object-fit:contain}
+}
+</style>
+<header><a href="#start">NATS<em>Forge</em></a><span id="status">Tonspur · Thorsten</span><audio controls preload="metadata" src="{{audio}}"></audio></header>
+{% macro top(s,t) %}<div class="head"><b>NATSForge &nbsp; / &nbsp; {{s}}</b><span>{{t}}</span></div>{% endmacro %}
+{% macro bottom(n) %}<footer><a href="#start">Regie &nbsp; / &nbsp; Anwendervideo</a><span>{{"%02d"|format(n)}} &nbsp; / &nbsp; 13</span></footer>{% endmacro %}
+<section id="start">
+<div class="hero"><div class="tag">NATS<em>Forge</em> &nbsp; / &nbsp; DREHBUCH &amp; AUFNAHMEPLAN</div>
+<h1>Vom Ticket zur<br>geprüften Änderung</h1>
+<p>Wie lässt sich nachweisen, dass ein Profilwechsel funktioniert? Am Pomodoro-Timer verfolgen wir die Anforderung vom ersten Test bis zur Freigabe.</p></div>
+<div class="head"><b>09 Kapitel &nbsp; / &nbsp; 36 Einstellungen</b><span>Thorsten &nbsp; · &nbsp; {{duration|clock}}</span></div>
+<nav class="toc">{% for c in chapters %}
+<a class="row" href="#k{{loop.index}}"><span class="num">{{"%02d"|format(loop.index)}}</span><span>{{c.title}}</span><time>{{c.shots[0].start|clock}}</time></a>
+{% endfor %}</nav>
+<aside>Die linke Spalte enthält die geplanten Bilder und Schnittanweisungen. Rechts steht der gesprochene Text. Die Zeiten sind auf volle Sekunden gerundet. <a href="#dreh"><b>Aufnahmehinweise ab Seite 11.</b></a><span class="screen"> Mit ▶ startet die gewünschte Einstellung.</span></aside>
+{{bottom(1)}}</section>
+{% for c in chapters %}{% set n=loop.index %}
+<section id="k{{n}}">
+{{top('Kapitel ' ~ '%02d'|format(n), (c.shots[0].start|clock) ~ ' – ' ~ (c.shots[-1].end|clock))}}
+<h2>{{c.title}}</h2>
+{% for s in c.shots %}
+<article data-start="{{s.start}}" data-end="{{s.end}}">
+<div class="row"><h3><span class="num">{{n}}.{{loop.index}}</span> &nbsp; {{s.label}}</h3><time>{{s.start|clock}} – {{s.end|clock}} <button aria-label="{{s.label}} abspielen">▶</button></time></div>
+<div class="cells"><div class="action"><small>Bild und Bedienung</small>{{s.action}}</div>
+<div class="spoken"><small>Thorsten</small>{% for l in s.lines %}<span data-in="{{l.start}}" data-out="{{l.end}}">{{l.text}}</span> {% endfor %}</div></div>
+</article>
+{% endfor %}
+{{bottom(n+1)}}</section>
+{% endfor %}
+<section id="dreh">{{top('Aufnahmeplan','Vor dem Dreh')}}
+<h2>Eine saubere Ausgangslage</h2>
+<div class="panel"><h3>01 &nbsp; Vorbereitung</h3>
+<p>In einer eigenen lokalen Aufnahmeumgebung arbeiten. NATSForge, mise, Docker und Modellzugang müssen eingerichtet sein. Das Beispiel nutzt die Betriebsart Subprocess. Nur für die Aufnahme freigegebene Projektdaten an den konfigurierten Anbieter übermitteln. Ein echter Lauf kann Kosten verursachen.</p></div>
+<div class="panel"><h3>02 &nbsp; Kopie anlegen und prüfen</h3>
+<p>Im Projektstamm starten. Das Archiv pomodoro-film.zip aus dem Drehpaket enthält den Ausgangsstand. Nur in ein neues Ziel entpacken. Bei einem Fehler hier abbrechen. Die Befehle setzen eine zuvor mit mise aktivierte Projektumgebung voraus.</p>
+<pre>test ! -e examples/pomodoro-film &amp;&amp;
+  unzip -n docs/video/dist/pomodoro-film.zip -d examples &amp;&amp;
+  cd examples/pomodoro-film
+mise exec -- python3 -m pytest -q
+mise exec -- python3 -m pomodoro</pre>
+<p>Den Timer unter 127.0.0.1:8000 prüfen. Die Beispielseite lädt HTMX extern. Vorher testen, ob die Schaltflächen reagieren. Nach den Vorherbildern den Timer stoppen. Die Pausen lassen sich mit „Überspringen“ zeigen. Das zählt keine abgeschlossene Sitzung.</p></div>
+<div class="panel"><h3>03 &nbsp; Reihenfolge am Aufnahmetag</h3>
+<p>Zuerst Kapitel 1 und 2 mit der ursprünglichen Kopie aufnehmen. Für die Monitorszenen im Fabrikstamm zuerst <code>mise run nats</code>, dann <code>mise run ui</code>. Browser auf 127.0.0.1:8765. Kapitel 3 bis 8 mit derselben Task-ID aufnehmen. Erst nach bestätigter Übernahme den Timer im Ziel neu starten und Kapitel 9 drehen.</p></div>
+<div class="panel"><h3>04 &nbsp; Bild und Schnitt</h3>
+<p>1920 × 1080, 25 Bilder pro Sekunde. Eine Aktion je Bildausschnitt. Vor und nach jedem Klick zwei Sekunden Reserve aufnehmen. Wartezeiten als gekürzt markieren. Konten, private Pfade, fremde Aufträge und Schlüssel aus dem Bild halten. Keine Dateizahl, Laufzeit oder Erfolgsmeldung einsetzen, die der Lauf nicht zeigt.</p></div>
+<aside>Die Kapitel zeigen den geplanten Erfolgsfall. Ein echter Lauf, die Übernahme und die Live-Aufnahmen stehen noch aus. Die Tonspur ist bereits vollständig eingesprochen.</aside>
+{{bottom(11)}}</section>
+<section>{{top('Drehvorlage','Kompakt · Ticket')}}
+<h2>Auftrag und Ausgangsbild</h2>
+<p>Die Datei <b>kompakt.md</b> über „Load from file“ laden. Falls bereits ein anderer Name eingetragen ist, „Ticket name“ auf kompakt.md setzen.</p>
+<pre>{{ticket}}</pre>
+<div class="ref"><img src="{{figures.focus}}" alt="Klassik vor dem Start"><img src="{{figures.long_break}}" alt="Lange Pause nach Runde vier"><p><b>Vorherbilder</b><br><br>Das Profil Klassik beginnt mit 25 Minuten. Die vierte Pause dauert 15 Minuten. Beide Ansichten stammen aus der vorhandenen Vorlage der Timer-App und wurden offline mit Beispieldaten gerendert.</p></div>
+<aside>Nach der Umsetzung im Leerlauf „Kompakt“ wählen. 20:00 und die aktive Auswahl zusammen zeigen. Erst danach die lange Pause prüfen. Ihre Dauer allein belegt den Profilwechsel nicht.</aside>
+{{bottom(12)}}</section>
+<section>{{top('Drehvorlage','Monitor · Entscheidungen')}}
+<h2>Den richtigen Lauf zeigen</h2>
+<figure><img id="form" src="{{figures.form}}" alt="Konfiguration der Aufnahme"><figcaption>Originalformular mit lokalen Beispieldaten, offline ausgefüllt. Das Formular wurde nicht abgeschickt.</figcaption></figure>
+<div class="panel"><h3>Kein Reparaturversuch im Lauf</h3><p>Die Grafik in 6.4 ausdrücklich als mögliches Beispiel zeigen. Falls der Lauf tatsächlich scheitert, Diagnose und Versuch belegen. Bei unvollständiger Ereigniskette die Aufnahme unterbrechen.</p></div>
+<div class="panel"><h3>Offene Entscheidung oder Ablehnung</h3><p>Bei „needs_human“ den Grund und die Änderungen lesen. Eine begründete Zustimmung gilt nur für den passenden Stand und kopiert keine Dateien. Bei Ablehnung oder fehlendem Urteil die Ursache klären. Keine erfolgreiche Übernahme darstellen.</p></div>
+<div class="panel"><h3>Die Freigabe fehlt oder das Ziel weicht ab</h3><p>Nur mit „Checks passed“, der vorgesehenen Projektkopie und passender Vorschau fortfahren. Bei „Recovery required“ stoppen. Bei einem neuen Lauf alle zusammengehörigen Aufnahmen mit der neuen Kennung wiederholen.</p></div>
+{{bottom(13)}}</section>
+<script>
+const player=document.querySelector("audio"), shots=[...document.querySelectorAll("article")];
+for(const shot of shots)shot.querySelector("button").onclick=()=>{player.currentTime=+shot.dataset.start;player.play()};
+let last;
+player.ontimeupdate=()=>{
+  const t=player.currentTime;
+  const shot=shots.find(s=>t>=+s.dataset.start&&t<+s.dataset.end);
+  if(last!==shot){
+    last?.classList.remove("on"); last=shot;
+    shot?.classList.add("on");
+    if(shot&&!player.paused){
+      document.querySelector("#status").textContent=shot.querySelector("h3").textContent.trim();
+      shot.scrollIntoView({block:"center",behavior:"smooth"});
+    }
+  }
+  for(const s of document.querySelectorAll("[data-in]"))s.classList.toggle("current",t>=+s.dataset.in&&t<+s.dataset.out);
+};
+</script>
+</html>

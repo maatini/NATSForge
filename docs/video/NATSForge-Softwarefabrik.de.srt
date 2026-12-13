@@ -1,0 +1,232 @@
+1
+00:00:00,800 --> 00:00:04,922
+NATSForge ist eine lokale Software-Fabrik
+für die Entwicklung mit KI.
+
+2
+00:00:05,262 --> 00:00:09,371
+Du beschreibst das Ziel. Die Fabrik
+koordiniert die Arbeit mehrerer Agenten.
+
+3
+00:00:09,711 --> 00:00:14,321
+Im Monitor siehst du, wer was geändert
+hat und wie das Ergebnis geprüft wurde.
+
+4
+00:00:15,121 --> 00:00:16,851
+Was soll am Ende herauskommen?
+
+5
+00:00:17,191 --> 00:00:21,811
+Wenn du erst den Aufwand einschätzen willst, lässt
+du einen Lösungsweg recherchieren und planen.
+
+6
+00:00:22,151 --> 00:00:26,261
+Willst du einen Fehler belegen, kannst du
+einen Test anfordern, der ihn reproduziert.
+
+7
+00:00:26,601 --> 00:00:31,466
+Oder du lässt die Änderung umsetzen und bekommst
+nach der Prüfung ein Paket zur Übernahme.
+
+8
+00:00:32,616 --> 00:00:36,145
+Schauen wir uns an, wie die Fabrik
+eine neue Funktion entwickelt.
+
+9
+00:00:36,485 --> 00:00:40,038
+Im Monitor öffnest du einen neuen
+Lauf und wählst das Projekt aus.
+
+10
+00:00:40,378 --> 00:00:44,604
+Im Ticket beschreibst du, was sich ändern
+soll und was so bleiben muss, wie es ist.
+
+11
+00:00:44,944 --> 00:00:49,797
+Woran würdest du erkennen, dass die Aufgabe
+gelöst ist? Genau das gehört ins Ticket.
+
+12
+00:00:50,597 --> 00:00:53,708
+Mit dem Start übernimmt der
+Orchestrator die Koordination.
+
+13
+00:00:54,048 --> 00:00:58,298
+Er prüft zuerst, ob der vereinbarte
+Testbefehl im Projekt verfügbar ist.
+
+14
+00:00:58,638 --> 00:01:01,737
+Für die Änderungen legt er
+eine eigene Arbeitskopie an.
+
+15
+00:01:02,077 --> 00:01:05,259
+So kannst du das Ergebnis später
+mit deinem Projekt vergleichen.
+
+16
+00:01:06,409 --> 00:01:08,719
+Die erste Einschätzung übernimmt die Triage.
+
+17
+00:01:09,059 --> 00:01:14,376
+Sie ordnet die Aufgabe ein. Daraus leitet die
+Fabrik den Ablauf und den erlaubten Aufwand ab.
+
+18
+00:01:14,716 --> 00:01:19,198
+Wenn Fachwissen fehlt, kann ein eigener
+Agent vorab Quellen im Netz recherchieren.
+
+19
+00:01:19,998 --> 00:01:25,350
+Der Planer zerlegt den Auftrag in Schritte und hält
+fest, welche Teile des Projekts betroffen sind.
+
+20
+00:01:25,690 --> 00:01:29,951
+Die Agenten arbeiten in getrennten Prozessen.
+Sie haben keinen gemeinsamen Chat.
+
+21
+00:01:30,291 --> 00:01:35,388
+Der Plan ist deshalb ein wichtiges Bindeglied.
+Die nächsten Agenten können ihn direkt lesen.
+
+22
+00:01:36,188 --> 00:01:39,241
+Zuerst schreibt der Tester einen
+Test für das gewünschte Verhalten.
+
+23
+00:01:39,581 --> 00:01:44,353
+Dieser Test muss am bisherigen Stand scheitern.
+Sonst wäre unklar, ob er die Lücke erkennt.
+
+24
+00:01:44,693 --> 00:01:48,234
+Erst jetzt schreibt ein anderer Agent,
+der Builder, den passenden Code.
+
+25
+00:01:48,574 --> 00:01:51,209
+Die Tests sind zu diesem
+Zeitpunkt festgeschrieben.
+
+26
+00:01:52,359 --> 00:01:55,622
+Wie lässt sich nun feststellen,
+ob die Umsetzung gelungen ist?
+
+27
+00:01:55,962 --> 00:02:00,803
+Die erste Prüfung läuft nach festen Regeln.
+Das sogenannte Gate führt die Tests aus.
+
+28
+00:02:01,143 --> 00:02:05,230
+Es kontrolliert auch, ob der Builder die
+festgeschriebenen Tests verändert hat.
+
+29
+00:02:05,570 --> 00:02:09,471
+Scheitert die Prüfung, kann der Builder
+nachbessern. Dann prüft das Gate erneut.
+
+30
+00:02:10,271 --> 00:02:14,473
+Sind die Tests bestanden, bleibt eine
+zweite Frage. Wie gut ist die Lösung?
+
+31
+00:02:14,813 --> 00:02:18,482
+Dafür liest der Reviewer den Code und
+die protokollierten Arbeitsschritte.
+
+32
+00:02:18,822 --> 00:02:23,431
+Er kann zum Beispiel auf unnötige Änderungen
+hinweisen oder eine Entscheidung von dir verlangen.
+
+33
+00:02:24,581 --> 00:02:28,041
+Woher weiß der Monitor, was in den
+einzelnen Prozessen passiert ist?
+
+34
+00:02:28,381 --> 00:02:31,411
+Die Fabrik zeichnet Ereignisse
+in NATS JetStream auf.
+
+35
+00:02:31,751 --> 00:02:35,989
+Dazu gehören Dateiänderungen, Testergebnisse
+und das Urteil des Reviewers.
+
+36
+00:02:36,789 --> 00:02:41,328
+Hier sehen wir einen echten Lauf. Die
+Übersicht zeigt, wann welcher Agent aktiv war.
+
+37
+00:02:41,668 --> 00:02:45,198
+In gut zwei Minuten hat die
+Fabrik vier Dateien bearbeitet.
+
+38
+00:02:45,538 --> 00:02:50,101
+Alle 107 Tests haben bestanden. Auch der
+Reviewer hat die Änderung freigegeben.
+
+39
+00:02:51,251 --> 00:02:55,198
+Eine Prüfsumme verbindet beide Urteile
+mit genau diesem Stand der Dateien.
+
+40
+00:02:55,538 --> 00:02:58,417
+Ändert sich das Paket danach,
+stoppt die Übernahme.
+
+41
+00:02:59,217 --> 00:03:01,969
+Im Monitor vergleichst du die
+Änderungen mit deinem Auftrag.
+
+42
+00:03:02,309 --> 00:03:06,558
+Die Vorschau zeigt dir, welche Dateien die
+Fabrik ins Zielprojekt schreiben würde.
+
+43
+00:03:06,898 --> 00:03:10,706
+Erst wenn du die Übernahme bestätigst,
+kopiert sie die geprüften Dateien.
+
+44
+00:03:11,046 --> 00:03:14,111
+Wann du die Änderungen in Git
+festhältst, entscheidest du selbst.
+
+45
+00:03:14,911 --> 00:03:20,705
+NATSForge ist ein Prototyp für den eigenen Rechner.
+Die Agenten laufen dort als lokale Prozesse.
+
+46
+00:03:21,045 --> 00:03:23,982
+Für den Einstieg genügt ein
+Auftrag für einen Plan.
+
+47
+00:03:24,322 --> 00:03:28,583
+So siehst du, wie die Fabrik deine Aufgabe
+versteht, bevor du sie umsetzen lässt.

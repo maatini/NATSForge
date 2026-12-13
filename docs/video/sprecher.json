@@ -1,0 +1,16 @@
+[
+  ["intro","Die Uhr zählt die Sekunden korrekt.\nTrotzdem endet die Pause zu früh.",0.65],
+  ["rule","Laut Ticket soll die Pause nach vier\nArbeitsphasen 15 Minuten dauern.",0.4,"Laut Ticket soll die Pause nach vier Arbeitsphasen fünfzehn Minuten dauern."],
+  ["actual","Die erste Version liefert nur fünf.",0.72],
+  ["test","Der Tester übersetzt die Anforderung\nin einen automatisierten Test.",0.38],
+  ["seconds","Damit steht vor der Programmierung fest,\nwelchen Wert die Funktion liefern muss.",0.31],
+  ["value","Genau 900 Sekunden.",0.52,"Genau neunhundert Sekunden."],
+  ["locked","Der Agent, der die Funktion schreibt,\ndarf diesen Test nicht ändern.",0.68],
+  ["failure","Der Test schlägt fehl. Die Funktion\nliefert nur 300 Sekunden.",0.34,"Der Test schlägt fehl. Die Funktion liefert nur dreihundert Sekunden."],
+  ["repair","Der Fehler liegt im Wechsel zur Pause.\nDie Sonderregel für Runde vier fehlt.",0.36],
+  ["gate","Nach der Korrektur läuft derselbe Test\nerneut und bestätigt die 900 Sekunden.",0.59,"Nach der Korrektur läuft derselbe Test erneut und bestätigt die neunhundert Sekunden."],
+  ["review","Ein weiterer Agent prüft die Qualität\ndes Codes und gibt diese Version frei.",0.38,"Ein weiterer Agent prüft die Qualität des Kodes und gibt diese Version frei."],
+  ["changes","Ändert sich danach eine Datei im Paket,\nbricht die Übernahme ab.",0.58],
+  ["apply","Im Monitor lässt sich vorab prüfen,\nwelche Dateien ins Projekt gelangen.",0.38],
+  ["confirm","Erst mit der Bestätigung werden\ndie Änderungen übernommen.",1.15]
+]

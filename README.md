@@ -6,6 +6,8 @@
 
 Eine kleine Software-Fabrik. Du schreibst, was gebaut werden soll. Getrennte Agenten planen, testen, bauen, prüfen und reviewen. Je nach Strategie entsteht ein geprüftes Änderungspaket, ein Plan oder ein Testsatz. Offene Entscheidungen zeigt der Monitor an.
 
+**Die Software-Fabrik kennenlernen** · [Video (3:31 Min., MP4)](docs/video/NATSForge-Softwarefabrik.mp4) · [Präsentation (12 Folien, PDF)](docs/video/NATSForge-Softwarefabrik.pdf) · [Kapitel und Sprechertext](docs/video/README.md)
+
 **Die Regel:** Nur was auf [NATS JetStream](https://docs.nats.io/nats-concepts/jetstream) steht, zählt als Beweis.
 
 > [!CAUTION]
@@ -42,6 +44,7 @@ mise run nats     # NATS JetStream lokal auf 127.0.0.1:4222
 
 | Ich will … | Abschnitt |
 | --- | --- |
+| NATSForge im Team vorstellen | [Filmkapitel und passende Folien](docs/video/README.md) |
 | in wenigen Minuten ohne KI ausprobieren | [Schnellstart](#schnellstart--ohne-ki-in-wenigen-minuten) |
 | Begriffe und Pipeline verstehen | [101 — so funktioniert es](#101--so-funktioniert-es) |
 | meinen ersten echten Lauf fahren | [Dein erster Lauf](#dein-erster-lauf) |
@@ -658,6 +661,7 @@ Die Tasks sind in `mise.toml` definiert. Prozesssteuerung wie Pause/Resume benö
 ├── docs/
 │   ├── natsforge-og.jpg      # GitHub-Banner (2560×1280)
 │   ├── README.md             # Wegweiser und Druckhinweise
+│   ├── video/                # Einführungsfilm, PDF-Folien und Sprechertext
 │   ├── MONITOR.md            # UI und Events
 │   ├── OPERATIONS.md         # JetStream, Recovery, Cleanup
 │   ├── TARGET-CONTRACT.md    # Zielprojekt konfigurieren

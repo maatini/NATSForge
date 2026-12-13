@@ -1,6 +1,14 @@
 # Dokumentation · NATSForge
 
-Stand 12. Dezember 2026 · lokaler Einzelplatzbetrieb · Python 3.11 · Strategiekatalog v3 · Event-Schema v2
+Stand 13. Dezember 2026 · lokaler Einzelplatzbetrieb · Python 3.11 · Strategiekatalog v3 · Event-Schema v2
+
+## Die Software-Fabrik kennenlernen
+
+Wie wird aus einem Ticket eine geprüfte Änderung? Der [Einführungsfilm (MP4, 3:31 Min.)](video/NATSForge-Softwarefabrik.mp4) zeigt, wie die Agenten zusammenarbeiten, was Gate und Review prüfen und wie du im Monitor über die Übernahme entscheidest.
+
+Für eine Vorstellung im Team gibt es die [Präsentation (PDF, 12 Folien)](video/NATSForge-Softwarefabrik.pdf). Die [Kapitelübersicht](video/README.md) ordnet jedem Filmkapitel die passenden Folien, den Sprechertext und weiterführende Anleitungen zu.
+
+## Anleitungen
 
 | Aufgabe | Einstieg |
 |---|---|
