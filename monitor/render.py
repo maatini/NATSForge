@@ -16,6 +16,7 @@ from monitor.activity import (
     triple_of,
 )
 from monitor.activity import split_summary as _split_summary  # noqa: F401  (re-exported helper)
+from monitor.explain import failure_explanation
 from monitor.flow import (
     ROLE_ORDER,
     Flow,
@@ -630,6 +631,7 @@ def flow_view(flow: Flow, *, now: datetime | None = None) -> dict[str, Any]:
         "reason": flow.summary.triage_action or flow.outcome.reason,
         "apply_failed": flow.summary.apply_failed,
         "reason_detail": _completion_detail(flow),
+        "explanation": failure_explanation(flow),
         "merge_allowed": flow.outcome.merge_allowed,
         "merge_label": "YES" if flow.outcome.merge_allowed else "NO",
         "tone": progress["tone"],

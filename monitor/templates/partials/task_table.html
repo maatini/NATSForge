@@ -90,7 +90,7 @@
       </td>
       <td data-label="Duration">{{ format_duration(task.duration_s) if task.duration_s is not none else '—' }}</td>
       <td data-label="Started"><time title="{{ task.created_at or '' }}">{{ relative_time(task.created_at) or task.created_at or '—' }}</time></td>
-      <td>{{ controls(task) }} <a class="open-run" href="/tasks/{{ task.task_id }}" aria-label="Open {{ task.ticket_name or task.task_id }}">{{ icon('arrow',17) }}</a></td>
+      <td>{% if status == 'failed' %}<a class="button" href="/tasks/{{ task.task_id }}#diagnosis" title="Show why this run failed">Explain</a> {% endif %}{{ controls(task) }} <a class="open-run" href="/tasks/{{ task.task_id }}" aria-label="Open {{ task.ticket_name or task.task_id }}">{{ icon('arrow',17) }}</a></td>
     </tr>
   {% endfor %}
   </tbody>

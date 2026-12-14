@@ -6,10 +6,22 @@
   <div data-panel="overview" id="overview">
     {% include 'partials/stepper.html' %}
     {% if view.outcome.completed and view.outcome.tone == 'fail' %}
-      <section class="diagnosis panel">
+      <section class="diagnosis panel" id="diagnosis">
       {% set failed = view.cards|selectattr('tone','eq','fail')|list|last %}
       <h2>{% if view.outcome.cancelled %}Run cancelled{% elif view.outcome.apply_failed %}Apply failed{% elif failed %}{{ failed.role }} · {{ failed.status }}{% else %}Checks not passed{% endif %}</h2>
-      <p>{{ view.outcome.reason or (failed.result if failed else '') or 'No completion reason recorded.' }}</p>
+      {% set explanation = view.outcome.explanation %}
+      <p class="explain-lead">{{ explanation.summary or view.outcome.reason or (failed.result if failed else '') or 'No completion reason recorded.' }}</p>
+      {% if explanation.points %}
+      <ul class="explain-points">
+        {% for point in explanation.points %}<li>{{ point }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+      {% if explanation.next_step %}<p class="explain-next"><strong>Next step:</strong> {{ explanation.next_step }}</p>{% endif %}
+      {% if view.outcome.reason or (failed.result if failed else '') %}
+      <details class="explain-technical"><summary>Technical reason</summary>
+        <p>{{ view.outcome.reason or (failed.result if failed else '') }}</p>
+      </details>
+      {% endif %}
       {% if failed %}<a href="#stage-{{ failed.number }}">Inspect {{ failed.role }}</a> · {% endif %}<a href="#tests">Check test results</a>
       </section>
     {% endif %}

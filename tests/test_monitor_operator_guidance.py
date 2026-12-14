@@ -167,3 +167,25 @@ def test_home_offers_example_presets(tmp_path: Path):
     served = client.get("/examples/sample_ticket.md")
     assert served.status_code == 200
     assert len(served.text) > 0
+
+
+def test_failed_task_offers_explain_button(tmp_path: Path):
+    events = [
+        make_event(TID, AGENT_ORCHESTRATOR, SUBJECTS["factory.task.created"],
+                   {"ticketPath": "/tickets/t.md", "repo": "/repos/alpha"}),
+        make_event(TID, AGENT_PLANNER, SUBJECTS["factory.agent.started"],
+                   {"role": "planner"}),
+        make_event(TID, AGENT_PLANNER, SUBJECTS["factory.agent.finished"],
+                   {"role": "planner", "status": "ok"}),
+        make_event(TID, AGENT_VERIFIER, SUBJECTS["factory.gate.rejected"],
+                   {"reason": "tests failed"}),
+        make_event(TID, AGENT_ORCHESTRATOR, SUBJECTS["factory.task.completed"],
+                   {"gate": "rejected", "review": "missing", "reason": "tests failed"}),
+    ]
+    client = _client(_index_with(events), tmp_path)
+    home = client.get("/").text
+    assert 'href="/tasks/' + TID + '#diagnosis"' in home
+    assert ">Explain</a>" in home
+    detail = client.get(f"/tasks/{TID}").text
+    assert 'id="diagnosis"' in detail
+    assert "tests failed" in detail
