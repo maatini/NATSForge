@@ -41,7 +41,11 @@ mise run bench:stream # optional, separate load matrix (up to 1M messages)
 
 - **Scope freeze (MVP hardening plan `docs/superpowers/plans/2026-12-11-mvp-plan-punkte-4-8.md`):** until Phase 4 lands, no new strategies, agent roles, event types, or UI features — bugfixes and plan tasks only. New event types/roles/launch paths require a spec in `docs/superpowers/specs/` plus a Threat Model entry. Launch entry points are frozen at three (CLI, worker, monitor subprocess), all building runs through `orchestrator/run_spec.py`.
 
-- **Test first, run the fast suite before you finish.** Tests requesting the
+- **Test first, run the fast suite before you finish.** During local iteration
+  `mise run test:changed` selects only the affected fast tests from the
+  working-tree diff via the import graph (`-- --list`, `--base REF`); shared
+  config, fixtures or unknown paths fall back to the full fast suite. Before
+  finishing still run `mise run test`. Tests requesting the
   `nats_url` fixture are auto-marked `integration` (`tests/conftest.py`) —
   keep new unit tests NATS-free using the fakes in `tests/fakes/` and the
   `create_app(index=...)` injection for monitor tests.

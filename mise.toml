@@ -39,6 +39,10 @@ run = "python -m pytest -q -s tests/bench_stream.py"
 description = "Only tests that need a live NATS JetStream server"
 run = "python -m pytest tests/ -q -m integration"
 
+[tasks."test:changed"]
+description = "Fast tests affected by changed files (--list, --base REF; pytest args after --)"
+run = "python scripts/test_changed.py"
+
 [tasks.lint]
 description = "Lint the factory Python tree"
 run = "ruff check ."

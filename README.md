@@ -600,6 +600,7 @@ Die schnelle Suite benötigt kein NATS. Die Integrationssuite startet einen eige
 ```bash
 mise run lint              # Ruff
 mise run test              # schnelle Tests ohne NATS
+mise run test:changed      # nur Fast-Tests, die von geänderten Dateien betroffen sind
 mise run test:all          # inklusive Integrationsfälle
 mise run test:integration  # nur Tests mit echtem NATS
 mise run coverage          # Fast-Suite mit Coverage, Floor 85 %
@@ -623,9 +624,12 @@ python -m pytest tests/ -q -m "not integration"
 python -m pytest tests/ -q
 python -m pytest tests/ -q -m integration
 python -m pytest tests/ -q --lf   # nach einem roten Lauf: nur die Fehlschläge
+python scripts/test_changed.py --list   # betroffene Fast-Tests nur anzeigen
 ```
 
 Die schnelle Suite muss mindestens **85 %** Line-Coverage über `agents`, `events`, `orchestrator` und `monitor` halten; `mise run coverage` bricht darunter ab. `mise run typecheck` prüft dieselben Pakete mit mypy (Python 3.11).
+
+Für lokale Änderungen wählt `mise run test:changed` nur die betroffenen Fast-Tests: geänderte Quelldateien werden über den statischen Importgraphen auf direkte und transitive Testimporte abgebildet; Templates/Static wählen Monitor-Tests, Doku-Änderungen die Doku-/README-Tests, geteilte Fixtures/Konfiguration oder unbekannte Pfade fallen sicher auf die volle Fast-Suite zurück. Mit `mise run test:changed -- --list` nur anzeigen, mit `--base origin/main` gegen einen anderen Stand vergleichen; zusätzliche pytest-Argumente stehen nach `--`. Vor dem Abschluss bleibt `mise run test` die verpflichtende volle Fast-Suite.
 
 Tests, die die Fixture `nats_url` anfordern, werden automatisch mit `integration` markiert. Der schnelle Lauf braucht weder NATS noch Docker; der volle Lauf startet **einen** NATS für die gesamte Session auf einem freien Port. Ein laufender NATS auf 4222 ist dafür nicht nötig, und der Dev-Container aus `mise run nats` bleibt unberührt. Liegt `nats-server` im PATH, nutzt die Suite den Host-Prozess. Sonst startet sie `nats:2.11-alpine` in einem temporären Container — beim ersten Docker-Lauf wird das Image einmalig geladen — und leert den Stream `FACTORY` vor jedem Test.
 
@@ -670,6 +674,7 @@ Die Tasks sind in `mise.toml` definiert. Prozesssteuerung wie Pause/Resume benö
 | `nats:reset` | Container stoppen und JetStream-Volume löschen |
 | `nats:native` | Host-`nats-server` als Fallback ohne Docker |
 | `test` | Schnelle Suite ohne NATS (`pytest -m "not integration"`, ~17 s) |
+| `test:changed` | Nur betroffene Fast-Tests (Importgraph; `-- --list`, `--base REF`) |
 | `test:all` | Volle Suite inkl. NATS-Integration (`pytest tests/ -q`, ~5 min) |
 | `test:integration` | Nur die NATS-Integrationsfälle |
 | `lint` | `ruff check .` |
@@ -720,6 +725,7 @@ Die Tasks sind in `mise.toml` definiert. Prozesssteuerung wie Pause/Resume benö
 ├── scripts/
 │   ├── stream_limits.py      # explizite Migration der Aufbewahrungsgrenzen
 │   ├── check_ratchets.py     # Größen- und Coverage-Grenzen
+│   ├── test_changed.py       # importgraphbasierte Testauswahl für lokale Änderungen
 │   └── doctor.py             # Host-Voraussetzungen prüfen
 ├── requirements.txt
 ├── .env.example
