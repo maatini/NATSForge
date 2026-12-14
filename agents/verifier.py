@@ -147,6 +147,48 @@ def decide_gate(
     return "passed", "tests passed; changeset matches"
 
 
+def evaluate_worktree(
+    worktree: Path,
+    tests_ok: bool,
+    events: list,
+    lock: dict[str, str] | None,
+    *,
+    strategy: str,
+    ignored_allow: Sequence[str] = (),
+    request: dict | None = None,
+) -> tuple[str, str, str, dict]:
+    """Check the post-test snapshot against the pre-test evidence and contract."""
+    entries = snapshot_changes(worktree)
+    live_hash = changeset_hash(entries)
+    ignored = ignored_paths(worktree, tuple(ignored_allow))
+    if request and request["strategy"] != strategy:
+        raise ValueError("acceptance strategy mismatch")
+    extra = {}
+    gate, reason = decide_gate(
+        tests_ok,
+        entries,
+        live_hash,
+        events,
+        lock,
+        ignored,
+        strategy=strategy,
+        docs_scope=request["paths"] if request else None,
+    )
+    if gate == "passed" and lock:
+        violated = lock_intact(worktree, lock)
+        if violated:
+            gate, reason = "rejected", f"tester lock violated: {violated}"
+    if gate == "passed" and request:
+        proof = mechanical_checks(worktree, entries, request)
+        for check in request["checks"]:
+            if check["required"] and proof["results"][check["id"]] != "VERIFIED":
+                gate, reason = "rejected", f"FAILED criterion: {check['id']}"
+                break
+        else:
+            extra["acceptance"] = proof
+    return gate, reason, live_hash, extra
+
+
 async def run_verifier(args: argparse.Namespace) -> int:
     worktree = Path(args.worktree).resolve()
     nc, js = await connect_js(args.nats_url)
@@ -172,35 +214,11 @@ async def run_verifier(args: argparse.Namespace) -> int:
         result = run_command(worktree, command, timeout=args.timeout)
         output = result.output or result.execution_error or ""
         tests_ok = gate_is_green(command, result, greens)
-        entries = snapshot_changes(worktree)
-        live_hash = changeset_hash(entries)
-        ignored = ignored_paths(worktree, tuple(args.ignored_allow or ()))
-        request = getattr(args, "acceptance", None)
-        if request and request["strategy"] != args.strategy:
-            raise ValueError("acceptance strategy mismatch")
-        extra = {}
-        gate, reason = decide_gate(
-            tests_ok,
-            entries,
-            live_hash,
-            events,
-            lock,
-            ignored,
-            strategy=args.strategy,
-            docs_scope=request["paths"] if request else None,
+        gate, reason, live_hash, extra = evaluate_worktree(
+            worktree, tests_ok, events, lock,
+            strategy=args.strategy, ignored_allow=args.ignored_allow or (),
+            request=getattr(args, "acceptance", None),
         )
-        if gate == "passed" and lock:
-            violated = lock_intact(worktree, lock)
-            if violated:
-                gate, reason = "rejected", f"tester lock violated: {violated}"
-        if gate == "passed" and request:
-            proof = mechanical_checks(worktree, entries, request)
-            for check in request["checks"]:
-                if check["required"] and proof["results"][check["id"]] != "VERIFIED":
-                    gate, reason = "rejected", f"FAILED criterion: {check['id']}"
-                    break
-            else:
-                extra["acceptance"] = proof
         if result.execution_error is not None:
             reason = f"test command failed to execute: {result.execution_error}"
         elif not tests_ok:

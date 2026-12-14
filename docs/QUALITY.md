@@ -2,6 +2,8 @@
 
 Stand 13. Dezember 2026 · [Abnahme der Auftragskonsistenz](#abnahme-der-auftragskonsistenz-vom-13-dezember-2026) · [Ergebnismatrix der CLI](../README.md#ergebnis-eines-laufs)
 
+[Unabhängige Qualitätssicherung · Offline-Kalibrierung und A–D-Probelauf](REVIEW-CALIBRATION.md) · [Entwicklungsplan](superpowers/plans/2026-12-14-unabhaengige-qualitaetssicherung.md) · 14.12.2026, keine Betriebsfreigabe.
+
 Die [Projektbewertung vom 13. Dezember 2026](ANALYSE.md) ordnet die Messungen für `268d23a` ein. Die 79/100 Punkte sind ein gewichtetes technisches Urteil, keine Lieferquote. Siehe insbesondere den [Vergleich von Vertrags- und Prüfkriterien](ANALYSE.md#drei-reproduzierte-befunde).
 
 Bei `search(["SS"], "ß")` ist `["SS"]` der erwartete Treffer. Die frühere Prüfung akzeptierte `query.lower() in s.casefold()`. Der [Qualitätskatalog v4](../scripts/quality/catalog.py) prüft beide Argumente mit Unicode-Beispielen. Eine korrekte Suche ohne die geforderten Regressionstests scheitert unabhängig davon an den beiden Testkriterien.
