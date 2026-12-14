@@ -6,6 +6,9 @@
 !orchestrator/**.py
 !events/
 !events/**.py
+!scripts/
+!scripts/live/
 !scripts/live/task.py
+!scripts/quality/
 !scripts/quality/**.py
 **/__pycache__/

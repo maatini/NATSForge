@@ -74,6 +74,28 @@ def test_config_and_pairing():
             plan.schedule("compare", {**config, key: value}, 1, "f" * 32)
 
 
+def test_live_runner_stream_limit_is_local_even_on_failure(tmp_path, monkeypatch):
+    import os
+    from unittest.mock import MagicMock
+
+    cfg = settings()
+    payload = plan.request(plan.schedule("smoke", cfg, 1, "0" * 32)[0], cfg)
+    server = MagicMock()
+    server.poll.return_value = None
+    monkeypatch.setattr(task.subprocess, "Popen", MagicMock(return_value=server))
+    server.__enter__.return_value = server
+    monkeypatch.setattr(task.socket, "create_connection", MagicMock())
+    run = MagicMock(side_effect=OSError("CLI unavailable"))
+    monkeypatch.setattr(task.subprocess, "run", run)
+    key = "FACTORY_STREAM_MAX_BYTES"
+    monkeypatch.setenv(key, "2147483648")
+    with pytest.raises(OSError, match="CLI unavailable"):
+        task.execute(dict(payload, gateway_token="test"), tmp_path)
+    assert 0 < int(run.call_args.kwargs["env"][key]) <= 256 * 1024 * 1024
+    assert os.environ[key] == "2147483648"
+    server.terminate.assert_called_once()
+
+
 def test_real_parser_and_blind_request(tmp_path):
     cfg = settings()
     slot = plan.schedule("smoke", cfg, 1, "0" * 32)[0]
@@ -191,6 +213,14 @@ def test_no_privileged_docker_or_credential_arguments():
         assert argv[-1] == cfg[mode]
 
 
+async def test_live_history_does_not_create_missing_stream(nats_url, monkeypatch):
+    from nats.js.errors import NotFoundError
+
+    monkeypatch.setattr(task, "NATS", nats_url)
+    with pytest.raises(NotFoundError):
+        await task.history("missing-run")
+
+
 async def test_live_capture_replays_real_cli_with_fake_roles_and_real_gate(
     nats_url, tmp_path, monkeypatch
 ):
@@ -199,8 +229,7 @@ async def test_live_capture_replays_real_cli_with_fake_roles_and_real_gate(
     import sys
     from dataclasses import replace
 
-    from orchestrator.nats_client import connect_js, replay_task_events
-
+    monkeypatch.setattr(task, "NATS", nats_url)
     root = Path(__file__).resolve().parents[1]
     payload = plan.request(
         plan.schedule("smoke", settings(), 1, "c" * 32)[0], settings()
@@ -222,11 +251,7 @@ async def test_live_capture_replays_real_cli_with_fake_roles_and_real_gate(
         timeout=60,
     )
     assert result.returncode == 0, result.stderr
-    nc, js = await connect_js(nats_url)
-    try:
-        events = await replay_task_events(js, spec.task_id, include_legacy=False)
-    finally:
-        await nc.close()
+    events = await task.history(spec.task_id)
     delivery = task.collect(spec, 0, events, [])
     assert delivery["approved"] and delivery["successful"]
     assert "def add" in delivery["files"]["utils.py"]

@@ -18,7 +18,7 @@ from orchestrator.delivery import verify_artifacts
 from orchestrator.models import LLM_ROLES
 from orchestrator.nats_client import (
     completion_present,
-    connect_js,
+    connect,
     replay_task_events,
     verify_history,
 )
@@ -30,6 +30,8 @@ from orchestrator.worktree import worktree_path
 
 METER = "NATSFORGE_LIVE_USAGE:"
 NATS = "nats://127.0.0.1:4222"
+# The runner's /tmp is a 512 MiB tmpfs. The host FACTORY default is 2 GiB.
+LIVE_STREAM_MAX_BYTES = 64 * 1024 * 1024
 
 
 def measurements(text):
@@ -96,9 +98,10 @@ def files(root):
 
 
 async def history(task_id):
-    nc, js = await connect_js(NATS)
+    # Only the CLI should create the stream. Missing evidence must fail replay.
+    nc = await connect(NATS)
     try:
-        return await replay_task_events(js, task_id, include_legacy=False)
+        return await replay_task_events(nc.jetstream(), task_id, include_legacy=False)
     finally:
         await nc.close()
 
@@ -163,6 +166,7 @@ def execute(payload, base):
         os.environ,
         HOME=str(base),
         NATS_URL=NATS,
+        FACTORY_STREAM_MAX_BYTES=str(LIVE_STREAM_MAX_BYTES),
         ANTHROPIC_API_KEY=payload["gateway_token"],
         ANTHROPIC_BASE_URL=payload["gateway"],
         FACTORY_LIVE_METER="1",
