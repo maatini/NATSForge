@@ -364,10 +364,6 @@ def controls(cases: tuple[Case, ...]) -> dict:
 
 
 def _report(rows: list[dict], *, synthetic: bool = False) -> dict:
-    totals = defaultdict(list)
-    groups = defaultdict(list)
-    strategies = defaultdict(list)
-    cases = defaultdict(list)
     details = []
     for row in rows:
         case = _CASES[row["case"]]
@@ -409,11 +405,22 @@ def _report(rows: list[dict], *, synthetic: bool = False) -> dict:
                     detail["counterexamples"] = examples
             except (Unchecked, OSError) as exc:
                 detail["unchecked_reason"] = str(exc)
-        groups[row["profile"], case.strategy].append(detail)
-        strategies[case.strategy].append(detail)
-        totals[row["profile"]].append(detail)
-        cases[row["profile"], case.id].append(detail)
         details.append(detail)
+    return summarize(details)
+
+
+def summarize(details: list[dict]) -> dict:
+    """Aggregate graded observations without importing or executing a submission."""
+    totals = defaultdict(list)
+    groups = defaultdict(list)
+    strategies = defaultdict(list)
+    cases = defaultdict(list)
+    for detail in details:
+        profile, strategy = detail["profile"], detail["expected"]
+        groups[profile, strategy].append(detail)
+        strategies[strategy].append(detail)
+        totals[profile].append(detail)
+        cases[profile, detail["case"]].append(detail)
 
     def summaries(grouped: dict) -> dict:
         result: dict = {}

@@ -1,0 +1,21 @@
+{
+  "runner": "sha256:REPLACE_WITH_RUNNER_IMAGE_ID",
+  "judge": "sha256:REPLACE_WITH_JUDGE_IMAGE_ID",
+  "network": "natsforge-live",
+  "gateway": "http://llm-gateway:8080",
+  "profiles": {
+    "A": {
+      "triage":     {"model": "REPLACE_MODEL", "effort": "medium"},
+      "planner":    {"model": "REPLACE_MODEL", "effort": "medium"},
+      "tester":     {"model": "REPLACE_MODEL", "effort": "medium"},
+      "builder":    {"model": "REPLACE_MODEL", "effort": "medium"},
+      "reviewer":   {"model": "REPLACE_MODEL", "effort": "medium"},
+      "researcher": {"model": "REPLACE_MODEL", "effort": "medium"}
+    }
+  },
+  "prices": {
+    "REPLACE_MODEL": {"input": null, "output": null, "cache_read": null, "cache_write": null}
+  },
+  "budget": {"turns": 40, "timeout": 600, "repairs": 1},
+  "limit_usd": 0
+}

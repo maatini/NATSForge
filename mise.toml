@@ -134,3 +134,23 @@ run = "python -m scripts.benchmarks report"
 [tasks."bench:recheck"]
 description = "Check reconstructed candidate before external tests"
 run = "python -m scripts.benchmarks recheck"
+
+[tasks."bench:live:smoke"]
+description = "Live quality suite: smoke (no model calls by default)"
+run = "python -m scripts.live smoke"
+
+[tasks."bench:live:regression"]
+description = "Live quality suite: regression (no model calls by default)"
+run = "python -m scripts.live regression"
+
+[tasks."bench:live:full"]
+description = "Live quality suite: full (no model calls by default)"
+run = "python -m scripts.live full"
+
+[tasks."bench:live:compare"]
+description = "Live quality suite: compare (no model calls by default)"
+run = "python -m scripts.live compare"
+
+[tasks."bench:live:report"]
+description = "Live quality suite: report (no model calls by default)"
+run = "python -m scripts.live report"

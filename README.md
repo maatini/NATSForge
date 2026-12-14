@@ -588,6 +588,8 @@ Nicht in diesem Baum (Erweiterungen): containerisierte Agenten, NATS-Auth, signi
 
 ## Tests
 
+Die [Live-LLM-Suite](docs/LIVE-TESTS.md) verwendet die eigenen Qualitätsaufgaben. `mise run bench:live:smoke` zeigt nur die fünf geplanten Starts; echte Modellaufrufe benötigen eine separate Kostenfreigabe und isolierte Container.
+
 Die [unabhängige Qualitätsprüfung](docs/QUALITY.md) enthält zehn Pilotaufgaben und einen vollständigen Katalog mit 30 Aufgaben. `mise exec -- python -m scripts.quality controls` prüft die Auswertung offline mit bekannten Lösungen.
 
 Die schnelle Suite benötigt kein NATS. Die Integrationssuite startet einen eigenen JetStream-Testserver.

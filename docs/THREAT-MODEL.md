@@ -266,3 +266,23 @@ arguments may be visible in process listings and reviewer transcripts. Neither a
 model-generated plan nor a matching literal proves correctness. Path limits only
 narrow permissions; mechanical checks cannot run ticket-supplied commands. A
 human may settle an inconclusive review but never override a failed gate.
+
+## Optional live quality suite
+
+The [live suite](LIVE-TESTS.md) is a serial test client of the existing CLI,
+not a fourth factory entry point. The operator trusts the selected Docker
+images, daemon and dedicated budget-enforcing gateway. The runner receives a
+short-lived gateway token, never the upstream key. It has no host mounts, no
+Docker socket, and a private JetStream. The network preflight checks topology,
+not the gateway's forwarding or billing policy. The runner can read and misuse
+its token; never grant it general network or account access. The separate
+assessment container has no network or credentials. Both are disposable,
+non-root and resource limited. They are not a hostile-code or kernel boundary.
+
+`FACTORY_LIVE_METER=1` enables numeric SDK usage diagnostics on stderr for this
+experiment. These diagnostics, the replayed snapshots and local reports are
+not authenticated evidence and never affect a factory gate, receipt or apply.
+Logs and counts can be incomplete or spoofed within a runner. Keep the hard
+spending limit outside the runner, protect the report directory and use only
+reviewed first-party fixtures. A live benchmark does not grant authorization
+for Wave 5, a host monitor or a production rollout.

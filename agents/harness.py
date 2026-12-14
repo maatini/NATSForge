@@ -20,8 +20,10 @@ from __future__ import annotations
 import asyncio
 import copy
 import hashlib
+import json
 import os
 import re
+import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -462,6 +464,24 @@ def fallback_options(options: Any, role: str) -> Any | None:
     return fb
 
 
+def _measure_usage(message: Any, role: str, model: str | None) -> None:
+    """Opt-in diagnostic for the isolated live benchmark, never authorization evidence."""
+    models = getattr(message, "model_usage", None)
+    if models and set(models) != {model}:
+        return
+    usage = message.usage or {}
+    counts = {
+        "input": usage.get("input_tokens"),
+        "output": usage.get("output_tokens"),
+        "cache_read": usage.get("cache_read_input_tokens", 0),
+        "cache_write": usage.get("cache_creation_input_tokens", 0),
+    }
+    if not all(type(v) is int and v >= 0 for v in counts.values()):
+        return
+    record = dict(role=role, model=model, **counts)
+    print("\nNATSFORGE_LIVE_USAGE:" + json.dumps(record), file=sys.stderr, flush=True)
+
+
 async def run_query_with_fallback(
     query_fn: Any,
     *,
@@ -480,7 +500,8 @@ async def run_query_with_fallback(
     replay, so partial output is never spliced into the retry.
     ``require_result`` requires an uninterrupted, successful SDK result.
     """
-    if require_result:
+    metered = os.environ.get("FACTORY_LIVE_METER") == "1"
+    if require_result or metered:
         from claude_agent_sdk import ResultError, ResultMessage
 
     attempts = [options]
@@ -491,6 +512,8 @@ async def run_query_with_fallback(
         try:
             result = None
             async for message in query_fn(prompt=prompt, options=attempt):
+                if metered and isinstance(message, ResultMessage):
+                    _measure_usage(message, role, attempt.model)
                 if on_message is not None:
                     on_message(message)
                 if require_result and isinstance(message, ResultMessage):

@@ -1,0 +1,11 @@
+**
+!requirements.txt
+!agents/
+!agents/**.py
+!orchestrator/
+!orchestrator/**.py
+!events/
+!events/**.py
+!scripts/live/task.py
+!scripts/quality/**.py
+**/__pycache__/
