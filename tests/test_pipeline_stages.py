@@ -184,6 +184,57 @@ async def test_tester_command_must_confirm_red(
         assert p.paths.lock.exists()
 
 
+@pytest.mark.parametrize(
+    ("plan_mentions_module", "builder_started"),
+    [
+        ("1. Create `pomodoro/timer.py` first.\n", True),
+        ("1. Implement the app without naming a source path.\n", False),
+    ],
+)
+async def test_greenfield_red_requires_planned_module(
+    pipeline, monkeypatch, plan_mentions_module, builder_started
+):
+    p = pipeline
+    p.state.stage = "plan"
+    p.state.strategy_id = "implement"
+    p.state.classification = build_classification()
+    p.state.effective_max_repairs = 0
+    p.paths.plan.write_text(plan_mentions_module)
+    monkeypatch.setenv("FACTORY_SANDBOX", "process")
+    monkeypatch.setattr(
+        "orchestrator.pipeline.connect_js", AsyncMock(return_value=(AsyncMock(), p.js))
+    )
+    monkeypatch.setattr(p, "_open_worktree", AsyncMock(return_value=p.repo))
+    entries = []
+
+    async def write_test(*_args):
+        test = p.repo / "tests" / "test_timer.py"
+        test.parent.mkdir(parents=True, exist_ok=True)
+        test.write_text(
+            "from pomodoro.timer import PomodoroTimer\n"
+            "def test_timer(): assert PomodoroTimer()\n"
+        )
+        digest = hashlib.sha256(test.read_bytes()).hexdigest()
+        entries.append(FileEntry("tests/test_timer.py", digest, "write"))
+        return 0, "", False
+
+    stages_plan._run_process.side_effect = write_test
+    for module in (stages_plan, pipeline_setup, stages_review):
+        monkeypatch.setattr(module, "snapshot_changes", lambda _: tuple(entries))
+    monkeypatch.setattr("orchestrator.pipeline.snapshot_changes", lambda _: tuple(entries))
+    result = await p.execute()
+    assert stages_plan._run_process.await_args.args[-1] == "tester"
+    stage_roles = [call.args[-1] for call in stages_build._run_process.await_args_list]
+    if builder_started:
+        assert stage_roles == ["builder", "verifier"]
+        assert p.paths.lock.exists()
+    else:
+        assert result.exit_code == 1
+        assert "pytest exit 2" in result.reason
+        assert stage_roles == []
+        assert not p.paths.lock.exists()
+
+
 @pytest.mark.parametrize("exit_code", [124, 127])
 async def test_refactor_baseline_does_not_accept_execution_errors(
     pipeline, monkeypatch, exit_code

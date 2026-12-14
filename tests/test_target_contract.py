@@ -208,6 +208,86 @@ def test_python_default_classifies_real_pytest(tmp_path, source, exit_code, red)
     assert not contract.confirms_red(result, {"tests/test_other.py"})
 
 
+def test_greenfield_missing_new_module_needs_planned_allowlist(tmp_path):
+    from orchestrator.target_contract import run_tester_command
+
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_new.py").write_text(
+        "from pomodoro.timer import PomodoroTimer\n"
+        "def test_new(): assert PomodoroTimer()\n"
+    )
+    contract = load_contract(tmp_path)
+    result = run_tester_command(tmp_path, contract, sandbox_mode="process")
+    assert result.exit_code == 2, result.output
+    new = {"tests/test_new.py"}
+    assert not contract.confirms_red(result, new)
+    assert not contract.confirms_red(result, new, planned_modules={"pomodoro.app"})
+    assert contract.confirms_red(result, new, planned_modules={"pomodoro.timer"})
+
+
+def test_greenfield_multiple_new_modules_must_all_be_planned(tmp_path):
+    from orchestrator.target_contract import run_tester_command
+
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_timer.py").write_text(
+        "from pomodoro.timer import PomodoroTimer\n"
+        "def test_timer(): assert PomodoroTimer()\n"
+    )
+    (tmp_path / "tests/test_app.py").write_text(
+        "from pomodoro.app import create_app\n"
+        "def test_app(): assert create_app()\n"
+    )
+    contract = load_contract(tmp_path)
+    result = run_tester_command(tmp_path, contract, sandbox_mode="process")
+    assert result.exit_code == 2, result.output
+    new = {"tests/test_timer.py", "tests/test_app.py"}
+    assert contract.confirms_red(
+        result, new, planned_modules={"pomodoro.timer", "pomodoro.app"}
+    )
+    assert not contract.confirms_red(
+        result, new, planned_modules={"pomodoro.timer"}
+    )
+
+
+def test_greenfield_mixed_planned_and_unplanned_errors_reject(tmp_path):
+    from orchestrator.target_contract import run_tester_command
+
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_timer.py").write_text(
+        "from pomodoro.timer import PomodoroTimer\n"
+        "def test_timer(): assert PomodoroTimer()\n"
+    )
+    (tmp_path / "tests/test_dep.py").write_text(
+        "from missing_dependency import add\n"
+        "def test_dep(): assert add(1)\n"
+    )
+    contract = load_contract(tmp_path)
+    result = run_tester_command(tmp_path, contract, sandbox_mode="process")
+    assert result.exit_code == 2, result.output
+    new = {"tests/test_timer.py", "tests/test_dep.py"}
+    assert not contract.confirms_red(
+        result, new, planned_modules={"pomodoro.timer"}
+    )
+
+
+def test_greenfield_missing_module_must_be_in_new_tests(tmp_path):
+    from orchestrator.target_contract import run_tester_command
+
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_old.py").write_text(
+        "from pomodoro.timer import PomodoroTimer\n"
+        "def test_old(): assert PomodoroTimer()\n"
+    )
+    contract = load_contract(tmp_path)
+    result = run_tester_command(tmp_path, contract, sandbox_mode="process")
+    assert result.exit_code == 2, result.output
+    assert not contract.confirms_red(
+        result,
+        {"tests/test_new.py"},
+        planned_modules={"pomodoro.timer"},
+    )
+
+
 def test_mixed_collection_errors_and_previous_reports_do_not_count(tmp_path):
     from orchestrator.target_contract import run_tester_command
 

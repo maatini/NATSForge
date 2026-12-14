@@ -13,7 +13,7 @@ import shutil
 import sys
 import tempfile
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -30,6 +30,7 @@ _DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
 @dataclass(frozen=True)
 class _PytestResult(CommandResult):
     observed_tests: frozenset[str] = frozenset()
+    missing_modules: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -42,10 +43,22 @@ class TargetContract:
     mutable_existing: tuple[str, ...] = ()
     builtin_pytest: bool = False
 
-    def confirms_red(self, result: CommandResult, new_tests: set[str] | None = None) -> bool:
-        return not self.red_rejection(result, new_tests)
+    def confirms_red(
+        self,
+        result: CommandResult,
+        new_tests: set[str] | None = None,
+        planned_modules: Collection[str] = (),
+    ) -> bool:
+        return not self.red_rejection(
+            result, new_tests, planned_modules=planned_modules
+        )
 
-    def red_rejection(self, result: CommandResult, new_tests: set[str] | None = None) -> str:
+    def red_rejection(
+        self,
+        result: CommandResult,
+        new_tests: set[str] | None = None,
+        planned_modules: Collection[str] = (),
+    ) -> str:
         if not result.completed:
             detail = result.execution_error or (
                 "timeout" if result.timed_out else f"process terminated by signal {-result.exit_code}"
@@ -59,7 +72,17 @@ class TargetContract:
             if code == 1 and result.observed_tests.intersection(new_tests):
                 return ""
             if code == 2 and result.observed_tests <= new_tests:
-                return ""
+                unplanned = sorted(
+                    set(result.missing_modules).difference(planned_modules)
+                )
+                if not unplanned:
+                    return ""
+                return (
+                    "tester did not leave failing tests (pytest exit 2: "
+                    "new test imports unplanned missing module(s): "
+                    + ", ".join(unplanned)
+                    + ")"
+                )
         detail = {
             0: "tests passed",
             1: "no verified failed call in a new test",
@@ -463,30 +486,52 @@ def run_command(
         return CommandResult(1, execution_error=str(exc))
 
 
-def _observed_tests(data: bytes, invocation: str, code: int) -> frozenset[str]:
+def _observed_report(
+    data: bytes, invocation: str, code: int
+) -> tuple[frozenset[str], frozenset[str]]:
     try:
         report = json.loads(data)
     except (ValueError, RecursionError):
-        return frozenset()
+        return frozenset(), frozenset()
     if (
         not isinstance(report, dict)
         or report.get("invocation") != invocation
         or report.get("exit") != code
         or report.get("other_error") is not False
     ):
-        return frozenset()
+        return frozenset(), frozenset()
     errors = report.get("collection_errors")
     if code == 1 and errors == 0 and report.get("interrupt") == "":
         paths = report.get("failed_calls")
-    elif code == 2 and report.get("interrupt") == "collection":
+        if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
+            return frozenset(), frozenset()
+        return frozenset(paths), frozenset()
+    if (
+        code == 2
+        and report.get("interrupt") == "collection"
+        and isinstance(errors, int)
+    ):
         paths = report.get("missing_imports")
-        if not isinstance(paths, list) or errors != len(paths):
-            return frozenset()
-    else:
-        return frozenset()
-    if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
-        return frozenset()
-    return frozenset(paths)
+        entries = report.get("missing_modules", [])
+        if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
+            return frozenset(), frozenset()
+        if not isinstance(entries, list):
+            return frozenset(), frozenset()
+        observed_modules: set[str] = set()
+        observed_paths = set(paths)
+        for entry in entries:
+            if not isinstance(entry, dict):
+                return frozenset(), frozenset()
+            test = entry.get("test")
+            module = entry.get("module")
+            if not isinstance(test, str) or not isinstance(module, str):
+                return frozenset(), frozenset()
+            observed_paths.add(test)
+            observed_modules.add(module)
+        if errors != len(paths) + len(entries) or errors <= 0:
+            return frozenset(), frozenset()
+        return frozenset(observed_paths), frozenset(observed_modules)
+    return frozenset(), frozenset()
 
 
 def run_tester_command(
@@ -510,10 +555,17 @@ def run_tester_command(
                 )
                 if not result.completed or result.exit_code not in (1, 2):
                     return result
-                observed = _observed_tests(report.read(1_048_576), invocation, result.exit_code)
+                observed, missing_modules = _observed_report(
+                    report.read(1_048_576), invocation, result.exit_code
+                )
     except (SandboxError, OSError) as exc:
         return CommandResult(1, execution_error=str(exc))
-    return _PytestResult(result.exit_code, result.output, observed_tests=observed)
+    return _PytestResult(
+        result.exit_code,
+        result.output,
+        observed_tests=observed,
+        missing_modules=missing_modules,
+    )
 
 
 def is_green(exit_code: int, green_exit_codes: Sequence[int]) -> bool:

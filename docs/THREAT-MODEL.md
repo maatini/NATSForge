@@ -208,10 +208,14 @@ providers. A fully model-free run needs the explicit fake agents in the
   the backup area first and only dropped when the journal reaches
   `done`; until then `--recover` restores it
 - The Python default requires pytest exit `0` for Gate and refactor baseline.
-  Tester RED requires a fresh hook report linking a failed call (exit `1`)
-  or a missing local symbol during collection (exit `2`) to new tests.
-  The report runs in the test process. Its invocation ID rejects stale
-  reports, but target code in that process can tamper with the report.
+  Tester RED requires a fresh hook report linking a failed call (exit `1`),
+  a missing local symbol during collection (exit `2`), or a missing module
+  explicitly named as a planned new source file in the bound plan (exit `2`)
+  to new tests. The plan only supplies an allowlist for collection-time
+  missing modules; missing third-party packages and mixed collection errors
+  remain rejected. The report runs in the test process. Its invocation ID
+  rejects stale reports, but target code in that process can tamper with the
+  report.
 - A builder crash or timeout cannot produce a Gate pass: if Gate would
   otherwise pass, the orchestrator publishes `factory.gate.rejected`
   with reason `builder failed`

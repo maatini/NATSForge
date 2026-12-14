@@ -61,7 +61,9 @@ Nach dem Tester prüft die Fabrik mit pytest und einem Hook, ob ein neuer Test u
 | `3`, `4` | Interner Fehler oder fehlerhafter Aufruf, etwa `addopts = --unknown-project-setting` in `pytest.ini` |
 | `5` oder unbekannter Code | Keine Tests oder unklarer Befund, kein RED |
 
-Die Ausnahme für Exit `2` greift, wenn pytest die Sammlung wegen eines fehlenden Symbols aus einem vorhandenen lokalen Modul unterbricht. Beispielsweise existiert `utils.py` bereits, aber `add` fehlt. Eine neue Datei `tests/test_utils.py` kann diesen Fall belegen.
+Die Ausnahme für Exit `2` greift in zwei Fällen:
+
+1. **Fehlendes Symbol in einem vorhandenen lokalen Modul:** Beispielsweise existiert `utils.py` bereits, aber `add` fehlt. Eine neue Datei `tests/test_utils.py` kann diesen Fall belegen.
 
 ```python
 from utils import add
@@ -70,7 +72,16 @@ def test_add():
     assert add(2, 3) == 5
 ```
 
-Jeder Sammelfehler muss auf einen direkten Import eines einzelnen fehlenden Namens in einer neuen Testdatei zurückgehen. Eine Testfunktion muss diesen Namen verwenden. Fehlende Module, indirekte Abhängigkeiten, Syntaxfehler, andere Sammelfehler und manuelle Abbrüche stoppen den Lauf. Bei einem ganz neuen Modul lässt sich der Import in den Testaufruf verlegen. Für Gate und Refactor-Baseline gilt weiterhin ausschließlich Exit `0`.
+2. **Geplantes neues lokales Modul:** Beispielsweise importiert eine neue Testdatei `pomodoro.timer`, und der gebundene Plan nennt die geplante Quelldatei als repo-relativen Pfad in Backticks oder in einem Codeblock (`pomodoro/timer.py`). Der Plan liefert nur eine Allowlist für fehlende Module; er ersetzt weder Testlauf noch Gate. Pfade unter den Tester-Write-Roots und bereits vorhandene Dateien werden nicht aufgenommen. Ohne passenden Planpfad bleibt der Fehler abgelehnt.
+
+```python
+from pomodoro.timer import PomodoroTimer
+
+def test_initial_state():
+    assert PomodoroTimer().phase == "focus"
+```
+
+Jeder Sammelfehler muss auf einen direkten Import eines verwendeten Namens in einer neuen Testdatei zurückgehen. Alle Sammelfehler müssen vollständig durch die beiden Ausnahmen gedeckt sein. Fehlende Third-Party-Abhängigkeiten, indirekte Abhängigkeiten, Syntaxfehler, unbenutzte Importe, gemischte Sammelfehler und manuelle Abbrüche stoppen den Lauf. Für Gate und Refactor-Baseline gilt weiterhin ausschließlich Exit `0`.
 
 ### Eigene Kommandos
 

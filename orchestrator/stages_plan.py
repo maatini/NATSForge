@@ -22,6 +22,7 @@ from orchestrator.delivery import collect_artifacts
 from orchestrator.nats_client import replay_task_events
 from orchestrator.pipeline_context import PipelineContextBase
 from orchestrator.pipeline_events import _command, _has_type, _run_process
+from orchestrator.plan_modules import planned_new_modules
 from orchestrator.target_contract import run_tester_command as run_command
 from orchestrator.target_contract import (
     test_command_flags,
@@ -210,7 +211,18 @@ class PlanStageMixin(PipelineContextBase):
             if existing_after.get(path) != existing_before[path]:
                 await self._reject(f"tester modified existing tests: {path}")
                 return False
-        rejection = contract.red_rejection(result, new_tests)
+        try:
+            plan_text = self._paths().plan.read_text(encoding="utf-8")
+        except OSError:
+            plan_text = ""
+        planned_modules = planned_new_modules(
+            plan_text,
+            self.worktree_path,
+            excluded_roots=contract.write_roots,
+        )
+        rejection = contract.red_rejection(
+            result, new_tests, planned_modules=planned_modules
+        )
         if rejection:
             await self._reject(rejection)
             return False
