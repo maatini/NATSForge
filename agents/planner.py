@@ -19,6 +19,7 @@ from dotenv import load_dotenv
 from agents.harness import (
     DEFAULT_MAX_TURNS,
     FENCE_CAPS,
+    AgentText,
     agent_effort,
     agent_model,
     agent_provider_name,
@@ -81,7 +82,8 @@ needs a one-line reason.
 
 ## Steps
 Concrete implementation steps for the tester and builder within the
-chosen workflow. For a behaviour-preserving refactor, write the Steps
+chosen workflow. Name every planned new source file as a repository-relative
+path in backticks (for example `pkg/module.py`). For a behaviour-preserving refactor, write the Steps
 so the baseline suite must be green before the builder starts. For a
 test-only task, write tester-only steps. For research-only, the plan
 summarises the research outcome and open questions as the deliverable.
@@ -101,10 +103,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--effort", default=None)
     parser.add_argument("--planner-retries", type=int, default=1)
     return parser.parse_args(argv)
-
-
-def _collect_text(chunks: list[str]) -> str:
-    return "\n".join(part for part in chunks if part).strip()
 
 
 async def run_planner(args: argparse.Namespace) -> int:
@@ -184,20 +182,21 @@ async def run_planner(args: argparse.Namespace) -> int:
             env=agent_sdk_env("planner"),
             setting_sources=[],
         )
+        answer = AgentText()
+
         async def _ask_once(current_prompt: str) -> str:
-            chunks: list[str] = []
             def _on_message(message):
                 if isinstance(message, AssistantMessage):
                     for block in message.content:
                         if isinstance(block, TextBlock):
-                            chunks.append(block.text)
-                elif isinstance(message, ResultMessage) and message.result:
-                    chunks.append(str(message.result))
+                            answer.add_assistant(block.text)
+                elif isinstance(message, ResultMessage):
+                    answer.add_result(message.result)
             await run_query_with_fallback(
                 query, prompt=current_prompt, options=options, role="planner",
-                on_message=_on_message, reset=chunks.clear,
+                on_message=_on_message, reset=answer.clear,
             )
-            return _collect_text(chunks) or f"# Plan\n\n{ticket_text}"
+            return answer.value() or f"# Plan\n\n{ticket_text}"
 
         text = await _ask_once(prompt)
         errors = validate_plan(text)

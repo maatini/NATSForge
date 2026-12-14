@@ -49,14 +49,24 @@ class _FakeNC:
         return None
 
 
-def _install(monkeypatch, module, replies: list[str], events: list | None = None):
+def _install(
+    monkeypatch,
+    module,
+    replies: list[str],
+    events: list | None = None,
+    *,
+    assistant_text: bool = True,
+    result_text: bool = False,
+):
     published: list[dict] = []
     calls: list[str] = []
 
     async def fake_query(prompt=None, options=None):
         calls.append(str(prompt))
-        yield _AssistantMessage([_TextBlock(replies[min(len(calls) - 1, len(replies) - 1)])])
-        yield _ResultMessage(None)
+        reply = replies[min(len(calls) - 1, len(replies) - 1)]
+        if assistant_text:
+            yield _AssistantMessage([_TextBlock(reply)])
+        yield _ResultMessage(reply if result_text else None)
 
     sdk = types.ModuleType("claude_agent_sdk")
     sdk.AssistantMessage = _AssistantMessage  # type: ignore[attr-defined]
@@ -131,6 +141,36 @@ async def test_planner_valid_plan_publishes_and_writes(tmp_path, monkeypatch):
         "factory.plan.published",
         "factory.agent.finished",
     ]
+
+
+async def test_planner_deduplicates_assistant_and_result_text(tmp_path, monkeypatch):
+    published, _calls = _install(
+        monkeypatch,
+        planner_agent,
+        [VALID_PLAN],
+        assistant_text=True,
+        result_text=True,
+    )
+    args = _planner_args(tmp_path)
+    assert await planner_agent.run_planner(args) == 0
+    written = Path(args.output).read_text()
+    assert written.count("## Task type") == 1
+    assert written.strip() == VALID_PLAN.strip()
+    assert published[-1]["payload"]["status"] == "ok"
+
+
+async def test_planner_result_only_text_is_fallback(tmp_path, monkeypatch):
+    published, _calls = _install(
+        monkeypatch,
+        planner_agent,
+        [VALID_PLAN],
+        assistant_text=False,
+        result_text=True,
+    )
+    args = _planner_args(tmp_path)
+    assert await planner_agent.run_planner(args) == 0
+    assert Path(args.output).read_text().strip() == VALID_PLAN.strip()
+    assert published[-1]["payload"]["status"] == "ok"
 
 
 async def test_planner_invalid_plan_retries_once_then_recovers(tmp_path, monkeypatch):

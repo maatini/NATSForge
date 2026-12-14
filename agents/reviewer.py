@@ -21,6 +21,7 @@ from dotenv import load_dotenv
 
 from agents.harness import (
     DEFAULT_MAX_TURNS,
+    AgentText,
     agent_effort,
     agent_model,
     agent_provider_name,
@@ -259,15 +260,15 @@ async def _ask_review(
         env=agent_sdk_env("reviewer"),
         setting_sources=[],
     )
-    chunks: list[str] = []
+    answer = AgentText()
 
     def _on_message(message):
         if isinstance(message, AssistantMessage):
             for block in message.content:
                 if isinstance(block, TextBlock):
-                    chunks.append(block.text)
-        elif isinstance(message, ResultMessage) and message.result:
-            chunks.append(str(message.result))
+                    answer.add_assistant(block.text)
+        elif isinstance(message, ResultMessage):
+            answer.add_result(message.result)
 
     await run_query_with_fallback(
         query,
@@ -275,9 +276,9 @@ async def _ask_review(
         options=options,
         role="reviewer",
         on_message=_on_message,
-        reset=chunks.clear,
+        reset=answer.clear,
     )
-    transcript = "\n".join(chunks)
+    transcript = answer.value(strip=False)
     return parse_review_json(transcript), transcript
 
 

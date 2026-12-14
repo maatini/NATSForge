@@ -129,8 +129,14 @@ def validate_plan(text: str) -> list[str]:
     """Return error tokens such as ``missing Layers`` or ``empty Simplicity``."""
     bodies = _sections(text or "")
     errors: list[str] = []
+    counts: dict[str, int] = {}
+    for match in _HEADING.finditer(text or ""):
+        key = _norm_heading(match.group(1))
+        counts[key] = counts.get(key, 0) + 1
     for name in REQUIRED_SECTIONS:
         key = _REQUIRED_KEYS[name]
+        if counts.get(key, 0) > 1:
+            errors.append(f"duplicate {name}")
         if key not in bodies:
             errors.append(f"missing {name}")
             continue

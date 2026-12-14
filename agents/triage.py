@@ -26,6 +26,7 @@ from dotenv import load_dotenv
 from agents.harness import (
     DEFAULT_MAX_TURNS,
     FENCE_CAPS,
+    AgentText,
     agent_effort,
     agent_model,
     agent_provider_name,
@@ -282,23 +283,21 @@ async def run_triage(args: argparse.Namespace) -> int:
             setting_sources=[],
         )
 
-        def _collect(chunks: list[str]) -> str:
-            return "\n".join(part for part in chunks if part).strip()
+        answer = AgentText()
 
         async def _ask_once(current_prompt: str) -> str:
-            chunks: list[str] = []
             def _on_message(message):
                 if isinstance(message, AssistantMessage):
                     for block in message.content:
                         if isinstance(block, TextBlock):
-                            chunks.append(block.text)
-                elif isinstance(message, ResultMessage) and message.result:
-                    chunks.append(str(message.result))
+                            answer.add_assistant(block.text)
+                elif isinstance(message, ResultMessage):
+                    answer.add_result(message.result)
             await run_query_with_fallback(
                 query, prompt=current_prompt, options=options, role="triage",
-                on_message=_on_message, reset=chunks.clear,
+                on_message=_on_message, reset=answer.clear,
             )
-            return _collect(chunks)
+            return answer.value()
 
         text = await _ask_once(prompt)
         cls, data, errors = _validate(text, signals)

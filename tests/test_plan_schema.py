@@ -49,6 +49,18 @@ def test_ticket_dump_is_not_a_plan():
     assert "missing Steps" in errors
 
 
+def test_duplicate_required_section_is_invalid():
+    text = VALID_PLAN + "\n" + VALID_PLAN.split("## Layers")[0]
+    errors = validate_plan(text)
+    assert "duplicate Task type" in errors
+    assert "duplicate Architecture" in errors
+
+
+def test_duplicate_non_required_heading_is_allowed():
+    text = VALID_PLAN + "\n## Notes\nfirst\n\n## Notes\nsecond\n"
+    assert validate_plan(text) == []
+
+
 def test_empty_section_is_invalid():
     text = VALID_PLAN.replace(
         "## Architecture\nexisting tree: Python module plus tests. No new packages.\n",

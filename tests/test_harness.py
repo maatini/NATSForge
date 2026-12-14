@@ -7,6 +7,7 @@ import pytest
 
 from agents.harness import (
     WRITE_TOOLS,
+    AgentText,
     builder_write_policy,
     fallback_options,
     file_change_payload,
@@ -389,3 +390,34 @@ def test_fallback_options_copies_and_overrides(monkeypatch):
     assert primary.model == "primary"
     assert primary.env == {"A": "1"}
     assert primary.fallback_model == "sdk-fallback"
+
+
+def test_agent_text_prefers_assistant_and_deduplicates_result():
+    answer = AgentText()
+    answer.add_assistant("plan")
+    answer.add_result("plan")
+    assert answer.value() == "plan"
+
+
+def test_agent_text_assistant_wins_over_different_result():
+    answer = AgentText()
+    answer.add_assistant("assistant answer")
+    answer.add_result("different final result")
+    assert answer.value() == "assistant answer"
+
+
+def test_agent_text_result_only_fallback_and_clear():
+    answer = AgentText()
+    answer.add_result("result only")
+    assert answer.value() == "result only"
+    answer.clear()
+    assert answer.value() == ""
+
+
+def test_agent_text_joins_assistant_chunks_and_ignores_empty():
+    answer = AgentText()
+    answer.add_assistant("")
+    answer.add_assistant("first")
+    answer.add_assistant("second")
+    answer.add_result(None)
+    assert answer.value() == "first\nsecond"

@@ -537,6 +537,38 @@ async def run_query_with_fallback(
                 reset()
 
 
+
+class AgentText:
+    """Collect streamed agent text without duplicating the final result.
+
+    The SDK can emit the same final answer both as ``AssistantMessage``
+    text blocks and as ``ResultMessage.result``. Assistant text is the
+    primary source; a result is used only when no assistant text arrived.
+    """
+
+    def __init__(self) -> None:
+        self._assistant: list[str] = []
+        self._result: str = ""
+
+    def add_assistant(self, text: str) -> None:
+        if text:
+            self._assistant.append(str(text))
+
+    def add_result(self, text: object) -> None:
+        if text:
+            self._result = str(text)
+
+    def clear(self) -> None:
+        self._assistant.clear()
+        self._result = ""
+
+    def value(self, *, strip: bool = True) -> str:
+        if self._assistant:
+            raw = "\n".join(self._assistant)
+        else:
+            raw = self._result
+        return raw.strip() if strip else raw
+
 def make_hooks(
     js,
     task_id: str,
