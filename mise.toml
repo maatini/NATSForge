@@ -102,3 +102,35 @@ run = "python -m orchestrator.cleanup"
 [tasks.notify]
 description = "Send gate/review notifications from a durable JetStream consumer"
 run = "python -m monitor.notifications"
+
+[tasks."bench:import"]
+description = "Prepare a private SWE-bench Lite pilot archive"
+run = "python -m scripts.benchmarks import"
+
+[tasks."bench:jobs"]
+description = "List external calibration jobs after isolation checks"
+run = "python -m scripts.benchmarks jobs"
+
+[tasks."bench:validate"]
+description = "Grade external calibration results offline"
+run = "python -m scripts.benchmarks validate"
+
+[tasks."bench:smoke"]
+description = "Freeze a five-task protocol only (no model calls)"
+run = "python -m scripts.benchmarks smoke"
+
+[tasks."bench:export"]
+description = "Export the final changeset inside an isolated factory"
+run = "python -m scripts.benchmarks export"
+
+[tasks."bench:candidate"]
+description = "Prepare a bound external evaluation job from retained evidence"
+run = "python -m scripts.benchmarks candidate"
+
+[tasks."bench:report"]
+description = "Replay and report the full Lite pilot offline"
+run = "python -m scripts.benchmarks report"
+
+[tasks."bench:recheck"]
+description = "Check reconstructed candidate before external tests"
+run = "python -m scripts.benchmarks recheck"

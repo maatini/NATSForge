@@ -1,0 +1,120 @@
+{
+  "cases": [
+    {
+      "base_commit": "16218c20606d8cd89c5393970c83da04598a3e04",
+      "contract_hash": "2de76bb00a5687265672b47058b74788a151deefa2a9d3fdc3aa3a0538b323fa",
+      "fail_count": 4,
+      "instance_id": "django__django-13220",
+      "language": "Python",
+      "pass_count": 1,
+      "problem_sha256": "8f27e49ab1d71b5f86aac18ffaa69903685c969ccf10ddbf77c9bd9c5943a537",
+      "reference_sha256": "9d9ec8f21fbf76f4a16e80ce6659bf047bb6fd60b0c409a11d69a045893d9d51",
+      "repo": "django/django",
+      "row_sha256": "715ef8c7f577b35e0f393f5ff0d48c383ec9217e76b25ded7e4bf9503bb07110",
+      "source_anchors": [
+        "add an __eq__ method",
+        "independent of the order"
+      ],
+      "test_ids_sha256": "5cfe55795d4a044dbfa95c7da59765856e1eb218d8974af622d0565b9f7486d9",
+      "test_patch_sha256": "541bba7b5f2988285b43277cc0d3ee482d6d34b4426c221c96f1ea9a5fff7321",
+      "ticket": "Implement equality for django.core.exceptions.ValidationError so that identically constructed errors compare equal.\nCompare errors within a field or within non_field_errors independently of their order.\n",
+      "ticket_sha256": "6e4a858359aeb743e91d22b22f2424570948debd708d0f9ab864b228fd57d79a",
+      "version": "3.2"
+    },
+    {
+      "base_commit": "b17ef6effe278d5b861d65896cc53442a6370d8f",
+      "contract_hash": "037fe7de01e2aaa5ba1d9a89592d47c2a17ae64687360b7f45f2b655c8b3f2e1",
+      "fail_count": 1,
+      "instance_id": "sympy__sympy-18621",
+      "language": "Python",
+      "pass_count": 15,
+      "problem_sha256": "3b14eab3538bfede706a6b6d2a1039cfe291d15d2423491b86d56f45a9650e2f",
+      "reference_sha256": "97e6091b56c2bf17e0f20656ed1ddc2af96fec95cfcaeb5d6941dcaff2beb50c",
+      "repo": "sympy/sympy",
+      "row_sha256": "4a770d3a7f165f1ef62492d03c34b11411922215e0f4ad98fe7f05369a723270",
+      "source_anchors": [
+        "B = sympy.Matrix(D)",
+        "D = sympy.BlockDiagMatrix(M, M)"
+      ],
+      "test_ids_sha256": "fc8ea12fda96d7d3a62663fbc8da5a8264fc71e14c60f714a42c312efa262dcf",
+      "test_patch_sha256": "78a509df11911073c9994f2a87a0c83244b0a53d98eb8555e2293723f1b5a212",
+      "ticket": "Converting a sympy.BlockDiagMatrix containing a single matrix M to sympy.Matrix must return the entries of M without raising an exception.\nPreserve the existing block-diagonal conversion for two copies of M.\n",
+      "ticket_sha256": "c4caebe97aebc20b088fdca05fb4c9576204448266de3bf7692c001389862792",
+      "version": "1.6"
+    },
+    {
+      "base_commit": "4fd3044ca0135da903a70dfb66992293f529ecf1",
+      "contract_hash": "630d8e78a690568b59d5f1c6e1dd152c8a3f2fdb3d5cc766c9e88eac5bda88d2",
+      "fail_count": 2,
+      "instance_id": "django__django-15202",
+      "language": "Python",
+      "pass_count": 6,
+      "problem_sha256": "8f80b8c81be083539c7ed33ad7f5053156b8da9da804817f3d37cef103d4a61a",
+      "reference_sha256": "dd277aee1b248e00dd9988c8445fd2fe4a8d87c6124f2a9770466116dcee2cfb",
+      "repo": "django/django",
+      "row_sha256": "1e1038f343be2ad1c9adb4fa1ee9c69d1d26e5bfcf2686552bbf3e2e9b43f3af",
+      "source_anchors": [
+        "clean('////]@N.AN')"
+      ],
+      "test_ids_sha256": "a510c9a901208d5a40628e7fbfb9d9534e71dc56a494f4c17fc56973328e0f5a",
+      "test_patch_sha256": "ed4d54595260f747202d7183ffec3771ef0a2f8e6a696ffcc6a74edc5200727d",
+      "ticket": "For the malformed URL '////]@N.AN', Django forms.URLField().clean must raise ValidationError rather than leaking ValueError.\n",
+      "ticket_sha256": "f19c4f4c0c7bfb6c5ffad8392ac6a864bce4d8fe4734e3c32fdf2ad6567ed354",
+      "version": "4.1"
+    },
+    {
+      "base_commit": "d16bfe05a744909de4b27f5875fe0d4ed41ce607",
+      "contract_hash": "b296fc0ed553d5918fe69bd0448a720b23e4ddd19e5c24f5646245f54252c169",
+      "fail_count": 2,
+      "instance_id": "astropy__astropy-12907",
+      "language": "Python",
+      "pass_count": 13,
+      "problem_sha256": "c01334ec1b21a089c650cf2e7b96ab974469076bf1260d23885799e1f0a7551f",
+      "reference_sha256": "0f3e44432ed8540e9526edff4f83793948a2f139fc3971b67c30043c1eb7964a",
+      "repo": "astropy/astropy",
+      "row_sha256": "4976f6de9539757d3e04625bad9dafb09c7dc058673fbb88901fddb30aa462da",
+      "source_anchors": [
+        "separability_matrix(m.Pix2Sky_TAN() & cm)",
+        "separability_matrix(m.Pix2Sky_TAN() & m.Linear1D(10) & m.Linear1D(5))"
+      ],
+      "test_ids_sha256": "539d0fdcbc3c0ebb83a54480d081c022a32e03dd058ab4e6186f091097ec2d76",
+      "test_patch_sha256": "5ef90b640ffce4590bb61ef2ea0e3256416dddf41b45bf4f2c3610a6e8c53718",
+      "ticket": "In astropy.modeling, separability_matrix must preserve independence of the two linear models when cm = Linear1D(10) & Linear1D(5) is nested inside Pix2Sky_TAN() & cm.\nThe nested model must have the same separability matrix as the corresponding flat composition.\n",
+      "ticket_sha256": "261a2176a26562a6756f02773d5b2e26df85180602281945428bda970c1aabb1",
+      "version": "4.3"
+    },
+    {
+      "base_commit": "8dcb12a6cf500e8738d6729ab954a261758f49ca",
+      "contract_hash": "a636ccce52f9467fbe10cba0d868b17feb27b192aeb93e0a99e1faf72b7d62a0",
+      "fail_count": 2,
+      "instance_id": "sympy__sympy-11400",
+      "language": "Python",
+      "pass_count": 29,
+      "problem_sha256": "9a6712a007b41d41abe78419009d90f8932c9da7aa39d92a8a6fe0213be02c50",
+      "reference_sha256": "7f79e0c6e6909a311c54215f3e858f057db77bb11248853e84095261195d6c1b",
+      "repo": "sympy/sympy",
+      "row_sha256": "7a5bcca051e4025b6e65207adb8b6ff8c51c04464307f36a8eff70f19a360429",
+      "source_anchors": [
+        "ccode(sinc(x))",
+        "sin(theta)/theta",
+        "(1, True)"
+      ],
+      "test_ids_sha256": "102dad5fde9d652f3f6f4171535b42486c9fde7cbed8444d59561339ca7da698",
+      "test_patch_sha256": "e9398bf638c46e8c411f2eb3e8f096b92c4638ba896ac68d120fe810b7b1b0f4",
+      "ticket": "Generate supported C code for sinc(x) with SymPy ccode.\nFor a nonzero argument the generated expression must compute sin(x)/x.\nFor a zero argument the generated expression must evaluate to 1 without division by zero.\n",
+      "ticket_sha256": "6b9370b77c117725ed20394639d41d8ade9a47168429f5230a203098bd5ff853",
+      "version": "1.0"
+    }
+  ],
+  "dataset": "princeton-nlp/SWE-bench_Lite",
+  "excluded": [],
+  "harness_commit": "02e7a74ffd0b707aab73d203fe87bdc7c76afc8e",
+  "revision": "6ec7bb89b9342f664a54a6e0a6ea6501d3437cc2",
+  "rows_sha256": "49b51608cad90c08edd5ca9f803f93ddd4772937ca4fb19fe4575cfc18beb9f7",
+  "split": "test",
+  "status": "draft",
+  "suite": "natsforge-lite-v1",
+  "task_dataset": "SWE-bench/SWE-bench_Lite",
+  "task_revision": "b0dde1093fe417d83b7184254edf8199c1f0dff5",
+  "tasks_sha256": "66e1439ee168b8e1c08a423f695af69dfbea7119586bee601b0694bf63d09505"
+}

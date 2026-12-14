@@ -21,6 +21,7 @@ Für eine Vorstellung im Team gibt es die [Präsentation (PDF, 12 Folien)](video
 | Grenzen der lokalen Installation verstehen | [Threat Model (EN)](THREAT-MODEL.md) |
 | Projektstand bewerten | [Kritische Analyse: 79/100 für den lokalen Einzelplatzbetrieb](ANALYSE.md) · 14 Funktionsblöcke, Prüfergebnisse und offene Nachweise |
 | Ergebnisse unabhängig prüfen | [Aufgabenkatalog, Auswertung und Abnahmebericht](QUALITY.md) |
+| Reproduzierbare Benchmark-Tests planen | [Offline-Prüfstand](BENCHMARKS.md) · [Prüfplan: vom Offline-Katalog bis zu SWE-bench](superpowers/plans/2026-12-14-reproduzierbare-benchmark-tests.md) |
 | Am Projekt arbeiten | [Entwicklungsregeln](../AGENTS.md) · [Tests](../README.md#tests) · [Designarchiv](superpowers/README.md) |
 
 ## Spickzettel
