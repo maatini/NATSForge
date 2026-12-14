@@ -3,10 +3,9 @@
 ## Beschreibung
 
 Erstelle eine kleine, vollständig lauffähige Web-App zur Verwaltung von
-Aufgaben (Task-Liste) als Beispiel-Projekt in `examples/web-app`. Das
-Zielprojekt wird beim Lauf über „Create new target“ im Monitor mit dem
-Namen `web-app` angelegt (Stack-Erkennung: Java, u. a. über `pom.xml`
-und Spring Boot im Tickettext).
+Aufgaben (Task-Liste) als Beispiel-Projekt in `targets/web-app`. Das
+Zielprojekt wird über „New project“ im Monitor mit dem Namen `web-app`
+und Stack Java angelegt (Marker `pom.xml`, Spring Boot).
 
 Die App besteht aus einem Spring-Boot-Backend mit REST-API und
 persistenter Datenbank sowie einem Angular-Frontend. Daten werden im
@@ -93,7 +92,7 @@ Ein Datensatz („Aufgabe“) hat folgende Felder:
   gestartet; es werden keine Bestandsdaten übernommen.
 - **Keine Änderungen an NATSForge selbst:** Orchestrator, Agenten,
   Monitor und Event-Schema bleiben unverändert. Umgesetzt wird nur das
-  Zielprojekt `examples/web-app` (das Ticket selbst liegt unter
+  Zielprojekt `targets/web-app` (das Ticket selbst liegt unter
   `examples/web-app.md`).
 
 ## Anforderungen
@@ -263,7 +262,7 @@ sind; „funktioniert und sieht ordentlich aus“ reicht nicht.
 ### Zielstruktur
 
 ```text
-examples/web-app/
+targets/web-app/
   pom.xml                  Spring Boot 4.2.x (Parent), Java LTS, mvnw-Wrapper
   mvnw / .mvn/             Maven Wrapper (Gate startet ./mvnw)
   compose.yaml             PostgreSQL nur für 127.0.0.1, benanntes Volume
@@ -383,7 +382,7 @@ Die Arbeit ist erst abgeschlossen, wenn **alle** Punkte erfüllt sind:
 - [ ] **Gate und Review bestanden:** Der NATSForge-Lauf mit diesem
       Ticket endet mit Gate `passed` und Review `passed`; der
       versiegelte Stand enthält keine Änderungen außerhalb von
-      `examples/web-app/` und keine Secrets (`.env` und Build-Artefakte
+      `targets/web-app/` und keine Secrets (`.env` und Build-Artefakte
       wie `target/`, `node_modules/`, `dist/` sind per `.gitignore`
       ausgeschlossen).
 - [ ] **Nur die Ziele umgesetzt:** Keine der unter „Nicht-Ziele“

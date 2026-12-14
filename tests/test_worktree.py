@@ -66,8 +66,11 @@ def test_git_diff_omits_untracked_binary_files(tmp_path: Path):
     assert ".pyc" not in diff
 
 
-def test_sample_target_has_bytecode_gitignore():
-    text = Path("examples/target/.gitignore").read_text()
+def test_sample_target_has_bytecode_gitignore(tmp_path: Path):
+    from monitor.scaffolding import write_sample_target
+
+    dest = write_sample_target(tmp_path / "t")
+    text = (dest / ".gitignore").read_text()
     assert "__pycache__/" in text
     assert "*.py[cod]" in text
     assert ".pytest_cache/" in text

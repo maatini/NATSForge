@@ -145,7 +145,7 @@ async def test_same_run_spec_through_all_launchers(tmp_path, monkeypatch, mode, 
 
     for env in ("FACTORY_MAX_TURNS", "FACTORY_TIMEOUT_SECONDS", "FACTORY_MAX_REPAIRS"):
         monkeypatch.delenv(env, raising=False)
-    repo = tmp_path / "examples" / "example"
+    repo = tmp_path / "targets" / "example"
     repo.mkdir(parents=True)
     (repo / "utils.py").touch()
     root = tmp_path / "wt"

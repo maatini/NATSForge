@@ -1,0 +1,35 @@
+{% set form = project_form or {} %}
+<details class="new-run" id="new-project" {% if project_error or project_open or (request and request.query_params.get("panel") == "project") %}open{% endif %}>
+  <summary>
+    <strong>New project</strong>
+    <span class="muted">create a target repo under targets/</span>
+  </summary>
+
+  {% if project_error %}
+  <div class="apply-result tone-fail"><strong>{{ project_error }}</strong></div>
+  {% endif %}
+
+  <form class="run-form" method="post" action="/projects" id="project-form">
+    <input type="hidden" name="token" value="{{ command_token }}">
+    <label>
+      <span>Project name</span>
+      <input name="name" id="project-name" type="text"
+             value="{{ form.get('name', '') }}" placeholder="target-pomodoro"
+             pattern="[a-z0-9][a-z0-9_-]*" maxlength="64" required>
+      <span class="hint">Creates targets/&lt;name&gt;. Existing folders are refused, never overwritten.</span>
+    </label>
+    <label>
+      <span>Stack</span>
+      <select name="stack" id="project-stack">
+        {% for key, label in project_stacks %}
+        <option value="{{ key }}" {% if form.get('stack', 'python') == key %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <span class="hint">Adds the matching marker file and test contract. Start it afterwards with New run.</span>
+    </label>
+    <div class="wide run-form-actions">
+      <button class="button primary" type="submit">Create project</button>
+      <span class="hint">Creates files only. No model call and no run starts.</span>
+    </div>
+  </form>
+</details>

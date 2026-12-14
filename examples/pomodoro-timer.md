@@ -3,7 +3,7 @@
 ## Beschreibung
 
 Erstelle eine kleine, nett designte Pomodoro-Timer-Web-App als
-Beispiel-Projekt in `examples/target-pomodoro` (dort liegen nur
+Beispiel-Projekt in `targets/target-pomodoro` (dort liegen nur
 `.gitignore` und `pytest.ini`; es gibt kein `factory.toml`, deshalb gilt
 der Python-pytest-Standard der Fabrik).
 
@@ -109,7 +109,7 @@ kein npm, keine Datenbank, keine Accounts.
 ### Zielstruktur
 
 ```text
-examples/target-pomodoro/
+targets/target-pomodoro/
   pytest.ini            (vorhanden)
   .gitignore            (vorhanden)
   requirements.txt      (fastapi, uvicorn, jinja2; pytest, httpx für Tests)
@@ -155,7 +155,7 @@ die Abhängigkeiten für einen eigenständigen Start.
   Pause nach 4 Runden, Preset-Dauern, Historie) und HTTP-Tests über
   `TestClient` (Seite, Fragment mit Datenattributen, Start/Pause/
   Reset/Skip/Preset) — ohne echte Wartezeiten.
-- `python -m pomodoro` startet die App aus `examples/target-pomodoro`;
+- `python -m pomodoro` startet die App aus `targets/target-pomodoro`;
   bei http://127.0.0.1:8000 ist ein vollständiger Zyklus per Klick
   bedienbar: Start/Pause, Reset, Skip und Presetwechsel greifen, die
   Anzeige aktualisiert sich jede Sekunde.

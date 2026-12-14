@@ -20,12 +20,12 @@ from monitor.runs import (
     RunHandle,
     RunManager,
     RunRequestError,
-    detect_target_stack,
     discover_repos,
     scaffold_target_repo,
     slugify,
     validate_repo_name,
 )
+from monitor.scaffolding import detect_target_stack
 from orchestrator.changeset import ignored_paths
 from orchestrator.target_contract import load_contract
 from orchestrator.worktree import ensure_git_repo
@@ -33,9 +33,9 @@ from orchestrator.worktree import ensure_git_repo
 
 def _factory(tmp_path: Path) -> Path:
     factory = tmp_path / "factory"
-    (factory / "examples" / "target-a").mkdir(parents=True)
-    (factory / "examples" / "target-b").mkdir()
-    (factory / "examples" / "README.md").write_text("not a repo")
+    (factory / "targets" / "target-a").mkdir(parents=True)
+    (factory / "targets" / "target-b").mkdir()
+    (factory / "targets" / "README.md").write_text("not a repo")
     return factory
 
 
@@ -79,7 +79,7 @@ def test_slugify_strips_path_unfriendly_characters():
 def test_scaffold_target_repo_writes_python_pytest_scaffold(tmp_path: Path):
     factory = _factory(tmp_path)
     target = scaffold_target_repo(factory, "target-pomodoro")
-    assert target == factory / "examples" / "target-pomodoro"
+    assert target == factory / "targets" / "target-pomodoro"
     assert (target / "pytest.ini").read_text() == (
         "[pytest]\npythonpath = .\ntestpaths = tests\n"
     )
@@ -88,7 +88,7 @@ def test_scaffold_target_repo_writes_python_pytest_scaffold(tmp_path: Path):
     )
     assert (target / "tests" / "__init__.py").read_text() == ""
     contract = load_contract(target)
-    assert contract == load_contract(factory / "examples/target-a")
+    assert contract == load_contract(factory / "targets/target-a")
     assert contract.builtin_pytest
     assert contract.command[-2:] == ("pytest", "-q")
     assert contract.green_exit_codes == (0,)
@@ -181,7 +181,7 @@ def test_detect_target_stack_from_ticket(ticket: str, expected: str):
 
 def test_scaffold_refuses_marker_contradicting_ticket_stack(tmp_path: Path):
     factory = _factory(tmp_path)
-    existing = factory / "examples" / "target-confused"
+    existing = factory / "targets" / "target-confused"
     existing.mkdir()
     (existing / "go.mod").write_text("module confused\n")
     with pytest.raises(RunRequestError, match="already declares a go stack"):
@@ -191,7 +191,7 @@ def test_scaffold_refuses_marker_contradicting_ticket_stack(tmp_path: Path):
 
 def test_scaffold_target_repo_is_idempotent_and_never_overwrites(tmp_path: Path):
     factory = _factory(tmp_path)
-    existing = factory / "examples" / "target-custom"
+    existing = factory / "targets" / "target-custom"
     (existing / "tests").mkdir(parents=True)
     (existing / "pytest.ini").write_text("[pytest]\ncustom = 1\n")
     (existing / "keep.txt").write_text("mine\n")
@@ -226,62 +226,103 @@ def test_validate_repo_name_accepts_safe_names(good: str):
     assert validate_repo_name(f"  {good}  ") == good
 
 
-async def test_start_creates_new_target_repo_and_runs_there(tmp_path: Path):
+def test_create_project_scaffolds_and_becomes_selectable(tmp_path: Path):
+    manager = _manager(tmp_path)
+    repo = manager.create_project("target-pomodoro", "python")
+    target = tmp_path / "factory" / "targets" / "target-pomodoro"
+    assert repo.name == "target-pomodoro"
+    assert repo.path == target.resolve()
+    assert (target / "pytest.ini").is_file()
+    assert (target / "tests" / "__init__.py").is_file()
+    assert load_contract(target).builtin_pytest
+    assert "target-pomodoro" in [option.name for option in manager.repos()]
+
+
+@pytest.mark.parametrize("stack, marker", [
+    ("go", "go.mod"),
+    ("java", "pom.xml"),
+    ("node", "package.json"),
+    ("rust", "Cargo.toml"),
+])
+def test_create_project_uses_selected_stack(tmp_path: Path, stack: str, marker: str):
+    manager = _manager(tmp_path)
+    repo = manager.create_project(f"target-{stack}", stack)
+    assert (repo.path / marker).is_file()
+    assert (repo.path / "factory.toml").is_file()
+    assert repo.test_hint
+
+
+def test_create_project_refuses_existing_folder_without_touching_it(tmp_path: Path):
+    manager = _manager(tmp_path)
+    existing = tmp_path / "factory" / "targets" / "target-a"
+    (existing / "keep.txt").write_text("mine\n")
+    with pytest.raises(RunRequestError, match="already exists"):
+        manager.create_project("target-a", "python")
+    assert (existing / "keep.txt").read_text() == "mine\n"
+    assert not (existing / "pytest.ini").exists()
+
+
+@pytest.mark.parametrize("bad", ["", "../evil", "Bad Name", ".hidden"])
+def test_create_project_rejects_bad_names(tmp_path: Path, bad: str):
+    manager = _manager(tmp_path)
+    with pytest.raises(RunRequestError, match="New target name"):
+        manager.create_project(bad, "python")
+    assert not (tmp_path / "factory" / "evil").exists()
+
+
+def test_create_project_rejects_unknown_stack(tmp_path: Path):
+    manager = _manager(tmp_path)
+    with pytest.raises(RunRequestError, match="Stack must be one of"):
+        manager.create_project("target-new", "cobol")
+    assert not (tmp_path / "factory" / "targets" / "target-new").exists()
+
+
+async def test_start_requires_existing_repo_and_never_scaffolds(tmp_path: Path):
     manager = _manager(tmp_path, "print('hello from run')")
     events: list = []
     manager.publisher = _collect(events)
+    with pytest.raises(RunRequestError, match="Repository not allowed"):
+        await manager.start(ticket="# Ticket\n", repo="target-missing")
+    assert events == []
+    assert not (tmp_path / "factory" / "targets" / "target-missing").exists()
+
+
+async def test_start_runs_in_project_created_with_new_project(tmp_path: Path):
+    manager = _manager(tmp_path, "print('hello from run')")
+    events: list = []
+    manager.publisher = _collect(events)
+    repo = manager.create_project("target-pomodoro", "python")
     handle = await manager.start(
         ticket="# Pomodoro\nBaue einen Timer\n",
-        repo="",
-        create_repo=True,
-        new_repo_name="target-pomodoro",
+        repo=repo.name,
     )
     assert handle.process is not None
     await asyncio.wait_for(handle.process.wait(), timeout=10)
-    target = tmp_path / "factory" / "examples" / "target-pomodoro"
-    assert (target / "pytest.ini").is_file()
-    assert handle.repo == target.resolve()
-    assert handle.extra.get("repoCreated") is True
-    assert handle.extra.get("repoStack") == "python"
-    assert load_contract(target).builtin_pytest
-    assert "created target repo: examples/target-pomodoro (stack: python)" in (
-        manager.tail(handle.task_id)
-    )
+    assert handle.repo == repo.path
     payload = events[0][2]
     assert payload["repoName"] == "target-pomodoro"
-    assert payload["repoCreated"] is True
-    assert payload["repoStack"] == "python"
+    assert "repoCreated" not in payload
+    assert "repoStack" not in payload
+    assert payload["strategy"] == handle.extra["strategy"] == "auto"
+    assert "--strategy" not in handle.extra["cmd"]
 
 
-async def test_start_create_repo_reuses_existing_folder_without_flag(tmp_path: Path):
-    manager = _manager(tmp_path, "print('hello from run')")
-    events: list = []
-    manager.publisher = _collect(events)
-    existing = tmp_path / "factory" / "examples" / "target-a"
-    (existing / "keep.txt").write_text("mine\n")
-    handle = await manager.start(
-        ticket="# Ticket\n",
-        create_repo=True,
-        new_repo_name="target-a",
-    )
-    assert handle.process is not None
-    await asyncio.wait_for(handle.process.wait(), timeout=10)
-    assert (existing / "keep.txt").read_text() == "mine\n"
-    assert handle.extra.get("repoCreated") is False
-    assert "repoCreated" not in events[0][2]
-
-
-async def test_start_create_repo_rejects_bad_names_before_any_event(tmp_path: Path):
+async def test_stack_mismatch_on_existing_repo_keeps_auto_and_warns(tmp_path: Path):
     manager = _manager(tmp_path)
     events: list = []
     manager.publisher = _collect(events)
-    for bad in ("", "../evil", "Bad Name"):
-        with pytest.raises(RunRequestError, match="New target name"):
-            await manager.start(
-                ticket="# Ticket\n", create_repo=True, new_repo_name=bad
-            )
-    assert events == []
-    assert manager.active_count() == 0
+    handle = await manager.start(
+        ticket="# Pomodoro\nLike the Go engine. HTMX via npm. No rand.\npytest.ini\n",
+        repo="target-a",
+        strategy="auto",
+    )
+    if handle.process is not None:
+        await asyncio.wait_for(handle.process.wait(), timeout=10)
+    payload = events[0][2]
+    assert payload["preflightWarnings"] == handle.extra["preflightWarnings"]
+    assert any("Go" in warning for warning in payload["preflightWarnings"])
+    assert payload["strategy"] == handle.extra["strategy"] == "auto"
+    assert "--strategy" not in handle.extra["cmd"]
 
 
 async def test_start_writes_ticket_and_publishes_request(tmp_path: Path):
@@ -344,7 +385,7 @@ async def test_start_blocked_when_marker_repo_has_no_factory_toml(tmp_path: Path
     manager = _manager(tmp_path)
     events: list = []
     manager.publisher = _collect(events)
-    (tmp_path / "factory" / "examples" / "target-a" / "go.mod").write_text(
+    (tmp_path / "factory" / "targets" / "target-a" / "go.mod").write_text(
         "module example.com/x\n"
     )
     with pytest.raises(RunRequestError, match=r"factory\.toml"):
@@ -488,66 +529,125 @@ def test_form_lists_allowed_repos(tmp_path: Path):
     assert "README.md" not in page
 
 
-def test_form_offers_create_new_target_option(tmp_path: Path):
+def test_new_run_only_offers_existing_projects(tmp_path: Path):
     client, _manager, _events = _client(tmp_path)
     page = client.get("/").text
-    assert 'name="create_repo"' in page
-    assert 'id="run-create-repo"' in page
-    assert "Create new target" in page
-    assert 'name="new_repo"' in page
-    assert 'id="run-new-repo"' in page
+    assert 'name="create_repo"' not in page
+    assert 'id="run-create-repo"' not in page
+    assert "Create new target" not in page
+    assert 'name="new_repo"' not in page
+    assert 'id="run-new-repo"' not in page
+    assert "Only existing projects are listed" in page
     assert 'src="/static/js/new-run.js"' in page
-    assert "updateCreateRepo" in client.get("/static/js/new-run.js").text
+    js = client.get("/static/js/new-run.js").text
+    assert "updateCreateRepo" not in js
+    assert "new_repo" not in js
 
 
-def test_post_create_repo_scaffolds_target_and_redirects(tmp_path: Path):
+def test_page_offers_new_project_form(tmp_path: Path):
+    client, _manager, _events = _client(tmp_path)
+    page = client.get("/").text
+    assert 'id="new-project"' in page
+    assert 'action="/projects"' in page
+    assert 'name="name"' in page
+    assert 'id="project-name"' in page
+    assert 'name="stack"' in page
+    assert 'value="python"' in page
+    assert 'value="go"' in page
+    assert "New project" in page
+    assert "data-new-project" in page
+    assert 'href="/?panel=project#new-project"' in page
+    assert "Creates targets/" in page
+
+
+def test_panel_links_open_forms_without_javascript(tmp_path: Path):
+    client, _manager, _events = _client(tmp_path)
+    project = client.get("/?panel=project").text
+    assert '<details class="new-run" id="new-project" open>' in project
+    assert '<details class="new-run" id="new-run" >' in project
+    run = client.get("/?panel=run").text
+    assert '<details class="new-run" id="new-run" open>' in run
+    assert '<details class="new-run" id="new-project" >' in run
+
+
+def test_post_projects_creates_target_and_redirects_without_starting_run(tmp_path: Path):
     client, manager, events = _client(tmp_path)
     token = client.app.state.command_token
     response = client.post(
-        "/tasks",
-        data={
-            "token": token,
-            "ticket": "# Pomodoro\nBaue einen Timer.\n",
-            "name": "pomodoro.md",
-            "repo": "",
-            "create_repo": "on",
-            "new_repo": "target-pomodoro",
-            "review_mode": "strict",
-            "max_turns": "20",
-            "timeout": "600",
-        },
+        "/projects",
+        data={"token": token, "name": "target-pomodoro", "stack": "python"},
         follow_redirects=False,
     )
     assert response.status_code == 303
-    task_id = response.headers["location"].rsplit("/", 1)[-1]
-    handle = manager.get(task_id)
-    assert handle is not None
-    target = tmp_path / "factory" / "examples" / "target-pomodoro"
-    assert handle.repo == target.resolve()
+    assert response.headers["location"] == "/?created=target-pomodoro"
+    target = tmp_path / "factory" / "targets" / "target-pomodoro"
     assert (target / "pytest.ini").is_file()
     assert (target / "tests" / "__init__.py").is_file()
-    assert events[0][2]["repoName"] == "target-pomodoro"
-    assert events[0][2]["repoCreated"] is True
+    assert manager.active_count() == 0
+    assert events == []
+
+    page = client.get(response.headers["location"]).text
+    assert "Created project targets/target-pomodoro" in page
+    assert '<div class="apply-result tone-ok" role="status">' in page
+    assert '<details class="new-run" id="new-run" open>' in page
+    assert '<option value="target-pomodoro" data-hint="pytest" selected>' in page
 
 
-def test_post_create_repo_bad_name_shows_error_and_preserves_form(tmp_path: Path):
+def test_post_projects_creates_selected_stack(tmp_path: Path):
+    client, _manager, _events = _client(tmp_path)
+    token = client.app.state.command_token
+    response = client.post(
+        "/projects",
+        data={"token": token, "name": "target-go", "stack": "go"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    target = tmp_path / "factory" / "targets" / "target-go"
+    assert (target / "go.mod").is_file()
+    assert (target / "factory.toml").is_file()
+
+
+def test_post_projects_existing_folder_shows_error_and_keeps_files(tmp_path: Path):
+    client, _manager, events = _client(tmp_path)
+    token = client.app.state.command_token
+    existing = tmp_path / "factory" / "targets" / "target-a"
+    (existing / "keep.txt").write_text("mine\n")
+    response = client.post(
+        "/projects",
+        data={"token": token, "name": "target-a", "stack": "python"},
+    )
+    assert response.status_code == 400
+    assert "already exists" in response.text
+    assert 'value="target-a"' in response.text
+    assert (existing / "keep.txt").read_text() == "mine\n"
+    assert events == []
+
+
+def test_post_projects_bad_name_shows_error_and_preserves_form(tmp_path: Path):
     client, _manager, events = _client(tmp_path)
     token = client.app.state.command_token
     response = client.post(
-        "/tasks",
-        data={
-            "token": token,
-            "ticket": "# Ticket\n",
-            "create_repo": "on",
-            "new_repo": "../evil",
-        },
+        "/projects",
+        data={"token": token, "name": "../evil", "stack": "go"},
     )
     assert response.status_code == 400
     assert "New target name" in response.text
-    assert 'value="../evil"' in response.text or "../evil" in response.text
-    assert "checked" in response.text
+    assert "../evil" in response.text
+    assert '<option value="go" selected>' in response.text
     assert events == []
     assert not (tmp_path / "factory" / "evil").exists()
+
+
+def test_post_projects_requires_command_token(tmp_path: Path):
+    client, _manager, events = _client(tmp_path)
+    response = client.post(
+        "/projects",
+        data={"name": "target-new", "stack": "python"},
+    )
+    assert response.status_code == 400
+    assert "invalid command token" in response.text
+    assert not (tmp_path / "factory" / "targets" / "target-new").exists()
+    assert events == []
 
 
 # -- run control: cancel, pause, resume, repair, register ---------------
@@ -567,7 +667,7 @@ def _sleeping_handle(
         task_id=task_id,
         ticket_path=ticket,
         ticket_name=ticket.name,
-        repo=tmp_path / "factory" / "examples" / "target-a",
+        repo=tmp_path / "factory" / "targets" / "target-a",
         log_path=tmp_path / "wt" / "_runs" / f"{task_id}.log",
         started_at=time.time(),
         pid=pid,

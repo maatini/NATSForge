@@ -7,6 +7,7 @@ slowly; policy matrices stay canonical in test_harness.py.
 from __future__ import annotations
 
 import logging
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -32,6 +33,14 @@ from orchestrator.pipeline import (
 from orchestrator.worker import CommandError, command_argv, parse_command
 
 FACTORY_ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(autouse=True)
+def _temp_factory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = tmp_path / "factory"
+    (root / "targets" / "target").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(sys.modules[__name__], "FACTORY_ROOT", root)
+    return root
 
 
 def _event(type_: str, payload=None, agent="verifier") -> dict:
@@ -84,7 +93,7 @@ def _command_event(tmp_path: Path, overrides: dict | None = None, ticket_text="#
     ticket = tickets / "ticket.md"
     ticket.write_text(ticket_text)
     payload = {
-        "repo": str(FACTORY_ROOT / "examples" / "target"),
+        "repo": str(FACTORY_ROOT / "targets" / "target"),
         "repoName": "target",
         "ticketPath": str(ticket),
         "reviewMode": "strict",

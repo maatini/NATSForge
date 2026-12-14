@@ -45,7 +45,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--repo",
-        default=str(FACTORY_ROOT / "examples" / "target"),
+        default=str(FACTORY_ROOT / "targets" / "target"),
         help="Git repo (or directory) the builder worktree is created from",
     )
     parser.add_argument("--nats-url", default=os.environ.get("NATS_URL", "nats://127.0.0.1:4222"))
@@ -302,10 +302,23 @@ def _install_termination_handler() -> None:
     signal.signal(signal.SIGTERM, _terminate)
 
 
+def _require_repo(repo: str) -> None:
+    """Fail closed before any worktree or NATS connection when repo is missing."""
+    path = Path(repo)
+    if not path.is_dir():
+        print(
+            f"repository does not exist: {path}. "
+            "Create it with New project or: mise run seed",
+            file=sys.stderr,
+        )
+        raise SystemExit(2)
+
+
 def main() -> None:
     load_dotenv()
     configure_logging()
     args = parse_args()
+    _require_repo(args.repo)
     _install_termination_handler()
     try:
         code = asyncio.run(_amain(args))

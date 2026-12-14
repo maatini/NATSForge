@@ -615,8 +615,6 @@ def run_form(deps: AppDeps, form) -> dict:
         "timeout": str(form.get("timeout") or ""),
         "research_mode": str(form.get("research_mode") or "auto"),
         "researcher": str(form.get("researcher") or "") in {"on", "true", "1"},
-        "create_repo": str(form.get("create_repo") or "") in {"on", "true", "1"},
-        "new_repo": str(form.get("new_repo") or ""),
     }
 
 

@@ -71,9 +71,10 @@ mise run bench:stream # optional, separate load matrix (up to 1M messages)
   and 180 per function, including subdirectories. Prefer
   extracting pure helpers (as in `monitor/status.py`, `monitor/flow.py`)
   over growing them further.
-- Do not commit `examples/target` leftovers, `.factory-worktrees/`,
-  `.nats-store/`, or a stray `uv.lock` (requirements.txt is canonical;
-  `uv.lock` is gitignored on purpose).
+- Do not commit `targets/` working copies (gitignored; only `.gitkeep`
+  and `README.md` are tracked), `.factory-worktrees/`, `.nats-store/`, or a
+  stray `uv.lock` (requirements.txt is canonical; `uv.lock` is gitignored
+  on purpose). `examples/` holds ticket markdown only.
 
 ## Before committing
 

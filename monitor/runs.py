@@ -34,7 +34,7 @@ from monitor.run_launcher import spawn_orchestrator
 from monitor.run_restore import restore_handle, state_payload
 from monitor.run_types import RunHandle, RunRequestError
 from monitor.scaffolding import (
-    detect_target_stack,
+    TARGET_STACKS,
     scaffold_target_repo,
     validate_repo_name,
 )
@@ -43,7 +43,7 @@ from orchestrator.policy import bounded_int, is_valid_task_id
 from orchestrator.run_register import read_register, write_register
 from orchestrator.run_spec import RunSpec
 from orchestrator.strategies import HINT_IDS, RESEARCH_MODES
-from orchestrator.target_contract import preflight
+from orchestrator.target_contract import triage
 from orchestrator.worktree import remove_task_metadata, remove_worktree, worktree_path
 
 logger = logging.getLogger(__name__)
@@ -245,25 +245,29 @@ class RunManager:
                 return option
         raise RunRequestError(f"Repository not allowed: {value}")
 
-    def _find_or_create_repo(
-        self, repo: str, *, create: bool, new_name: str, ticket_text: str = ""
-    ) -> tuple[RepoOption, bool, str]:
-        """Resolve the run target, scaffolding ``examples/<new_name>`` on request.
+    def create_project(self, name: str, stack: str = "python") -> RepoOption:
+        """Create a fresh ``targets/<name>`` target with the stack scaffold.
 
-        Returns ``(option, created, stack)``. Creating is a request for a
-        fresh directory under ``examples/``; an existing directory under
-        that name is completed with any missing scaffold files
-        (idempotent), never overwritten. The stack comes from
-        ``detect_target_stack(ticket_text)`` and is empty when an
-        existing repo was picked instead.
+        New project is deliberately separate from New run: an existing
+        folder is refused (never silently extended), so every run picks
+        a project that already exists. The scaffold is additive for
+        callers of ``scaffold_target_repo``; the UI's New project path
+        requires a new directory.
         """
-        if create:
-            name = validate_repo_name(new_name)
-            stack = detect_target_stack(ticket_text)
-            created = not (self.factory_root / "examples" / name).is_dir()
-            path = scaffold_target_repo(self.factory_root, name, stack)
-            return RepoOption(name, path, repo_test_hint(path)), created, stack
-        return self._find_repo(str(repo or "")), False, ""
+        validated = validate_repo_name(name)
+        chosen = str(stack or "python").strip()
+        if chosen not in TARGET_STACKS:
+            raise RunRequestError(
+                "Stack must be one of " + ", ".join(TARGET_STACKS) + "."
+            )
+        target = self.factory_root / "targets" / validated
+        if target.exists():
+            raise RunRequestError(
+                f"Project {validated} already exists. "
+                "Choose another name or use New run."
+            )
+        path = scaffold_target_repo(self.factory_root, validated, chosen)
+        return RepoOption(validated, path, repo_test_hint(path))
 
     # -- control --------------------------------------------------------
 
@@ -517,8 +521,6 @@ class RunManager:
         timeout: object = None,
         repair_reason: str = "",
         repair_of: str | None = None,
-        create_repo: bool = False,
-        new_repo_name: str = "",
     ) -> RunHandle:
         text = str(ticket or "")
         if not text.strip():
@@ -527,15 +529,11 @@ class RunManager:
             raise RunRequestError(
                 f"The ticket is too large ({len(text):,} chars, limit {TICKET_CAP:,})."
             )
-        target, repo_created, repo_stack = self._find_or_create_repo(
-            str(repo or ""),
-            create=bool(create_repo),
-            new_name=str(new_repo_name or ""),
-            ticket_text=text,
-        )
-        pf_errors, pf_warnings = preflight(target.path, text)
-        if pf_errors:
-            raise RunRequestError("Preflight failed: " + "; ".join(pf_errors))
+        target = self._find_repo(str(repo or ""))
+        decision = triage(target.path, text)
+        if decision.outcome == "reject":
+            raise RunRequestError("Preflight failed: " + decision.reason)
+        pf_warnings = decision.warnings
         review = str(review_mode or "strict")
         if review not in REVIEW_MODES:
             raise RunRequestError("Review mode must be strict or demo.")
@@ -622,10 +620,6 @@ class RunManager:
         if repair_of:
             requested["repairOf"] = str(repair_of)
             requested["repairReason"] = seed_reason
-        if repo_created:
-            requested["repoCreated"] = True
-        if repo_stack:
-            requested["repoStack"] = repo_stack
         if pf_warnings:
             requested["preflightWarnings"] = list(pf_warnings)
 
@@ -644,8 +638,6 @@ class RunManager:
                 "researcher": bool(researcher),
                 "maxTurns": turns,
                 "timeout": seconds,
-                "repoCreated": bool(repo_created),
-                "repoStack": repo_stack,
                 "preflightWarnings": list(pf_warnings),
             },
             repair_of=str(repair_of) if repair_of else None,

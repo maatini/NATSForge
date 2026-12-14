@@ -1,5 +1,5 @@
 {% set form = run_form or {} %}
-<details class="new-run" id="new-run" {% if run_error %}open{% endif %}>
+<details class="new-run" id="new-run" {% if run_error or run_open or (request and request.query_params.get("panel") == "run") or (request and request.query_params.get("created")) %}open{% endif %}>
   <summary>
     <strong>Configure run</strong>
     <span class="muted">ticket → isolated worktree → gate → review</span>
@@ -37,23 +37,13 @@
     </label>
     <label>
       <span>Repository</span>
-      <select name="repo" id="run-repo">
+      <select name="repo" id="run-repo" required>
         {% for repo in repos %}
         <option value="{{ repo.name }}" data-hint="{{ repo.test_hint or '' }}" {% if form.get('repo', '') == repo.name %}selected{% endif %}>{{ repo.name }} — {{ repo.path }}</option>
         {% endfor %}
       </select>
       <span class="hint" id="repo-hint"></span>
-    </label>
-    <label class="check">
-      <input type="checkbox" name="create_repo" id="run-create-repo" value="on" {% if form.get('create_repo') %}checked{% endif %}>
-      <span>Create new target</span>
-    </label>
-    <label id="run-new-repo-wrap" hidden>
-      <span>New target name (examples/…)</span>
-      <input name="new_repo" id="run-new-repo" type="text"
-             value="{{ form.get('new_repo', '') }}" placeholder="target-pomodoro"
-             pattern="[a-z0-9][a-z0-9_-]*" maxlength="64">
-      <span class="hint">Creates examples/&lt;name&gt; as a complete target project: the stack is detected from the ticket (Python by default) and gets its scaffold. Python uses the built-in pytest contract; other stacks get a matching factory.toml. An existing folder keeps its files; only missing scaffold files are added.</span>
+      <span class="hint">Only existing projects are listed. Use New project to create one.</span>
     </label>
     <label>
       <span>Review mode</span>

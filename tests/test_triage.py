@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import shutil
 import sys
 from pathlib import Path
 
@@ -24,7 +23,6 @@ FAKE_REVIEWER = ROOT / "tests" / "fakes" / "fake_reviewer.py"
 FAKE_RESEARCHER = ROOT / "tests" / "fakes" / "fake_researcher.py"
 FAKE_TRIAGE = ROOT / "tests" / "fakes" / "fake_triage.py"
 SAMPLE_TICKET = ROOT / "examples" / "sample_ticket.md"
-SAMPLE_TARGET = ROOT / "examples" / "target"
 
 # run_pipeline (orchestrator.main) still lacks triage_agent/research_mode
 # passthrough; the Pipeline class accepts both. Tests that need them use
@@ -72,15 +70,9 @@ async def _run(nats_url: str, tmp_path: Path, task_id: str, **kwargs):
 
 
 def _copy_target(tmp_path: Path) -> Path:
-    dest = tmp_path / "target"
-    shutil.copytree(
-        SAMPLE_TARGET,
-        dest,
-        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
-    )
-    (dest / "utils.py").write_text(
-        '"""Sample target module. The sample ticket asks the builder to add add(a, b)."""\n'
-    )
+    from monitor.scaffolding import write_sample_target
+
+    dest = write_sample_target(tmp_path / "target")
     leftover = dest / "tests" / "test_utils.py"
     if leftover.is_file():
         leftover.unlink()

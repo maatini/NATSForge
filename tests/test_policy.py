@@ -93,12 +93,13 @@ def test_resolve_inside_rejects_dot_dot(tmp_path: Path):
     assert resolve_inside(root / ".." / "escape.md", root) is False
 
 
-def test_allowed_repo_roots_lists_examples_and_extra(tmp_path: Path):
+def test_allowed_repo_roots_lists_targets_and_extra(tmp_path: Path):
     factory = tmp_path / "factory"
-    (factory / "examples" / "target-b").mkdir(parents=True)
-    (factory / "examples" / "target-a").mkdir()
-    (factory / "examples" / ".hidden").mkdir()
-    (factory / "examples" / "README.md").write_text("not a repo", encoding="utf-8")
+    (factory / "targets" / "target-b").mkdir(parents=True)
+    (factory / "targets" / "target-a").mkdir()
+    (factory / "targets" / ".hidden").mkdir()
+    (factory / "targets" / "README.md").write_text("not a repo", encoding="utf-8")
+    (factory / "examples" / "old").mkdir(parents=True)
     extra = tmp_path / "extra"
     extra.mkdir()
     missing = tmp_path / "missing"
@@ -106,10 +107,11 @@ def test_allowed_repo_roots_lists_examples_and_extra(tmp_path: Path):
     roots = allowed_repo_roots(factory, os.pathsep.join([str(extra), str(missing)]))
 
     assert roots == [
-        (factory / "examples" / "target-a").resolve(),
-        (factory / "examples" / "target-b").resolve(),
+        (factory / "targets" / "target-a").resolve(),
+        (factory / "targets" / "target-b").resolve(),
         extra.resolve(),
     ]
+    assert (factory / "examples" / "old").resolve() not in roots
 
 
 def test_allowed_repo_roots_without_examples_or_extra(tmp_path: Path):

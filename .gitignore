@@ -20,3 +20,6 @@ ember-analyse.md
 ember-verifikation-und-plan.md
 .superpowers/
 uv.lock
+/targets/*
+!/targets/.gitkeep
+!/targets/README.md

@@ -546,6 +546,35 @@ def test_ambiguous_ticket_replay_shows_restart_in_list_and_detail(tmp_path):
                 assert parser.depth == 0 and [root["id"] for root in parser.roots] == [target]
 
 
+def test_stack_mismatch_guidance_names_implement_override(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from monitor.app import create_app
+    from monitor.index import EventIndex
+    from orchestrator.outcome import triage_guidance
+
+    guidance = triage_guidance("needs_human", "stack_mismatch_hint")
+    assert "strategy implement" in guidance
+    assert "factory.toml" in guidance
+    events = [
+        _created("implement"),
+        _event(AGENT_ORCHESTRATOR, "factory.triage.decided", {
+            "outcome": "needs_human", "reasonCode": "stack_mismatch_hint",
+        }),
+        _event(AGENT_ORCHESTRATOR, "factory.task.completed", {
+            "gate": "rejected", "review": "missing", "awaitingHuman": True,
+            "triageOutcome": "needs_human", "reasonCode": "stack_mismatch_hint",
+        }),
+    ]
+    index = EventIndex()
+    for event in events:
+        index.ingest(event)
+    with TestClient(create_app(index=index, worktree_root=tmp_path)) as client:
+        html = client.get(f"/tasks/{TID}").text
+        assert guidance in html
+        assert "Decide now" not in html
+
+
 # -- dashboard ----------------------------------------------------------------
 
 
@@ -572,7 +601,7 @@ async def test_start_rejects_unknown_strategy(tmp_path):
     from monitor.runs import RunManager, RunRequestError
 
     factory = tmp_path / "factory"
-    (factory / "examples" / "target-a").mkdir(parents=True)
+    (factory / "targets" / "target-a").mkdir(parents=True)
     manager = RunManager(
         factory_root=factory,
         worktree_root=tmp_path / "wt",
@@ -594,7 +623,7 @@ async def test_start_writes_strategy_into_request_and_cmd(tmp_path):
     from monitor.runs import RunManager
 
     factory = tmp_path / "factory"
-    (factory / "examples" / "target-a").mkdir(parents=True)
+    (factory / "targets" / "target-a").mkdir(parents=True)
     manager = RunManager(
         factory_root=factory,
         worktree_root=tmp_path / "wt",
@@ -625,7 +654,7 @@ async def test_start_auto_keeps_strategy_visible_without_cli_flag(tmp_path):
     from monitor.runs import RunManager
 
     factory = tmp_path / "factory"
-    (factory / "examples" / "target-a").mkdir(parents=True)
+    (factory / "targets" / "target-a").mkdir(parents=True)
     manager = RunManager(
         factory_root=factory,
         worktree_root=tmp_path / "wt",
@@ -648,7 +677,7 @@ async def test_queue_start_forwards_strategy_without_cli_flag(tmp_path):
     from monitor.runs import RunManager
 
     factory = tmp_path / "factory"
-    (factory / "examples" / "target-a").mkdir(parents=True)
+    (factory / "targets" / "target-a").mkdir(parents=True)
     manager = RunManager(
         factory_root=factory,
         worktree_root=tmp_path / "wt",

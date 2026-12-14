@@ -130,6 +130,12 @@ def main() -> int:
     else:
         _line("nats :4222", "closed", "mise run nats")
 
+    if (root / "targets" / "target").is_dir():
+        _line("targets", "target present", "targets/target")
+    else:
+        _line("targets", "missing", "mise run seed")
+        notes.append("create the sample target with: mise run seed (or New project in the monitor)")
+
     for note in notes:
         print(f"note: {note}")
     for problem in problems:

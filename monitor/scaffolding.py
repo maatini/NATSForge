@@ -12,10 +12,17 @@ _REPO_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 PYTEST_INI_TEXT = "[pytest]\npythonpath = .\ntestpaths = tests\n"
 GITIGNORE_TEXT = "__pycache__/\n*.py[cod]\n.pytest_cache/\n.venv/\n"
 
-# Stacks a "Create new target" scaffold can lay down. The stack is
-# detected from the ticket text (see detect_target_stack); Python is the
-# fallback so a ticket naming no stack keeps today's behaviour.
+# Stacks the monitor's "New project" scaffold can lay down. Python is
+# the default so a project with no explicit choice still has the built-in
+# pytest contract.
 TARGET_STACKS = ("python", "go", "java", "node", "rust")
+STACK_LABELS = {
+    "python": "Python (pytest)",
+    "go": "Go (go test)",
+    "java": "Java (Maven)",
+    "node": "Node.js (npm)",
+    "rust": "Rust (cargo)",
+}
 
 _STACK_PATTERNS: dict[str, re.Pattern[str]] = {
     "go": re.compile(
@@ -114,7 +121,7 @@ def factory_toml_text(stack: str, name: str = "") -> str:
         roots = 'write_roots = ["tests"]'
         ignored_allow = 'ignored_allow = ["target/"]\n'
     return (
-        '# Written by "Create new target" in the monitor; edit freely.\n'
+        '# Written by "New project" in the monitor; edit freely.\n'
         f"# Stack: {stack}\n"
         "[gate]\n"
         f"{command}\n"
@@ -183,10 +190,10 @@ def _scaffold_files(stack: str, name: str) -> list[tuple[str, str]]:
 
 
 def validate_repo_name(value: str) -> str:
-    """One directory segment under ``examples/``; nothing path-shaped.
+    """One directory segment under ``targets/``; nothing path-shaped.
 
     Rejects path separators, ``..``, hidden names, and empty input so the
-    scaffold can never escape the examples root.
+    scaffold can never escape the targets root.
     """
     name = str(value or "").strip()
     if not name or name in {".", ".."} or "/" in name or "\\" in name:
@@ -204,7 +211,7 @@ def validate_repo_name(value: str) -> str:
 
 
 def scaffold_target_repo(factory_root: Path, name: str, stack: str = "python") -> Path:
-    """Create ``examples/<name>`` as a complete target project.
+    """Create ``targets/<name>`` as a complete target project.
 
     Writes the stack scaffold (explicit contract for non-Python stacks,
     the stack's marker file, ``.gitignore``, test-folder skeleton).
@@ -217,14 +224,14 @@ def scaffold_target_repo(factory_root: Path, name: str, stack: str = "python") -
     validated = validate_repo_name(name)
     if stack not in TARGET_STACKS:
         raise RunRequestError(f"Unknown target stack: {stack}.")
-    examples_dir = Path(factory_root).resolve() / "examples"
-    target = examples_dir / validated
+    targets_dir = Path(factory_root).resolve() / "targets"
+    target = targets_dir / validated
     try:
         resolved = target.resolve()
-        resolved.relative_to(examples_dir.resolve())
+        resolved.relative_to(targets_dir.resolve())
     except (OSError, ValueError) as exc:
         raise RunRequestError(
-            "New target name must stay inside the examples folder."
+            "New target name must stay inside the targets folder."
         ) from exc
     if target.exists() and not target.is_dir():
         raise RunRequestError(f"Cannot create target {validated}: path is a file.")
@@ -249,3 +256,34 @@ def scaffold_target_repo(factory_root: Path, name: str, stack: str = "python") -
                 f"Could not create target {validated}: {exc}"
             ) from exc
     return target
+
+
+SAMPLE_TARGET_GITIGNORE = "__pycache__/\n*.py[cod]\n.pytest_cache/\n"
+SAMPLE_TARGET_UTILS = (
+    '"""Sample target module. The sample ticket asks the builder to add add(a, b)."""\n'
+)
+SAMPLE_TARGET_TESTS_INIT = "# Sample target tests. The builder adds test_utils.py.\n"
+
+
+def write_sample_target(dest: Path) -> Path:
+    """Write the unsolved Python starter into ``dest`` (missing files only)."""
+    dest = Path(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    files = (
+        (".gitignore", SAMPLE_TARGET_GITIGNORE),
+        ("pytest.ini", PYTEST_INI_TEXT),
+        ("tests/__init__.py", SAMPLE_TARGET_TESTS_INIT),
+        ("utils.py", SAMPLE_TARGET_UTILS),
+    )
+    for rel, text in files:
+        path = dest / rel
+        if path.exists():
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    return dest
+
+
+def seed_sample_target(factory_root: Path) -> Path:
+    """Create ``targets/target`` under the factory root if files are missing."""
+    return write_sample_target(Path(factory_root) / "targets" / "target")

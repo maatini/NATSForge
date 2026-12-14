@@ -19,9 +19,14 @@ def triage_guidance(outcome: str, reason_code: str) -> str:
     """A stopped triage has no review, seal or decision to approve."""
     if outcome != "needs_human":
         return ""
+    if reason_code == "stack_mismatch_hint":
+        return (
+            "The ticket mentions another stack. If Python and pytest are correct, "
+            "select strategy implement for an implementation task. Otherwise, "
+            "declare the test command in factory.toml. Restart with a new task ID."
+        )
     action = {
         "empty_repo": "Check the target repository and test contract",
-        "stack_mismatch_hint": "Check the target stack and test contract",
         "scope_too_large": "Split the ticket into smaller tasks",
         "no_testable_acceptance": "Add testable acceptance criteria",
         "requires_external_state": "Specify the required external inputs",

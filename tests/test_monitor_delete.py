@@ -19,7 +19,7 @@ from monitor.runs import RunHandle, RunManager, RunRequestError
 
 def _factory(tmp_path: Path) -> Path:
     factory = tmp_path / "factory"
-    (factory / "examples" / "target-a").mkdir(parents=True)
+    (factory / "targets" / "target-a").mkdir(parents=True)
     return factory
 
 
@@ -50,7 +50,7 @@ def _exited_handle(manager: RunManager, task_id: str, tmp_path: Path) -> RunHand
         task_id=task_id,
         ticket_path=ticket,
         ticket_name=ticket.name,
-        repo=tmp_path / "factory" / "examples" / "target-a",
+        repo=tmp_path / "factory" / "targets" / "target-a",
         log_path=log_path,
         started_at=time.time(),
         pid=2**31 - 1,

@@ -41,10 +41,10 @@ mise run nats</pre>
 </article>
 <article class="wide note">
 <h2>03   Ohne Modell testen · echtes JetStream, simulierte Rollen</h2>
-<p>POSIX-Shell mit aktivem mise im Projektstamm. Sonst <code>mise exec --</code> vor den Python-Aufruf setzen. Das Beispiel braucht den unveränderten Ausgangsstand von <code>examples/target</code>.</p>
+<p>POSIX-Shell mit aktivem mise im Projektstamm. Sonst <code>mise exec --</code> vor den Python-Aufruf setzen. Das Beispiel braucht den unveränderten Ausgangsstand von <code>targets/target</code>; <code>mise run seed</code> legt ihn an (nie überschreibend).</p>
 <pre>python -m orchestrator.main \
   --ticket examples/sample_ticket.md \
-  --repo examples/target \
+  --repo targets/target \
   --triage tests/fakes/fake_triage.py \
   --planner tests/fakes/fake_planner.py \
   --tester tests/fakes/fake_tester.py \

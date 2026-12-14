@@ -58,6 +58,7 @@ main {padding: 30px var(--pad) 80px; width: 100%; max-width: 1660px; margin-inli
 .button.primary {background: var(--accent); color: white; border-color: var(--accent); box-shadow: 0 1px 3px #16265725}
 .button.primary:hover {background: #3146b7; border-color: #3146b7}
 .page-title .button {display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; padding: 10px 15px}
+.page-actions {display: flex; gap: 10px; align-items: center; flex-wrap: wrap}
 .button.danger {border-color: var(--line); background: transparent}
 .copy {font-size: 11px; padding: 2px 6px}
 .panel,.new-run[open],.inbox,.metric {border: 1px solid var(--line); background: var(--panel); border-radius: var(--radius); box-shadow: 0 2px 4px #0f193105}

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -31,6 +32,14 @@ from orchestrator.worker import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _temp_factory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = tmp_path / "factory"
+    (root / "targets" / "target").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(sys.modules[__name__], "FACTORY_ROOT", root)
+    return root
+
+
 def _worktree(tmp_path: Path) -> Path:
     worktree = tmp_path / "wt"
     (worktree / "_tickets").mkdir(parents=True)
@@ -52,7 +61,7 @@ def _command_event(
 ) -> dict:
     payload = {
         "command": "run.started",
-        "repo": str(repo or FACTORY_ROOT / "examples" / "target"),
+        "repo": str(repo or FACTORY_ROOT / "targets" / "target"),
         "repoName": "target",
         "ticketPath": str(ticket),
         "researcher": True,
@@ -76,7 +85,7 @@ def test_parse_command_accepts_ui_payload(tmp_path: Path):
     )
     assert spec.task_id == "task-1"
     assert spec.ticket == ticket.resolve()
-    assert spec.repo == (FACTORY_ROOT / "examples" / "target").resolve()
+    assert spec.repo == (FACTORY_ROOT / "targets" / "target").resolve()
     assert spec.researcher is True
     assert spec.review_mode == "demo"
     assert spec.max_turns == 7

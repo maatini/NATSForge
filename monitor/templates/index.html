@@ -3,8 +3,15 @@
 {% block content %}
 <div class="page-title">
   <div><p class="eyebrow">Software factory</p><h1>Run overview</h1></div>
-  <a class="button primary" href="#new-run" data-new-run>{{ icon('plus') }} New run</a>
+  <div class="page-actions">
+    <a class="button primary" href="/?panel=run#new-run" data-new-run onclick="var d=document.getElementById('new-run');if(d){d.open=true;var t=document.getElementById('ticket');if(t)t.focus();return false;}">{{ icon('plus') }} New run</a>
+    <a class="button" href="/?panel=project#new-project" data-new-project onclick="var d=document.getElementById('new-project');if(d){d.open=true;var n=document.getElementById('project-name');if(n)n.focus();return false;}">{{ icon('plus') }} New project</a>
+  </div>
 </div>
+{% if project_notice %}
+<div class="apply-result tone-ok" role="status">{{ project_notice }}</div>
+{% endif %}
+{% include "partials/new_project.html" %}
 {% include "partials/new_run.html" %}
 
 <form id="task-filters" class="task-filters"

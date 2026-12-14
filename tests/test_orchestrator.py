@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 import sys
 from pathlib import Path
 
@@ -24,20 +23,12 @@ FAKE_REVIEWER = ROOT / "tests" / "fakes" / "fake_reviewer.py"
 FAKE_RESEARCHER = ROOT / "tests" / "fakes" / "fake_researcher.py"
 FAKE_TRIAGE = ROOT / "tests" / "fakes" / "fake_triage.py"
 SAMPLE_TICKET = ROOT / "examples" / "sample_ticket.md"
-SAMPLE_TARGET = ROOT / "examples" / "target"
 
 
 def _copy_target(tmp_path: Path) -> Path:
-    dest = tmp_path / "target"
-    shutil.copytree(
-        SAMPLE_TARGET,
-        dest,
-        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
-    )
-    # Local demo leftovers in examples/target must not make Tester-RED pass.
-    (dest / "utils.py").write_text(
-        '"""Sample target module. The sample ticket asks the builder to add add(a, b)."""\n'
-    )
+    from monitor.scaffolding import write_sample_target
+
+    dest = write_sample_target(tmp_path / "target")
     leftover = dest / "tests" / "test_utils.py"
     if leftover.is_file():
         leftover.unlink()
@@ -730,6 +721,33 @@ async def test_pipeline_publishes_hashed_output_artifacts(nats_url: str, tmp_pat
     assert gate["payload"]["exitCode"] is not None
 
 
+def test_parse_args_defaults_to_targets_target():
+    from orchestrator.main import parse_args
+
+    args = parse_args(["--ticket", "t.md"])
+    assert Path(args.repo) == ROOT / "targets" / "target"
+
+
+def test_main_exits_when_repo_missing(tmp_path: Path, monkeypatch, capsys):
+    from orchestrator.main import main
+
+    missing = tmp_path / "missing"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["orchestrator.main", "--ticket", str(SAMPLE_TICKET), "--repo", str(missing)],
+    )
+    monkeypatch.setattr("orchestrator.main._install_termination_handler", lambda: None)
+    with pytest.raises(SystemExit) as result:
+        main()
+    assert result.value.code == 2
+    error = capsys.readouterr().err
+    assert f"repository does not exist: {missing}." in error
+    assert "New project" in error
+    assert "mise run seed" in error
+    assert not missing.exists()
+
+
 def test_parse_args_reads_manual_repair_flags():
     from orchestrator.main import parse_args
 
@@ -798,7 +816,7 @@ def test_readme_fake_run(nats_url, tmp_path, monkeypatch, capsys):
     args = parse_args(command[3:])
     for role in ('triage', 'planner', 'tester', 'builder', 'verifier', 'reviewer'):
         assert getattr(args, role) == f'tests/fakes/fake_{role}.py'
-    assert args.repo == 'examples/target' and args.ticket == 'examples/sample_ticket.md'
+    assert args.repo == 'targets/target' and args.ticket == 'examples/sample_ticket.md'
     command[command.index('--repo') + 1] = str(_copy_target(tmp_path))
     command.extend(['--worktree-root', str(tmp_path / 'wt'), '--nats-url', nats_url])
     monkeypatch.setattr(sys, 'argv', command[2:])

@@ -487,7 +487,7 @@ def test_command_requested_renders_ui_run():
             AGENT_ORCHESTRATOR,
             "factory.command.requested",
             {
-                "repo": "/work/examples/target",
+                "repo": "/work/targets/target",
                 "reviewMode": "strict",
                 "maxTurns": 20,
                 "timeout": 600,
@@ -524,7 +524,7 @@ def test_command_requested_renders_repair():
             "factory.command.requested",
             {
                 "command": "run.repair",
-                "repo": "/work/examples/target",
+                "repo": "/work/targets/target",
                 "reviewMode": "strict",
                 "repairOf": "task-b",
                 "repairReason": "gate rejected: missing add()",

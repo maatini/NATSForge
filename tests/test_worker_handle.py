@@ -13,12 +13,22 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 import orchestrator.worker as worker_mod
 from events.schema import SUBJECTS, event_json, make_event
 from orchestrator.run_register import read_register, update_register
 from orchestrator.worker import Worker
 
 FACTORY_ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(autouse=True)
+def _temp_factory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = tmp_path / "factory"
+    (root / "targets" / "target").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(sys.modules[__name__], "FACTORY_ROOT", root)
+    return root
 
 
 class FakeMessage:
@@ -66,7 +76,7 @@ def _message(tmp_path: Path, task_id: str = "task-1", **payload_overrides) -> Fa
     ticket = tickets / "ticket.md"
     ticket.write_text("# Ticket\n")
     payload = {
-        "repo": str(FACTORY_ROOT / "examples" / "target"),
+        "repo": str(FACTORY_ROOT / "targets" / "target"),
         "repoName": "target",
         "ticketPath": str(ticket),
         "reviewMode": "strict",

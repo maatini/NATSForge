@@ -13,10 +13,11 @@ NATS mit JetStream muss erreichbar sein. Im Projektstamm **eine** Betriebsart w�
 
 Öffne [127.0.0.1:8765](http://127.0.0.1:8765/). Mit `MONITOR_PORT` lässt sich der Port ändern. Keine Anmeldung: nur auf einem vertrauenswürdigen Einzelplatz verwenden. Die Seite **New run** ist kein Offline-Simulator. Für einen Versuch ohne API-Key zuerst den [Fake-Lauf](../README.md#3-testlauf-ohne-ki) im Terminal starten.
 
-1. Unter **New run → Configure run** Markdown eingeben, Datei laden oder Beispielticket auswählen.
-2. **Repository** und Testhinweis prüfen. **Create new target** schreibt ein Gerüst unter `examples/`; [Testvertrag prüfen](TARGET-CONTRACT.md).
-3. **strict** wählen. Trotz der Beschriftung „simulated review only“ kann **demo** auch den Reviewer live aufrufen. [Details zum Review](#review-mit-abnahmevertrag). Unter **Advanced options** bei Bedarf Strategie, Research, Turns und Timeout anpassen.
-4. Lauf starten und Task-ID notieren. Bei Queue-Betrieb müssen Worker und Monitor dieselben Verzeichnisse, erlaubten Repos und `NATS_URL` verwenden.
+1. Für ein neues Ziel unter **New project** Projektnamen und Stack wählen. Das Gerüst entsteht unter `targets/<name>`; ein vorhandener Ordner wird nicht überschrieben. [Testvertrag prüfen](TARGET-CONTRACT.md).
+2. Unter **New run → Configure run** Markdown eingeben, Datei laden oder Beispielticket auswählen.
+3. **Repository** (nur vorhandene Projekte) und Testhinweis prüfen.
+4. **strict** wählen. Trotz der Beschriftung „simulated review only“ kann **demo** auch den Reviewer live aufrufen. [Details zum Review](#review-mit-abnahmevertrag). Unter **Advanced options** bei Bedarf Strategie, Research, Turns und Timeout anpassen.
+5. Lauf starten und Task-ID notieren. Bei Queue-Betrieb müssen Worker und Monitor dieselben Verzeichnisse, erlaubten Repos und `NATS_URL` verwenden.
 
 ## Die richtige Ansicht finden
 

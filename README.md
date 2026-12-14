@@ -42,7 +42,7 @@ test -e .env || cp .env.example .env
 mise run nats     # NATS JetStream lokal auf 127.0.0.1:4222
 ```
 
-1. Führe den vollständigen [Fake-Lauf](#3-testlauf-ohne-ki) aus und notiere die ausgegebene `taskId`. Dieser Befehl nutzt das Beispielziel und keine Sprachmodelle. Ohne Docker den NATS-Schritt durch `mise run nats:native` in einem eigenen Terminal ersetzen.
+1. Führe `mise run seed` aus (legt `targets/target` an) und danach den vollständigen [Fake-Lauf](#3-testlauf-ohne-ki); notiere die ausgegebene `taskId`. Dieser Befehl nutzt das Beispielziel und keine Sprachmodelle. Ohne Docker den NATS-Schritt durch `mise run nats:native` in einem eigenen Terminal ersetzen.
 2. Mit `mise run ui` den [Monitor](http://127.0.0.1:8765/) öffnen und die Aufgabe anhand ihrer ID suchen. **Changes** zeigt den Diff, **Events** den Stream. Für die Demo ist kein Apply nötig.
 3. Für [echte Aufträge](#4-lauf-mit-echtem-modell) den Provider konfigurieren und **New run** oder `mise run run` nutzen. Diese Wege starten keine Fake-Agenten. **Auch `demo` kann kostenpflichtige Modellaufrufe auslösen.**
 
@@ -164,21 +164,21 @@ Grenzen unter **System health**. [Betrieb, Migration, Lasttest](docs/OPERATIONS.
 
 ### 3. Testlauf ohne KI
 
-Das Zielprojekt ist `examples/target`. Dort fehlt `add()`. Das Sample-Ticket verlangt `add(a, b)` plus einen Test.
+Das Zielprojekt ist `targets/target`. Dort fehlt `add()`. Das Sample-Ticket verlangt `add(a, b)` plus einen Test. Den unveränderten Ausgangsstand legt `mise run seed` an (nie überschreibend); alternativ dient **New project** im Monitor.
 
 Der Testvertrag gehört ins Zielprojekt. Der eingebaute Python-Standard verwendet `python -m pytest -q` und Tests unter `tests/`. Nach dem Tester prüft ein pytest-Hook die fehlgeschlagenen Tests. Im Gate zählt nur Exit `0`.
 
-Für eigene Projekte siehe [Zielprojekt und Testvertrag](docs/TARGET-CONTRACT.md). **Create new target** erzeugt unter `examples/` ein Gerüst; vor einem Lauf Testbefehl und Werkzeuge prüfen. Weitere Beispiele:
+Für eigene Projekte siehe [Zielprojekt und Testvertrag](docs/TARGET-CONTRACT.md). **New project** im Monitor legt unter `targets/` ein Gerüst für den gewählten Stack an; Zielbäume sind lokale, gitignorierte Arbeitskopien ([targets/README.md](targets/README.md)). Vor einem Lauf Testbefehl und Werkzeuge prüfen. Weitere Tickets:
 
 
-- **Go:** [examples/invaders-go](examples/invaders-go) mit [examples/go-invaders.md](examples/go-invaders.md). Die Fabrik-Suite selbst braucht kein Go.
+- **Go:** [examples/go-invaders.md](examples/go-invaders.md) mit einem unter `targets/` neu angelegten Go-Projekt (**New project**). Die Fabrik-Suite selbst braucht kein Go.
 
 Ohne API-Key, mit den mitgelieferten Fake-Agenten (echter JetStream und Testbefehl, aber simulierte Rollen einschließlich Verifier und Reviewer):
 
 ```bash
 python -m orchestrator.main \
   --ticket examples/sample_ticket.md \
-  --repo examples/target \
+  --repo targets/target \
   --triage tests/fakes/fake_triage.py \
   --planner tests/fakes/fake_planner.py \
   --tester tests/fakes/fake_tester.py \
@@ -213,7 +213,7 @@ Trage in `.env` einen Key ein. Default ist DeepSeek V4.1 Flash (`FACTORY_MODEL=d
 
 ```bash
 # .env: ANTHROPIC_API_KEY=<DeepSeek-Key von https://platform.deepseek.com>
-python -m orchestrator.main --ticket examples/sample_ticket.md --repo examples/target
+python -m orchestrator.main --ticket examples/sample_ticket.md --repo targets/target
 ```
 
 Kurzform: `mise run run`.
@@ -267,7 +267,7 @@ Neue Läufe starten, Fortschritt und Stufen live verfolgen, Human-Entscheidungen
 
 ## Monitor-UI
 
-Die UI liest JetStream `FACTORY` (plus Ticket/Plan/Research, wenn die Dateien noch da sind). Die normale Beweiskette bleibt unverändert. Zusätzlich kann die Startseite unter **New run** einen Lauf anstoßen: Ticket-Markdown einfügen oder aus einer Datei laden, Repo aus der Allowlist wählen, Review-Modus wählen und bei Bedarf **Advanced options** (Strategie, Research, Max Turns und Timeout) öffnen. Auch bei **demo** können alle Modellrollen live laufen. Die UI schreibt das Ticket nach `{worktree-root}/_tickets` und veröffentlicht `factory.command.requested`. Prozessausgabe landet in `{worktree-root}/_runs/<taskId>.log` und ist auf der Task-Seite unter **Console** (durchsuchbarer letzter Logabschnitt) sichtbar. Erlaubte Repos sind die Verzeichnisse unter `examples/` plus optional `FACTORY_UI_REPOS` (pfadgetrennte Liste).
+Die UI liest JetStream `FACTORY` (plus Ticket/Plan/Research, wenn die Dateien noch da sind). Die normale Beweiskette bleibt unverändert. Zusätzlich legt **New project** ein neues Ziel unter `targets/` an (Name und Stack); **New run** startet Läufe nur in vorhandenen Projekten aus der Allowlist: Ticket-Markdown einfügen oder aus einer Datei laden, Repo wählen, Review-Modus wählen und bei Bedarf **Advanced options** (Strategie, Research, Max Turns und Timeout) öffnen. Auch bei **demo** können alle Modellrollen live laufen. Die UI schreibt das Ticket nach `{worktree-root}/_tickets` und veröffentlicht `factory.command.requested`. Prozessausgabe landet in `{worktree-root}/_runs/<taskId>.log` und ist auf der Task-Seite unter **Console** (durchsuchbarer letzter Logabschnitt) sichtbar. Erlaubte Repos sind die Verzeichnisse unter `targets/` plus optional `FACTORY_UI_REPOS` (pfadgetrennte Liste).
 
 Zwei Betriebsarten stehen zur Wahl:
 
@@ -370,7 +370,7 @@ Gekürzte Auswahl eines erfolgreichen `implement`-Laufs. Maßgeblich ist `type` 
 | Flag | Bedeutung |
 | --- | --- |
 | `--ticket` | Pfad zum Ticket (Markdown) |
-| `--repo` | Git-Repo oder Verzeichnis, aus dem der Worktree entsteht (Default `examples/target`) |
+| `--repo` | Git-Repo oder Verzeichnis, aus dem der Worktree entsteht (Default `targets/target`) |
 | `--nats-url` | Default `nats://127.0.0.1:4222` bzw. `NATS_URL` |
 | `--max-turns` | Optionaler Operator-Wert (Untergrenze pro Stufe). Ohne Wert leitet die Triage-Klassifikation die Budgets aus der Aufwand-Klasse ab (`lean`/`standard`/`thorough`); Env `FACTORY_MAX_TURNS` wirkt als gesetzter Wert |
 | `--timeout` | Timeout **pro Stufe** in Sekunden, auch Repair-Builder. Optional; ohne Wert Faktor der Aufwand-Klasse auf 600 s (0,5× / 1× / 1,5×) |
@@ -479,7 +479,7 @@ Bei einer Triage-Eskalation hält der Lauf vor der Recherche an. Ein späteres m
 Ein versiegelter Lauf behält seinen Worktree und schreibt `_meta/{taskId}/receipt.json` (Hash des Changesets, Gate-/Review-Hash, Gate-/Review-Event-IDs, Baseline). `--apply` kopiert **nur** diesen versiegelten Stand nach `--repo`:
 
 ```bash
-python -m orchestrator.main --ticket examples/sample_ticket.md --repo examples/target --apply
+python -m orchestrator.main --ticket examples/sample_ticket.md --repo targets/target --apply
 ```
 
 Der Apply-Schritt läuft nur nach `gate: passed` und `review: passed`; bei Reject oder `unavailable` bleibt das Ziel unverändert. Bei `needs_human` wird der Stand zwar versiegelt, aber erst nach einer genehmigenden menschlichen Entscheidung im Monitor angewendet. Unmittelbar vor dem Kopieren wird der Hash erneut geprüft. Veränderte Worktree-Dateien, fehlende Prüfergebnisse, Konflikte im Ziel gegenüber der Baseline und Symlink-Escape führen zum Abbruch ohne Kopie. Übernommen werden Schreibungen und Löschungen aus `git status`; ignorierte Build-Ausgaben nicht. Das Ziel bleibt uncommitted.
@@ -489,9 +489,9 @@ Für einen bereits beendeten Lauf sind `--task-id` oder `--receipt` Pflicht:
 ```bash
 TASK_ID='hier-die-ausgegebene-ID-einsetzen'
 WT="${FACTORY_WORKTREE_ROOT:-.factory-worktrees}"
-python -m orchestrator.apply --worktree "$WT/$TASK_ID" --repo examples/target --task-id "$TASK_ID" --dry-run
+python -m orchestrator.apply --worktree "$WT/$TASK_ID" --repo targets/target --task-id "$TASK_ID" --dry-run
 # Erst nach Prüfung, für dieses Beispielziel:
-python -m orchestrator.apply --worktree "$WT/$TASK_ID" --repo examples/target --receipt "$WT/_meta/$TASK_ID/receipt.json"
+python -m orchestrator.apply --worktree "$WT/$TASK_ID" --repo targets/target --receipt "$WT/_meta/$TASK_ID/receipt.json"
 ```
 
 **[Betriebsanleitung für Recovery und Cleanup](docs/OPERATIONS.md)**: Ein Receipt allein reicht nicht für ein späteres Apply; den Worktree ebenfalls aufbewahren.
@@ -767,7 +767,7 @@ Die Tasks sind in `mise.toml` definiert. Prozesssteuerung wie Pause/Resume benö
 │   ├── runs.py               # RunManager, Steuerung, Subprozess/Queue
 │   ├── run_*.py              # Prozessstart, Handles und Register
 │   ├── repositories.py       # Zielauswahl und Testhinweise
-│   ├── scaffolding.py        # Stack-Erkennung und Projektvorlagen
+│   ├── scaffolding.py        # Projektvorlagen für New project
 │   ├── projection.py         # Rollen und Urteile für Status und Flow
 │   ├── status.py             # Stage/Gate/Review/Human aus Events
 │   ├── dashboard.py          # Filter, Status-Zählung, Fehlergruppen
@@ -778,13 +778,13 @@ Die Tasks sind in `mise.toml` definiert. Prozesssteuerung wie Pause/Resume benö
 │   └── templates/            # Jinja2-Templates (HTMX-Seiten)
 ├── tests/bench_stream.py     # separate JetStream-Lastmatrix
 ├── tests/fakes/              # Fake-Agenten für den Demo-Lauf
-└── examples/
-    ├── go-invaders.md          # Ticket für das Go-Spiel (invaders-go)
-    ├── sample_ticket.md
-    ├── target/               # Mini-Projekt für den Demo-Lauf
-    ├── invaders-go/          # Go-Sample mit factory.toml
-    ├── pomodoro/             # Python-Beispiel
-    └── web-app/              # Spring-Boot- und Angular-Beispiel
+├── examples/               # versionierte Tickets
+│   ├── go-invaders.md
+│   ├── go-invaders-v2.md
+│   ├── pomodoro-timer.md
+│   ├── sample_ticket.md
+│   └── web-app.md
+└── targets/                # lokale Arbeitskopien (gitignored, nur .gitkeep + README.md)
 ```
 
 </details>

@@ -96,13 +96,17 @@ Bei einem ungültigen Vertrag oder einer fehlenden Gate-Binary lehnt der determi
 
 `FACTORY_SANDBOX=docker` führt den eingefrorenen Testbefehl im konfigurierten Image aus. Das Image braucht seine eigenen Abhängigkeiten. Beim eingebauten Python-Vertrag bindet die Fabrik für den RED-Nachweis zusätzlich eine temporäre Berichtsdatei schreibbar ein. Die Fabrik erfasst Startfehler, Timeout und Signalabbruch des Docker-Prozesses. Für eigene Kommandos steht ihr bei regulären Docker-Exits nur der Exitcode der Docker-CLI zur Verfügung. Docker kann Fehler beim Start im Container über dieselben Codes melden wie ein Testwerkzeug.
 
-## Mitgelieferte Beispiele
+## Erzeugte Ziele statt versionierter Beispielbäume
 
-| Ziel | Vertrag | Besonderheit |
+Zielbäume sind lokale Arbeitskopien unter `targets/` (gitignored; siehe [targets/README.md](../targets/README.md)). Unter `examples/` liegen nur die Tickets. Die früher mitgelieferten Apps `invaders-go`, `pomodoro`, `target` und `web-app` sind entfernt; `git archive HEAD:examples/pomodoro` ist damit obsolet.
+
+| Ziel | Erzeugung | Vertrag |
 |---|---|---|
-| [target](../examples/target) | Python-Standard | [Fake-Demo](../README.md#3-testlauf-ohne-ki) ohne Modell |
-| [pomodoro](../examples/pomodoro/factory.toml) | `python3 -m pytest -q` | Ältere Vorlage: Exit 4 zählt als RED. [Vergleich zum Standard](ANALYSE.md#drei-reproduzierte-befunde) |
-| [invaders-go](../examples/invaders-go/factory.toml) | `go test ./...` | Go-Toolchain erforderlich; Beispiel mit `mutable_existing` |
-| [web-app](../examples/web-app/factory.toml) | `mvn test` | Maven im `PATH`; Frontend-Tests separat nach [Projektanleitung](../examples/web-app/README.md) |
+| `targets/target` | `mise run seed` oder **New project** (Python) | Python-Standard; [Fake-Demo](../README.md#3-testlauf-ohne-ki) ohne Modell |
+| `targets/target-pomodoro` | **New project** (Python) + [Ticket](../examples/pomodoro-timer.md) | Python-Standard; die ältere Beispielkonfiguration mit Exit 4 als RED ist historisch ([Analyse](ANALYSE.md#drei-reproduzierte-befunde)) |
+| `targets/invaders-go` | **New project** (Go) + [Tickets](../examples/go-invaders.md) | Go-Toolchain erforderlich; Vorlage schreibt `factory.toml` |
+| `targets/web-app` | **New project** (Java) + [Ticket](../examples/web-app.md) | Maven im `PATH`; Vorlage schreibt `factory.toml`, Frontend-Tests separat |
 
-**Create new target** erkennt Python, Go, Java, Node oder Rust aus dem Tickettext und ergänzt fehlende Gerüstdateien unter `examples/<name>`. Bestehende Dateien bleiben erhalten. Bei einem widersprechenden Stack-Marker wird die Anlage abgelehnt. Gerüst und Tests vor dem Einsatz auf den gewünschten Stack abstimmen.
+**New project** legt im Monitor ein neues Ziel unter `targets/<name>` an. Der gewählte Stack (Python, Go, Java, Node oder Rust) bestimmt Marker-Datei und Gerüst: Python nutzt den eingebauten pytest-Vertrag, die anderen Stacks erhalten eine `factory.toml`. Ein vorhandener Ordner wird abgelehnt und nie überschrieben. Gerüst und Tests vor dem Einsatz auf den gewünschten Stack abstimmen.
+
+**New run** startet nur in vorhandenen Projekten (`targets/` und `FACTORY_UI_REPOS`); der Stack wird dort nicht mehr aus dem Tickettext erraten. Ein fehlendes Standardziel (`targets/target`) erzeugt die CLI nicht selbst, sondern beendet sich mit Exit `2` und dem Hinweis auf **New project** oder `mise run seed`. Stoppt die Triage wegen eines Stack-Hinweises (`stack_mismatch_hint`), den Testbefehl prüfen: Für eine Implementierung mit dem eingebauten pytest-Vertrag `implement` auswählen, für andere Testbefehle `factory.toml` anlegen. Danach mit einer neuen Task-ID starten.

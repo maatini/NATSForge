@@ -42,13 +42,13 @@ def resolve_inside(path: Path, root: Path) -> bool:
 
 
 def allowed_repo_roots(factory_root: Path, repo_extra: str | None = None) -> list[Path]:
-    """Repos a run may target: ``examples/*`` plus the configured extra list."""
+    """Repos a run may target: ``targets/*`` plus the configured extra list."""
     roots: list[Path] = []
-    examples = Path(factory_root) / "examples"
-    if examples.is_dir():
+    targets = Path(factory_root) / "targets"
+    if targets.is_dir():
         roots.extend(
             path.resolve()
-            for path in sorted(examples.iterdir())
+            for path in sorted(targets.iterdir())
             if path.is_dir() and not path.name.startswith(".")
         )
     for raw in (repo_extra or "").split(os.pathsep):

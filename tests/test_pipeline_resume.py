@@ -17,7 +17,6 @@ The resume contract is fail closed:
 from __future__ import annotations
 
 import json
-import shutil
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
@@ -47,19 +46,12 @@ FAKE_TESTER = ROOT / "tests" / "fakes" / "fake_tester.py"
 FAKE_REVIEWER = ROOT / "tests" / "fakes" / "fake_reviewer.py"
 FAKE_TRIAGE = ROOT / "tests" / "fakes" / "fake_triage.py"
 SAMPLE_TICKET = ROOT / "examples" / "sample_ticket.md"
-SAMPLE_TARGET = ROOT / "examples" / "target"
 
 
 def _copy_target(tmp_path: Path) -> Path:
-    dest = tmp_path / "target"
-    shutil.copytree(
-        SAMPLE_TARGET,
-        dest,
-        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
-    )
-    (dest / "utils.py").write_text(
-        '"""Sample target module. The sample ticket asks the builder to add add(a, b)."""\n'
-    )
+    from monitor.scaffolding import write_sample_target
+
+    dest = write_sample_target(tmp_path / "target")
     leftover = dest / "tests" / "test_utils.py"
     if leftover.is_file():
         leftover.unlink()

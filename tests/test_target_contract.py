@@ -380,8 +380,12 @@ def test_gate_cli_flags_include_ignored_allow():
     assert flags[-4:] == ["--ignored-allow", "target/", "--ignored-allow", "*.class"]
 
 
-def test_example_invaders_go_contract():
-    contract = load_contract(Path("examples/invaders-go"))
+def test_example_invaders_go_contract(tmp_path: Path):
+    (tmp_path / "factory.toml").write_text(
+        '[gate]\ncommand = ["go", "test", "./..."]\ngreen_exit_codes = [0]\n\n'
+        '[tester]\nwrite_roots = ["."]\n'
+    )
+    contract = load_contract(tmp_path)
     assert contract.command == ("go", "test", "./...")
     assert contract.green_exit_codes == (0,)
     assert contract.write_roots == (".",)

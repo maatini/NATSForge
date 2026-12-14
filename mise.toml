@@ -75,9 +75,13 @@ run = "docker compose down -v"
 description = "Fallback without Docker: run a host nats-server with JetStream"
 run = "nats-server -js -m 8222 -sd .nats-store"
 
+[tasks.seed]
+description = "Create the unsolved Python sample under targets/target"
+run = "python -m monitor.seed"
+
 [tasks.run]
 description = "Run the sample ticket through the pipeline"
-run = "python -m orchestrator.main --ticket examples/sample_ticket.md --repo examples/target"
+run = "python -m orchestrator.main --ticket examples/sample_ticket.md --repo targets/target"
 
 [tasks.monitor]
 description = "Replay or follow factory events (pass extra args after --)"

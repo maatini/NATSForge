@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from functools import partial
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Request
 from fastapi.responses import (
@@ -30,20 +31,99 @@ from monitor.deps import (
     token_matches,
 )
 from monitor.runs import RunRequestError
+from monitor.scaffolding import STACK_LABELS, TARGET_STACKS
+
+
+def _project_form(form) -> dict:
+    return {
+        "name": str(form.get("name") or "").strip(),
+        "stack": str(form.get("stack") or "python").strip(),
+    }
+
+
+def _project_stacks() -> list[tuple[str, str]]:
+    return [(key, STACK_LABELS[key]) for key in TARGET_STACKS]
+
+
+async def _create_task(
+    deps: AppDeps, request: Request, form
+) -> HTMLResponse | RedirectResponse:
+    if not token_matches(deps, form, deps.app.state.command_token):
+        return HTMLResponse("invalid command token", status_code=400)
+    submitted = run_form(deps, form)
+    try:
+        handle = await deps.runs.start(
+            ticket=submitted["ticket"],
+            ticket_name=submitted["name"],
+            repo=submitted["repo"],
+            researcher=submitted["researcher"],
+            research_mode=submitted.get("research_mode", "auto"),
+            review_mode=submitted["review_mode"],
+            strategy=submitted["strategy"],
+            max_turns=submitted["max_turns"],
+            timeout=submitted["timeout"],
+        )
+    except RunRequestError as exc:
+        return _index_page(deps, request, submitted, str(exc))
+    return RedirectResponse(url=f"/tasks/{handle.task_id}", status_code=303)
+
+
+def _create_project(
+    deps: AppDeps, request: Request, form
+) -> HTMLResponse | RedirectResponse:
+    if not token_matches(deps, form, deps.app.state.command_token):
+        return HTMLResponse("invalid command token", status_code=400)
+    submitted = _project_form(form)
+    try:
+        repo = deps.runs.create_project(submitted["name"], submitted["stack"])
+    except RunRequestError as exc:
+        return _index_page(
+            deps, request, project_submitted=submitted, project_error=str(exc)
+        )
+    return RedirectResponse(
+        url="/?" + urlencode({"created": repo.name}), status_code=303
+    )
 
 
 def _index_page(
-    deps: AppDeps, request: Request, submitted: dict | None = None, error: str | None = None
+    deps: AppDeps,
+    request: Request,
+    submitted: dict | None = None,
+    error: str | None = None,
+    *,
+    project_submitted: dict | None = None,
+    project_error: str | None = None,
 ) -> HTMLResponse:
     dashboard = dashboard_data(deps, request)
     tasks = dashboard.get("tasks")
+    project_notice = ""
+    panel = str(request.query_params.get("panel") or "").strip()
+    created = str(request.query_params.get("created") or "").strip()
+    if created and any(option.name == created for option in deps.runs.repos()):
+        project_notice = (
+            f"Created project targets/{created}. Choose it under New run."
+        )
+        if submitted is None:
+            submitted = {"repo": created}
     return deps.templates.TemplateResponse(
         request,
         "index.html",
-        ctx(deps, dashboard=dashboard, run_form=submitted, run_error=error,
-            examples=examples(deps), repair_ids=repair_ids(deps, tasks),
-            delete_ids=delete_ids(deps, tasks)),
-        status_code=400 if error is not None else 200,
+        ctx(
+            deps,
+            dashboard=dashboard,
+            run_form=submitted,
+            run_error=error,
+            project_form=project_submitted or {},
+            project_error=project_error,
+            project_notice=project_notice,
+            run_open=bool(project_notice) or panel == "run",
+            project_open=panel == "project" or project_error is not None,
+            project_stacks=_project_stacks(),
+            examples=examples(deps),
+            repair_ids=repair_ids(deps, tasks),
+            delete_ids=delete_ids(deps, tasks),
+        ),
+        status_code=400 if error is not None or project_error is not None else 200,
     )
 
 
@@ -64,7 +144,6 @@ def build_tasks_router(deps: AppDeps) -> APIRouter:
     idx = deps.index
     run_manager = deps.runs
     templates = deps.templates
-    app = deps.app
     _ctx = partial(ctx, deps)
     _repair_ids = partial(repair_ids, deps)
     _can_delete = partial(can_delete, deps)
@@ -78,36 +157,19 @@ def build_tasks_router(deps: AppDeps) -> APIRouter:
     _token_matches = partial(token_matches, deps)
     _run_view = partial(run_view, deps)
     _next_action = partial(next_action, deps)
-    _run_form = partial(run_form, deps)
     _dashboard = partial(dashboard_data, deps)
 
     @router.get("/", response_class=HTMLResponse)
     async def home(request: Request) -> HTMLResponse:
         return _index_page(deps, request)
 
+    @router.post("/projects")
+    async def project_create(request: Request):
+        return _create_project(deps, request, await request.form())
+
     @router.post("/tasks")
     async def task_create(request: Request):
-        form = await request.form()
-        if not _token_matches(form, app.state.command_token):
-            return HTMLResponse("invalid command token", status_code=400)
-        submitted = _run_form(form)
-        try:
-            handle = await run_manager.start(
-                ticket=submitted["ticket"],
-                ticket_name=submitted["name"],
-                repo=submitted["repo"],
-                researcher=submitted["researcher"],
-                research_mode=submitted.get("research_mode", "auto"),
-                review_mode=submitted["review_mode"],
-                strategy=submitted["strategy"],
-                max_turns=submitted["max_turns"],
-                timeout=submitted["timeout"],
-                create_repo=submitted["create_repo"],
-                new_repo_name=submitted["new_repo"],
-            )
-        except RunRequestError as exc:
-            return _index_page(deps, request, submitted, str(exc))
-        return RedirectResponse(url=f"/tasks/{handle.task_id}", status_code=303)
+        return await _create_task(deps, request, await request.form())
 
     @router.get("/partials/tasks", response_class=HTMLResponse)
     async def task_partial(request: Request) -> HTMLResponse:

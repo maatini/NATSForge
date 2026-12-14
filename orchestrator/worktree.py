@@ -29,7 +29,7 @@ def _run(args: list[str], cwd: Path | None = None) -> subprocess.CompletedProces
 def ensure_git_repo(path: Path) -> None:
     """Make `path` a git repo with an initial commit if it is not one already.
 
-    Demo targets such as examples/target ship without a .git directory.
+    Generated targets such as targets/target have no .git directory.
     A worktree requires at least one commit, so the orchestrator calls
     this before create_worktree.
     """
@@ -69,7 +69,7 @@ def prepare_source_repo(repo: Path, task_id: str, worktree_root: Path) -> Path:
     A directory that is not yet a git repo is copied under
     `{worktree_root}/_sources/{task_id}` and initialized there. The
     original tree is left untouched so demo targets such as
-    examples/target never gain a nested .git.
+    generated targets such as targets/target never gain a nested .git.
     """
     repo = repo.resolve()
     if _is_git_repo(repo):

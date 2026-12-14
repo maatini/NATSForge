@@ -28,13 +28,6 @@ async def spawn_orchestrator(
     log = handle.log_path.open("ab")
     try:
         log.write((f"$ {shlex.join(cmd)}\n\n").encode("utf-8"))
-        if handle.extra["repoCreated"]:
-            log.write(
-                (
-                    f"created target repo: examples/{handle.repo.name}"
-                    f" (stack: {handle.extra['repoStack'] or 'existing'})\n\n"
-                ).encode("utf-8")
-            )
         for warning in pf_warnings:
             log.write(f"preflight warning: {warning}\n".encode("utf-8"))
         if pf_warnings:

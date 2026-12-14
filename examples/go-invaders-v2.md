@@ -2,13 +2,13 @@
 
 ## Beschreibung
 
-Das bestehende spielbare Space Invaders in `examples/invaders-go`
+Das bestehende spielbare Space Invaders in `targets/invaders-go`
 (Server-autoritative Go-Engine `internal/game`, WebSocket-Server
 `internal/server`, statische Web-Assets unter `web/`) soll um eine
 deutlich anspruchsvollere Darstellung und erweiterte Spielmechaniken
 aufgewertet werden.
 
-Arbeite direkt im Zielprojekt `examples/invaders-go`. Behalte die
+Arbeite direkt im Zielprojekt `targets/invaders-go`. Behalte die
 bestehende Architektur bei: Die Go-Engine bleibt die einzige
 Wahrheitsquelle für Spiellogik, Punkte, Leben und Wellen; der Browser
 rendert nur den vom Server gesendeten Zustand.
@@ -65,7 +65,7 @@ rendert nur den vom Server gesendeten Zustand.
 ### Architektur und Umfang
 
 - Einstiegspunkt bleibt `cmd/server` (Befehl `go run ./cmd/server` vom
-  Verzeichnis `examples/invaders-go`), Listen-Adresse weiter über
+  Verzeichnis `targets/invaders-go`), Listen-Adresse weiter über
   `-addr`-Flag und `PORT`-Variable, Default `:8080`
 - Statische Assets bleiben eingebettet (`web.Static()` /
   `web.Templates()`); keine externen CDN-Abhängigkeiten für das
@@ -92,7 +92,7 @@ rendert nur den vom Server gesendeten Zustand.
 
 ## Akzeptanzkriterien
 
-- `go test ./...` in `examples/invaders-go` ist grün, inklusive neuer
+- `go test ./...` in `targets/invaders-go` ist grün, inklusive neuer
   Tests für Wellen-Skalierung, UFO, Bunker und Power-up
 - `go run ./cmd/server` startet das Spiel; im Browser bei
   http://localhost:8080 ist es vollständig spielbar

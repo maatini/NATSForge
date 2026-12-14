@@ -39,8 +39,18 @@
   }, true);
   document.addEventListener('htmx:afterSwap', sync);
   sync();
-  document.querySelector('[data-new-run]').addEventListener('click', () => {
-    document.getElementById('new-run').open = true;
-    document.getElementById('ticket').focus();
+  document.querySelectorAll('[data-new-run]').forEach(link => {
+    link.addEventListener('click', (event) => {
+      event.preventDefault();
+      document.getElementById('new-run').open = true;
+      document.getElementById('ticket').focus();
+    });
+  });
+  document.querySelectorAll('[data-new-project]').forEach(link => {
+    link.addEventListener('click', (event) => {
+      event.preventDefault();
+      document.getElementById('new-project').open = true;
+      document.getElementById('project-name').focus();
+    });
   });
 })();

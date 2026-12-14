@@ -1,8 +1,0 @@
-[tools]
-go = "1.23"
-
-[tasks.test]
-run = "go test ./..."
-
-[tasks.run]
-run = "go run ./cmd/server"

@@ -46,30 +46,6 @@
       updateHint();
     }
 
-    var createRepo = document.getElementById('run-create-repo');
-    var newRepoWrap = document.getElementById('run-new-repo-wrap');
-    var newRepoInput = document.getElementById('run-new-repo');
-    function updateCreateRepo() {
-      if (!createRepo) return;
-      var on = createRepo.checked;
-      if (newRepoWrap) newRepoWrap.hidden = !on;
-      if (newRepoInput) newRepoInput.required = on;
-      if (repoSelect) {
-        repoSelect.disabled = on;
-        repoSelect.required = !on;
-      }
-      if (hint) hint.textContent = on
-        ? 'a new examples/ folder will be scaffolded from the ticket stack (factory.toml included) and used as the target'
-        : (repoSelect && repoSelect.options[repoSelect.selectedIndex]
-            && repoSelect.options[repoSelect.selectedIndex].getAttribute('data-hint')
-            ? 'likely test command: ' + repoSelect.options[repoSelect.selectedIndex].getAttribute('data-hint')
-            : '');
-    }
-    if (createRepo) {
-      createRepo.addEventListener('change', updateCreateRepo);
-      updateCreateRepo();
-    }
-
     var form = document.getElementById('run-form');
     var KEY = 'natsforge-new-run';
     function saved() {
@@ -84,10 +60,7 @@
         if (state.research_mode) document.getElementById('run-research-mode').value = state.research_mode;
         if (state.max_turns) document.getElementById('run-max-turns').value = state.max_turns;
         if (state.timeout) document.getElementById('run-timeout').value = state.timeout;
-        if (state.create_repo && createRepo) createRepo.checked = true;
-        if (state.new_repo && newRepoInput) newRepoInput.value = state.new_repo;
         updateHint();
-        updateCreateRepo();
       }
       function settings() {
         var values = new FormData(form);
@@ -106,9 +79,7 @@
             strategy: document.getElementById('run-strategy').value,
             research_mode: document.getElementById('run-research-mode').value,
             max_turns: document.getElementById('run-max-turns').value,
-            timeout: document.getElementById('run-timeout').value,
-            create_repo: createRepo ? createRepo.checked : false,
-            new_repo: newRepoInput ? newRepoInput.value : ''
+            timeout: document.getElementById('run-timeout').value
           }));
         } catch (e) {}
       });
