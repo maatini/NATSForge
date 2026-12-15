@@ -13,6 +13,7 @@ from agents.plan_schema import (
 )
 from events.schema import SUBJECTS
 from orchestrator.changeset import (
+    changed_paths,
     freeze_paths,
     lock_after_tester,
     snapshot_changes,
@@ -158,6 +159,7 @@ class PlanStageMixin(PipelineContextBase):
         # exception: the tester may rewrite exactly those, and their new
         # version is then frozen by the lock like every other test file.
         mutable_existing = set(contract.mutable_existing)
+        worktree_before = freeze_paths(self.worktree_path, (".",))
         existing_before = {
             path: digest
             for path, digest in freeze_paths(
@@ -211,6 +213,17 @@ class PlanStageMixin(PipelineContextBase):
             if existing_after.get(path) != existing_before[path]:
                 await self._reject(f"tester modified existing tests: {path}")
                 return False
+        worktree_after = freeze_paths(self.worktree_path, (".",))
+        outside = [
+            path
+            for path in changed_paths(
+                worktree_before, worktree_after, contract.ignored_allow
+            )
+            if not write_allowed(path, contract.write_roots)
+        ]
+        if outside:
+            await self._reject(f"tester modified files outside write_roots: {outside[0]}")
+            return False
         try:
             plan_text = self._paths().plan.read_text(encoding="utf-8")
         except OSError:

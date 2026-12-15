@@ -14,14 +14,14 @@ import logging
 import os
 from pathlib import Path
 
-from dotenv import load_dotenv
-
 from agents.harness import (
     DEFAULT_MAX_TURNS,
     FENCE_CAPS,
+    ROLE_ALLOWED_TOOLS,
     AgentText,
     agent_effort,
     agent_model,
+    agent_options,
     agent_provider_name,
     agent_sdk_env,
     fenced_block,
@@ -38,7 +38,7 @@ from orchestrator.nats_client import connect_js, publish_event
 logger = logging.getLogger(__name__)
 
 
-PLANNER_ALLOWED_TOOLS = ["Read", "Glob", "Grep"]
+PLANNER_ALLOWED_TOOLS = list(ROLE_ALLOWED_TOOLS["planner"])
 
 PLANNER_SYSTEM = """You are the planner agent of a software-factory pipeline.
 Read the repository if needed. Do not write or edit code. Do not commit.
@@ -106,7 +106,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 async def run_planner(args: argparse.Namespace) -> int:
-    load_dotenv()
     worktree = Path(args.worktree).resolve()
     ticket_text = Path(args.ticket).read_text()
     research_text = Path(args.research).read_text() if args.research else ""
@@ -126,7 +125,7 @@ async def run_planner(args: argparse.Namespace) -> int:
         prompt += fenced_block(
             "untrusted_triage",
             triage_text,
-            max_chars=FENCE_CAPS["untrusted_research"],
+            max_chars=FENCE_CAPS["untrusted_triage"],
         )
         prompt += (
             "\nThe triage classification above fixes task_class,"
@@ -161,26 +160,22 @@ async def run_planner(args: argparse.Namespace) -> int:
         )
         from claude_agent_sdk import (
             AssistantMessage,
-            ClaudeAgentOptions,
             ResultMessage,
             TextBlock,
             query,
         )
 
-        options = ClaudeAgentOptions(
-            cwd=str(worktree),
+        options = agent_options(
+            "planner",
+            cwd=worktree,
             system_prompt=PLANNER_SYSTEM,
-            permission_mode="acceptEdits",
             max_turns=args.max_turns,
-            allowed_tools=PLANNER_ALLOWED_TOOLS,
-            disallowed_tools=["Write", "Edit", "NotebookEdit", "WebSearch", "WebFetch", "Bash"],
-            hooks=make_hooks(
-                js, task_id, AGENT_PLANNER, policy=read_only_policy(worktree)
-            ),
             model=model,
             effort=effort,
             env=agent_sdk_env("planner"),
-            setting_sources=[],
+            hooks=make_hooks(
+                js, task_id, AGENT_PLANNER, policy=read_only_policy(worktree)
+            ),
         )
         answer = AgentText()
 
@@ -194,7 +189,7 @@ async def run_planner(args: argparse.Namespace) -> int:
                     answer.add_result(message.result)
             await run_query_with_fallback(
                 query, prompt=current_prompt, options=options, role="planner",
-                on_message=_on_message, reset=answer.clear,
+                on_message=_on_message, reset=answer.clear, require_result=True,
             )
             return answer.value() or f"# Plan\n\n{ticket_text}"
 
@@ -214,7 +209,7 @@ async def run_planner(args: argparse.Namespace) -> int:
                 correction += fenced_block(
                     "untrusted_triage",
                     triage_text,
-                    max_chars=FENCE_CAPS["untrusted_research"],
+                    max_chars=FENCE_CAPS["untrusted_triage"],
                 )
             if research_text:
                 correction += fenced_block(

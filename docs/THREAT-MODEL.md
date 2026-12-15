@@ -28,19 +28,36 @@ Default `FACTORY_SANDBOX=process`:
 
 - Each agent and the frozen test command run as a host process in a new
   session, with a timeout that kills the process group
-- The environment is an allowlist (`PATH`, `HOME`, `FACTORY_*`,
-  `FAKE_*`, `ANTHROPIC_*` only for LLM roles). `FAKE_*` and all
-  `FACTORY_*` (e.g. `FACTORY_NOTIFY_WEBHOOK`) pass through to every
-  role, including the verifier and the frozen test command; only
-  `ANTHROPIC_*` (for non-LLM roles) plus `AWS_*`, `GITHUB_TOKEN`, and
-  `SSH_AUTH_SOCK` are dropped (`orchestrator/sandbox.py:95-109`, `_KEEP`
-  at `:34-62`)
-- Builder `Write`/`Edit` and cwd checks, Tester `write_roots`, and the
-  normalised Bash command policy (denies `git commit/push/merge` also
-  behind global options and quoting tricks, plus `cd`/redirects out
-  of the worktree or the tester's write roots) are in-process policy,
-  enforced by the PreToolUse hook — the SDK's `can_use_tool` callback
-  never sees `allowed_tools`, so it is not used
+- The environment is an explicit allowlist (`PATH`, `HOME`, `PYTHONPATH`,
+  a non-secret `FACTORY_*` subset, `FAKE_*` test controls, and for LLM
+  roles only the provider key variables bound to that role in
+  `models.toml`, plus the global `ANTHROPIC_*` environment when the role
+  has no provider binding or uses a `FACTORY_MODEL_<ROLE>` override).
+  `AWS_*`, `GITHUB_TOKEN`, `SSH_AUTH_SOCK`, unrelated `*_API_KEY`
+  variables, operator secrets such as `FACTORY_NOTIFY_WEBHOOK`, and —
+  for LLM roles — `NATS_URL` are dropped. Agents do not load `.env`; only
+  CLI/worker entry points do, before the per-role filter runs
+  (`orchestrator/sandbox.py`, `orchestrator/models.py`)
+- Builder and Tester policies are default-deny: unknown tools, web tools,
+  and worktree escapes are refused. `Read`/`Glob`/`Grep` are path-bounded
+  for every role, writes stay in the worktree, Builder stays off Tester
+  `write_roots`, and Tester writes only under its roots. The normalised
+  Bash command policy denies `git` write subcommands beyond
+  `commit/push/merge` (including `clean`, `reset`, `checkout`, `restore`,
+  `update-index`, `rebase` and similar), tracks `cd`/`pushd` across
+  segments, rejects unexpanded variable redirects, and checks common
+  file-writing commands (`tee`, `cp`, `mv`, `rm`, `touch`, `dd`, `sed -i`)
+  plus `cd`/redirects out of the worktree or the tester's write roots
+- Each agent sets the SDK `tools` allowlist (not only the auto-approve
+  `allowed_tools` list), uses `permission_mode="dontAsk"`,
+  `setting_sources=[]`, empty `mcp_servers`, and
+  `strict_mcp_config=True`, so project/user MCP servers cannot add tools.
+  The PreToolUse hook evaluates the policy first, denies on policy errors,
+  and returns `deny` if publishing `factory.tool.call` fails — the SDK's
+  `can_use_tool` callback never sees `allowed_tools`, so it is not used
+- The Researcher's `WebFetch` is limited to public HTTP(S) URLs; `file://`,
+  credentials in URLs, loopback, private, link-local, `.local` and
+  `.internal` targets are denied
 
 Host Bash can still write outside the worktree, follow absolute paths,
 and use the network. That is a known limit, covered by negative tests
@@ -204,6 +221,10 @@ providers. A fully model-free run needs the explicit fake agents in the
 - Files under Tester `write_roots` are frozen; the builder cannot
   `Write`/`Edit` them (except `write_roots="."`, which locks only the
   tester changeset so product source stays editable)
+- After the Tester stage the orchestrator compares full worktree snapshots
+  and rejects any change outside Tester `write_roots` (ignoring ephemeral
+  caches and `[gate].ignored_allow` patterns), independent of the Bash
+  heuristic
 - Apply deletes are journaled like writes: the original is moved to
   the backup area first and only dropped when the journal reaches
   `done`; until then `--recover` restores it

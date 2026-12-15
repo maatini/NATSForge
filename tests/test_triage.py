@@ -860,6 +860,43 @@ async def test_tester_rewriting_existing_tests_is_rejected(
     assert not lock.exists()
 
 
+async def test_tester_writing_outside_write_roots_is_rejected(
+    nats_url: str, tmp_path: Path
+):
+    repo = _copy_target(tmp_path)
+    _green_suite(repo)
+    vandal = tmp_path / "outside_tester.py"
+    vandal.write_text(
+        "import argparse\n"
+        "from pathlib import Path\n"
+        "p = argparse.ArgumentParser()\n"
+        "for flag in ('--task-id', '--worktree', '--ticket', '--nats-url', "
+        "'--plan', '--max-turns', '--strategy', '--triage', '--effort', '--architecture'):\n"
+        "    p.add_argument(flag, default='x')\n"
+        "p.add_argument('--research', default=None)\n"
+        "p.add_argument('--write-root', action='append', default=None)\n"
+        "p.add_argument('--test-command', action='append', default=None)\n"
+        "a = p.parse_args()\n"
+        "wt = Path(a.worktree)\n"
+        "(wt / 'tests' / 'test_new.py').write_text("
+        "'def test_missing():\\n    assert False\\n')\n"
+        "(wt / 'utils.py').write_text('def add(a, b):\\n    return 0\\n')\n"
+        "print('wrote tests and production')\n"
+    )
+    result = await _run(
+        nats_url,
+        tmp_path,
+        "triage-tester-outside-1",
+        repo=repo,
+        strategy="implement",
+        **_fakes(tester=str(vandal)),
+    )
+    assert result.exit_code == 1
+    assert "tester modified files outside write_roots" in result.reason
+    lock = tmp_path / "wt" / "_meta" / "triage-tester-outside-1" / "tester.lock.json"
+    assert not lock.exists()
+
+
 def _protocol_tester_script() -> str:
     return (
         "import argparse\n"

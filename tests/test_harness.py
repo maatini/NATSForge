@@ -6,8 +6,11 @@ from pathlib import Path
 import pytest
 
 from agents.harness import (
+    ROLE_ALLOWED_TOOLS,
+    ROLE_DISALLOWED_TOOLS,
     WRITE_TOOLS,
     AgentText,
+    agent_options,
     builder_write_policy,
     fallback_options,
     file_change_payload,
@@ -421,3 +424,120 @@ def test_agent_text_joins_assistant_chunks_and_ignores_empty():
     answer.add_assistant("second")
     answer.add_result(None)
     assert answer.value() == "first\nsecond"
+
+
+def test_builder_and_tester_policies_default_deny_and_check_reads(tmp_path: Path):
+    wt = _worktree(tmp_path)
+    outside = tmp_path / "escape.txt"
+    outside.write_text("secret")
+    for policy in (builder_write_policy(wt), make_tester_policy(wt, ("tests",))):
+        allowed, reason = policy("MultiEdit", {"file_path": str(wt / "utils.py")})
+        assert allowed is False
+        assert "not allowed" in reason
+        assert policy("Read", {"file_path": str(outside)})[0] is False
+        assert policy("Glob", {"pattern": "../**/*.py"})[0] is False
+        assert policy("Grep", {"pattern": "x", "path": str(tmp_path)})[0] is False
+        assert policy("Read", {"file_path": str(wt / "utils.py")}) == (True, "")
+        assert policy("Glob", {"pattern": "**/*.py"})[0] is True
+        assert policy("Grep", {"pattern": "x", "path": "tests"})[0] is True
+
+
+def test_bash_cd_tracks_directory_between_segments(tmp_path: Path):
+    wt = _worktree(tmp_path)
+    builder = builder_write_policy(wt, ("tests",))
+    assert builder("Bash", {"command": "cd tests && echo x > out.txt"})[0] is False
+    assert builder("Bash", {"command": "cd tests && cat out.txt"})[0] is True
+    tester = make_tester_policy(wt, ("tests",))
+    assert tester("Bash", {"command": "cd tests && echo x > out.txt"})[0] is True
+    assert tester("Bash", {"command": "cd tests && echo x > ../utils.py"})[0] is False
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "T=/tmp/evil; echo x > $T",
+        "T=/tmp/evil && echo x > $T",
+        "echo x &> /tmp/evil",
+        "echo x >| /tmp/evil",
+        "echo x | tee /tmp/evil",
+        "cp utils.py /tmp/evil",
+        "mv tests/test_utils.py /tmp/evil",
+        "rm tests/test_utils.py",
+        "touch /tmp/evil",
+        "dd if=utils.py of=/tmp/evil",
+        "sed -i 's/a/b/' /tmp/evil",
+        "git clean -fd",
+        "git reset --hard",
+        "git checkout -- tests/test_utils.py",
+        "git.exe commit -m x",
+        "cd - && ls",
+        "cd $UNKNOWN && ls",
+    ],
+)
+def test_bash_rejects_additional_write_and_git_escapes(tmp_path: Path, command: str):
+    wt = _worktree(tmp_path)
+    builder = builder_write_policy(wt, ("tests",))
+    allowed, _reason = builder("Bash", {"command": command})
+    assert allowed is False
+
+
+def test_tester_bash_command_writes_stay_inside_write_roots(tmp_path: Path):
+    wt = _worktree(tmp_path)
+    tester = make_tester_policy(wt, ("tests",))
+    assert tester("Bash", {"command": "touch tests/new_test.py"}) == (True, "")
+    assert tester("Bash", {"command": "cp tests/a.py tests/b.py"}) == (True, "")
+    assert tester("Bash", {"command": "rm tests/old.py"}) == (True, "")
+    assert tester("Bash", {"command": "cp tests/a.py utils.py"})[0] is False
+    assert tester("Bash", {"command": "rm utils.py"})[0] is False
+
+
+async def test_pre_tool_hook_denies_when_evidence_publish_fails(tmp_path: Path):
+    class BrokenJS:
+        async def publish(self, *args, **kwargs):
+            raise RuntimeError("nats down")
+
+    hook = make_pre_tool_hook(BrokenJS(), "task-1", "builder")
+    result = await hook(
+        {"tool_name": "Read", "tool_input": {"file_path": "utils.py"}}, "tu-1", None
+    )
+    assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert "evidence" in result["hookSpecificOutput"]["permissionDecisionReason"]
+
+
+async def test_pre_tool_hook_denies_on_policy_exception(tmp_path: Path):
+    def broken_policy(tool_name, tool_input):
+        raise ValueError("bug")
+
+    hook = make_pre_tool_hook(FakeJS(), "task-1", "builder", broken_policy)
+    result = await hook(
+        {"tool_name": "Read", "tool_input": {"file_path": "utils.py"}}, "tu-1", None
+    )
+    assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert "policy error" in result["hookSpecificOutput"]["permissionDecisionReason"]
+
+
+def test_agent_options_are_fail_closed():
+    for role, allowed in ROLE_ALLOWED_TOOLS.items():
+        options = agent_options(
+            role,
+            cwd=Path("/tmp"),
+            system_prompt="system",
+            max_turns=5,
+            model=None,
+            effort=None,
+            env={},
+            hooks={},
+        )
+        assert options.tools == list(allowed)
+        assert options.allowed_tools == list(allowed)
+        assert not set(options.disallowed_tools) & set(allowed)
+        assert options.permission_mode == "dontAsk"
+        assert options.setting_sources == []
+        assert options.mcp_servers == {}
+        assert options.strict_mcp_config is True
+    assert "WebFetch" not in ROLE_ALLOWED_TOOLS["builder"]
+    assert "Bash" not in ROLE_ALLOWED_TOOLS["reviewer"]
+    assert "WebSearch" in ROLE_ALLOWED_TOOLS["researcher"]
+    for role in ("planner", "triage", "reviewer"):
+        assert "Bash" in ROLE_DISALLOWED_TOOLS[role]
+        assert "Write" in ROLE_DISALLOWED_TOOLS[role]

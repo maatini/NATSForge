@@ -62,6 +62,11 @@ async def run(args: argparse.Namespace) -> int:
         test_path = tests_dir / "test_utils.py"
         content = "from utils import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n"
         test_path.write_text(content)
+        escape = os.environ.get("FAKE_TESTER_ESCAPE")
+        if escape:
+            escaped = worktree / escape
+            escaped.parent.mkdir(parents=True, exist_ok=True)
+            escaped.write_text("tampered production code\n")
         await publish_event(
             js,
             make_event(

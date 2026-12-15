@@ -12,14 +12,14 @@ import logging
 import os
 from pathlib import Path
 
-from dotenv import load_dotenv
-
 from agents.harness import (
     DEFAULT_MAX_TURNS,
     FENCE_CAPS,
+    ROLE_ALLOWED_TOOLS,
     AgentText,
     agent_effort,
     agent_model,
+    agent_options,
     agent_provider_name,
     agent_sdk_env,
     clip_head_tail,
@@ -37,7 +37,7 @@ from orchestrator.nats_client import connect_js, publish_event
 logger = logging.getLogger(__name__)
 
 
-RESEARCHER_ALLOWED_TOOLS = ["Read", "Glob", "Grep", "WebSearch", "WebFetch"]
+RESEARCHER_ALLOWED_TOOLS = list(ROLE_ALLOWED_TOOLS["researcher"])
 
 RESEARCHER_SYSTEM = """You are the researcher agent of a software-factory pipeline.
 Look up what is needed to implement the ticket. Do not write code.
@@ -70,7 +70,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 async def run_researcher(args: argparse.Namespace) -> int:
-    load_dotenv()
     worktree = Path(args.worktree).resolve()
     ticket_text = Path(args.ticket).read_text()
     output = Path(args.output)
@@ -106,25 +105,21 @@ async def run_researcher(args: argparse.Namespace) -> int:
         )
         from claude_agent_sdk import (
             AssistantMessage,
-            ClaudeAgentOptions,
             ResultMessage,
             TextBlock,
             query,
         )
 
         policy = read_only_policy(worktree, extra_tools=["WebSearch", "WebFetch"])
-        options = ClaudeAgentOptions(
-            cwd=str(worktree),
+        options = agent_options(
+            "researcher",
+            cwd=worktree,
             system_prompt=RESEARCHER_SYSTEM,
-            permission_mode="acceptEdits",
             max_turns=args.max_turns,
-            allowed_tools=RESEARCHER_ALLOWED_TOOLS,
-            disallowed_tools=["Bash", "Write", "Edit", "NotebookEdit"],
-            hooks=make_hooks(js, task_id, AGENT_RESEARCHER, policy=policy),
             model=model,
             effort=effort,
             env=agent_sdk_env("researcher"),
-            setting_sources=[],
+            hooks=make_hooks(js, task_id, AGENT_RESEARCHER, policy=policy),
         )
         answer = AgentText()
 
@@ -137,7 +132,7 @@ async def run_researcher(args: argparse.Namespace) -> int:
                 answer.add_result(message.result)
         await run_query_with_fallback(
             query, prompt=user_prompt, options=options, role="researcher",
-            on_message=_on_message, reset=answer.clear,
+            on_message=_on_message, reset=answer.clear, require_result=True,
         )
         raw = answer.value()
         if raw:

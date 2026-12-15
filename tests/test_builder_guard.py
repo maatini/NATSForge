@@ -20,10 +20,13 @@ def _worktree(tmp_path: Path) -> Path:
     return create_worktree(repo, "task-1", tmp_path / "wt")
 
 
-def test_read_outside_worktree_is_allowed_for_builder(tmp_path: Path):
+def test_read_outside_worktree_is_denied_for_builder(tmp_path: Path):
     wt = _worktree(tmp_path)
-    allowed, _reason = tool_is_allowed(wt, "Read", {"file_path": str(tmp_path / "notes.md")})
-    assert allowed is True
+    allowed, reason = tool_is_allowed(
+        wt, "Read", {"file_path": str(tmp_path / "notes.md")}
+    )
+    assert allowed is False
+    assert "outside" in reason.lower()
 
 
 def test_bash_working_directory_outside_worktree_is_denied(tmp_path: Path):

@@ -13,7 +13,7 @@ import json
 import os
 import re
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -351,6 +351,29 @@ def _iter_files(worktree: Path, roots: Sequence[str]) -> list[Path]:
             for name in filenames:
                 found.append(Path(dirpath) / name)
     return found
+
+
+def changed_paths(
+    before: Mapping[str, str],
+    after: Mapping[str, str],
+    allow: Sequence[str] = (),
+) -> list[str]:
+    """Paths whose content appeared, disappeared, or changed between snapshots.
+
+    Ephemeral caches and explicit ``allow`` patterns are ignored, matching
+    the gate's ignored-file policy.
+    """
+    changed = [
+        path
+        for path in sorted(set(before) | set(after))
+        if before.get(path) != after.get(path)
+    ]
+    patterns = tuple(EPHEMERAL_IGNORES) + tuple(allow)
+    return [
+        path
+        for path in changed
+        if not any(_ignore_matches(path, pattern) for pattern in patterns)
+    ]
 
 
 def freeze_paths(worktree: Path, roots: Sequence[str]) -> dict[str, str]:

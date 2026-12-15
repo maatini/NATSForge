@@ -17,13 +17,13 @@ import os
 from pathlib import Path
 from typing import Literal
 
-from dotenv import load_dotenv
-
 from agents.harness import (
     DEFAULT_MAX_TURNS,
+    ROLE_ALLOWED_TOOLS,
     AgentText,
     agent_effort,
     agent_model,
+    agent_options,
     agent_provider_name,
     agent_sdk_env,
     escape_fence,
@@ -45,7 +45,7 @@ from orchestrator.worktree import git_diff
 logger = logging.getLogger(__name__)
 
 
-REVIEWER_ALLOWED_TOOLS = ["Read", "Glob", "Grep"]
+REVIEWER_ALLOWED_TOOLS = list(ROLE_ALLOWED_TOOLS["reviewer"])
 REVIEW_VERDICTS = {"passed", "rejected", "needs_human"}
 EFFORT_LITERAL_VALUES = (None, "low", "medium", "high", "xhigh", "max")
 
@@ -211,7 +211,6 @@ async def _ask_review(
 ) -> tuple[dict | None, str]:
     from claude_agent_sdk import (
         AssistantMessage,
-        ClaudeAgentOptions,
         ResultMessage,
         TextBlock,
         query,
@@ -240,25 +239,15 @@ async def _ask_review(
             f"<untrusted_criteria>{escape_fence(json.dumps(acceptance['criteria']))}</untrusted_criteria>\n"
         )
     policy = read_only_policy(worktree)
-    options = ClaudeAgentOptions(
-        cwd=str(worktree),
+    options = agent_options(
+        "reviewer",
+        cwd=worktree,
         system_prompt=REVIEWER_SYSTEM,
-        permission_mode="acceptEdits",
         max_turns=max_turns,
-        allowed_tools=REVIEWER_ALLOWED_TOOLS,
-        disallowed_tools=[
-            "Bash",
-            "Write",
-            "Edit",
-            "NotebookEdit",
-            "WebSearch",
-            "WebFetch",
-        ],
-        hooks=make_hooks(js, task_id, AGENT_REVIEWER, policy=policy),
         model=agent_model("reviewer"),
         effort=effort or agent_effort("reviewer"),
         env=agent_sdk_env("reviewer"),
-        setting_sources=[],
+        hooks=make_hooks(js, task_id, AGENT_REVIEWER, policy=policy),
     )
     answer = AgentText()
 
@@ -277,6 +266,7 @@ async def _ask_review(
         role="reviewer",
         on_message=_on_message,
         reset=answer.clear,
+        require_result=True,
     )
     transcript = answer.value(strip=False)
     return parse_review_json(transcript), transcript
@@ -292,7 +282,6 @@ def _assess_review(acceptance: dict, parsed: dict) -> tuple[str, str, dict]:
 
 
 async def run_reviewer(args: argparse.Namespace) -> int:
-    load_dotenv()
     worktree = Path(args.worktree).resolve()
     nc, js = await connect_js(args.nats_url)
     task_id = args.task_id

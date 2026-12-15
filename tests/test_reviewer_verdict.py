@@ -72,7 +72,6 @@ async def _seed_gate(
 
 
 def _block_dotenv(monkeypatch) -> None:
-    monkeypatch.setattr("agents.reviewer.load_dotenv", lambda: None)
     # A developer shell may export provider keys (and models.toml in
     # the repo root routes roles to them); "no key" must mean no key
     # from any provider, independent of the machine running the suite.

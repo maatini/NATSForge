@@ -70,7 +70,6 @@ def _agent_argv(worktree):
 def test_editing_agent_entrypoint(tmp_path, monkeypatch, agent_environment, module, outcome, error):
     worktree, install_bus = agent_environment
     events, connect, close = install_bus(module)
-    monkeypatch.setattr(module, "load_dotenv", lambda: None)
     role = module.__name__.rsplit(".", 1)[-1]
     query_calls = []
 
@@ -266,3 +265,13 @@ def test_cli_termination_handler_kills_registered_groups(monkeypatch):
         handler(signum, None)
     assert result.value.code == 128 + signal.SIGTERM
     kill.assert_called_once_with()
+
+
+def test_agent_modules_do_not_load_dotenv():
+    import importlib
+    import inspect
+
+    for name in ("builder", "tester", "planner", "triage", "reviewer", "researcher"):
+        module = importlib.import_module(f"agents.{name}")
+        assert not hasattr(module, "load_dotenv")
+        assert "load_dotenv" not in inspect.getsource(module)

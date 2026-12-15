@@ -16,6 +16,35 @@ from orchestrator.sandbox import (
     run_process,
 )
 
+MODELS_TOML = """
+[providers.openrouter]
+base_url = "https://openrouter.ai/api"
+api_key_env = "OPENROUTER_API_KEY"
+
+[providers.deepseek]
+base_url = "https://api.deepseek.com/anthropic"
+api_key_env = "DEEPSEEK_API_KEY"
+
+[roles.builder]
+provider = "openrouter"
+model = "primary-model"
+fallback_provider = "deepseek"
+fallback_model = "fallback-model"
+
+[roles.reviewer]
+provider = "deepseek"
+model = "review-model"
+"""
+
+
+def _model_env(monkeypatch, tmp_path, present: bool = True) -> None:
+    path = tmp_path / ("models.toml" if present else "absent.toml")
+    if present:
+        path.write_text(MODELS_TOML, encoding="utf-8")
+    monkeypatch.setenv("FACTORY_MODELS", str(path))
+    for role in ("TRIAGE", "RESEARCHER", "PLANNER", "TESTER", "BUILDER", "REVIEWER"):
+        monkeypatch.delenv(f"FACTORY_MODEL_{role}", raising=False)
+
 
 def test_env_for_role_strips_api_key_for_verifier_and_testcmd():
     base = {
@@ -36,45 +65,86 @@ def test_env_for_role_strips_api_key_for_verifier_and_testcmd():
         assert env["PATH"] == "/bin"
 
 
-def test_env_for_role_keeps_api_key_for_builder():
+def test_env_for_role_unbound_builder_keeps_global_anthropic_env_only(
+    monkeypatch, tmp_path
+):
+    _model_env(monkeypatch, tmp_path, present=False)
     base = {
         "PATH": "/bin",
         "HOME": "/tmp",
         "ANTHROPIC_API_KEY": "secret",
         "ANTHROPIC_BASE_URL": "https://api.deepseek.com/anthropic",
+        "STRIPE_API_KEY": "unrelated",
         "FACTORY_MODEL": "deepseek-flash",
+        "FACTORY_NOTIFY_WEBHOOK": "https://hooks.example/secret",
         "NATS_URL": "nats://127.0.0.1:4222",
     }
     env = env_for_role("builder", base)
     assert env["ANTHROPIC_API_KEY"] == "secret"
-    assert env["FACTORY_MODEL"] == "deepseek-flash"
     assert env["ANTHROPIC_BASE_URL"].startswith("https://")
+    assert env["FACTORY_MODEL"] == "deepseek-flash"
+    assert "STRIPE_API_KEY" not in env
+    assert "NATS_URL" not in env
+    assert "FACTORY_NOTIFY_WEBHOOK" not in env
 
 
-def test_env_for_role_keeps_models_config_pointer_for_llm_roles_only():
+def test_env_for_role_passes_only_bound_provider_keys(monkeypatch, tmp_path):
+    _model_env(monkeypatch, tmp_path)
     base = {
         "PATH": "/bin",
-        "FACTORY_MODELS": "models.toml",
-        "FACTORY_MODEL": "deepseek-flash",
+        "HOME": "/tmp",
+        "ANTHROPIC_API_KEY": "global-secret",
+        "ANTHROPIC_BASE_URL": "https://api.anthropic.com",
         "OPENROUTER_API_KEY": "sk-or-secret",
         "DEEPSEEK_API_KEY": "sk-ds-secret",
-        "ANTHROPIC_API_KEY": "secret",
+        "STRIPE_API_KEY": "unrelated",
+        "FACTORY_MODELS": str(tmp_path / "models.toml"),
+        "FACTORY_MODEL": "deepseek-flash",
+        "FACTORY_NOTIFY_WEBHOOK": "https://hooks.example/secret",
+        "NATS_URL": "nats://127.0.0.1:4222",
     }
-    for role in ("builder", "planner", "tester", "reviewer", "researcher"):
-        env = env_for_role(role, base)
-        assert env["FACTORY_MODELS"] == "models.toml", role
-        # Provider keys from models.toml must reach the agent process so
-        # it can inject the right one into its SDK subprocess.
-        assert env["OPENROUTER_API_KEY"] == "sk-or-secret", role
-        assert env["DEEPSEEK_API_KEY"] == "sk-ds-secret", role
+    builder = env_for_role("builder", base)
+    assert builder["OPENROUTER_API_KEY"] == "sk-or-secret"
+    assert builder["DEEPSEEK_API_KEY"] == "sk-ds-secret"
+    assert "ANTHROPIC_API_KEY" not in builder
+    assert "ANTHROPIC_BASE_URL" not in builder
+    assert "STRIPE_API_KEY" not in builder
+    assert "FACTORY_MODELS" in builder
+    assert "FACTORY_NOTIFY_WEBHOOK" not in builder
+    assert "NATS_URL" not in builder
+    reviewer = env_for_role("reviewer", base)
+    assert reviewer["DEEPSEEK_API_KEY"] == "sk-ds-secret"
+    assert "OPENROUTER_API_KEY" not in reviewer
+    assert "ANTHROPIC_API_KEY" not in reviewer
+    # A role without a binding keeps the global Anthropic environment.
+    planner = env_for_role("planner", base)
+    assert planner["ANTHROPIC_API_KEY"] == "global-secret"
+    assert "OPENROUTER_API_KEY" not in planner
+    assert "DEEPSEEK_API_KEY" not in planner
     for role in ("verifier", "testcmd"):
         env = env_for_role(role, base)
-        # The config pointer is factory config, but provider keys are
-        # secrets: they must never reach the gate or the test command.
-        assert env["FACTORY_MODELS"] == "models.toml", role
-        assert "OPENROUTER_API_KEY" not in env, role
-        assert "DEEPSEEK_API_KEY" not in env, role
+        assert env["FACTORY_MODELS"].endswith("models.toml")
+        assert "OPENROUTER_API_KEY" not in env
+        assert "DEEPSEEK_API_KEY" not in env
+        assert "STRIPE_API_KEY" not in env
 
+
+def test_env_for_role_role_override_uses_global_anthropic_env(
+    monkeypatch, tmp_path
+):
+    _model_env(monkeypatch, tmp_path)
+    monkeypatch.setenv("FACTORY_MODEL_BUILDER", "override-model")
+    base = {
+        "PATH": "/bin",
+        "ANTHROPIC_API_KEY": "global-secret",
+        "ANTHROPIC_BASE_URL": "https://api.anthropic.com",
+        "OPENROUTER_API_KEY": "sk-or-secret",
+        "DEEPSEEK_API_KEY": "sk-ds-secret",
+    }
+    env = env_for_role("builder", base)
+    assert env["ANTHROPIC_API_KEY"] == "global-secret"
+    assert "OPENROUTER_API_KEY" not in env
+    assert "DEEPSEEK_API_KEY" not in env
 
 async def test_run_process_timeout_kills_child_process_group(tmp_path: Path):
     script = tmp_path / "hang.py"

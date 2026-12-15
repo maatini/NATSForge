@@ -21,14 +21,14 @@ import re
 from pathlib import Path
 from typing import Any
 
-from dotenv import load_dotenv
-
 from agents.harness import (
     DEFAULT_MAX_TURNS,
     FENCE_CAPS,
+    ROLE_ALLOWED_TOOLS,
     AgentText,
     agent_effort,
     agent_model,
+    agent_options,
     agent_provider_name,
     agent_sdk_env,
     fenced_block,
@@ -52,7 +52,7 @@ from orchestrator.nats_client import connect_js, publish_event
 logger = logging.getLogger(__name__)
 
 
-TRIAGE_ALLOWED_TOOLS = ["Read", "Glob", "Grep"]
+TRIAGE_ALLOWED_TOOLS = list(ROLE_ALLOWED_TOOLS["triage"])
 
 TRIAGE_SYSTEM = """You are the triage agent of a software-factory pipeline.
 Read the ticket and inspect the repository read-only (Read, Glob, Grep
@@ -213,7 +213,6 @@ def _validate(text: str, signals: RepoSignals) -> tuple[Any, dict[str, Any] | No
 
 
 async def run_triage(args: argparse.Namespace) -> int:
-    load_dotenv()
     worktree = Path(args.worktree).resolve()
     ticket_text = Path(args.ticket).read_text()
     output = Path(args.output)
@@ -254,33 +253,22 @@ async def run_triage(args: argparse.Namespace) -> int:
         )
         from claude_agent_sdk import (
             AssistantMessage,
-            ClaudeAgentOptions,
             ResultMessage,
             TextBlock,
             query,
         )
 
-        options = ClaudeAgentOptions(
-            cwd=str(worktree),
+        options = agent_options(
+            "triage",
+            cwd=worktree,
             system_prompt=TRIAGE_SYSTEM,
-            permission_mode="acceptEdits",
             max_turns=args.max_turns,
-            allowed_tools=TRIAGE_ALLOWED_TOOLS,
-            disallowed_tools=[
-                "Write",
-                "Edit",
-                "NotebookEdit",
-                "WebSearch",
-                "WebFetch",
-                "Bash",
-            ],
-            hooks=make_hooks(
-                js, task_id, "triage", policy=read_only_policy(worktree)
-            ),
             model=model,
             effort=effort,
             env=agent_sdk_env("triage"),
-            setting_sources=[],
+            hooks=make_hooks(
+                js, task_id, "triage", policy=read_only_policy(worktree)
+            ),
         )
 
         answer = AgentText()
@@ -295,7 +283,7 @@ async def run_triage(args: argparse.Namespace) -> int:
                     answer.add_result(message.result)
             await run_query_with_fallback(
                 query, prompt=current_prompt, options=options, role="triage",
-                on_message=_on_message, reset=answer.clear,
+                on_message=_on_message, reset=answer.clear, require_result=True,
             )
             return answer.value()
 

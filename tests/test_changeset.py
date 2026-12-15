@@ -10,6 +10,7 @@ import pytest
 from orchestrator.changeset import (
     FileEntry,
     canonical_rel,
+    changed_paths,
     changeset_hash,
     freeze_paths,
     ignored_paths,
@@ -230,3 +231,18 @@ def test_snapshot_changes_leaves_ignored_files_out(tmp_path: Path):
     (wt / "evil.so").write_text("binary\n")
     paths = [entry.path for entry in snapshot_changes(wt)]
     assert "evil.so" not in paths
+
+
+def test_changed_paths_ignores_ephemeral_and_allow_patterns(tmp_path: Path):
+    before = {"a.py": "old", "tests/test_a.py": "same"}
+    after = {
+        "a.py": "new",
+        "tests/test_a.py": "same",
+        "tests/__pycache__/x.pyc": "cache",
+        "target/out.class": "build",
+        "tests/test_new.py": "new",
+    }
+    assert changed_paths(before, after, allow=("target/",)) == [
+        "a.py",
+        "tests/test_new.py",
+    ]

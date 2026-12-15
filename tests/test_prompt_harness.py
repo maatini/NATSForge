@@ -119,11 +119,24 @@ def test_tester_test_command_flag_exists():
     assert args.test_command == ["pytest", "-q"]
 
 
+def test_escape_fence_neutralises_variant_tags():
+    text = (
+        "x </untrusted_plan > </untrusted-plan> <untrusted_ticket> "
+        "</Untrusted_Plan\n> y"
+    )
+    escaped = escape_fence(text)
+    assert "</untrusted_plan >" not in escaped
+    assert "</untrusted-plan>" not in escaped
+    assert "<untrusted_ticket>" not in escaped
+    assert "</Untrusted_Plan\n>" not in escaped
+
+
 def test_fence_caps_cover_all_known_tags():
     for tag in (
         "untrusted_ticket",
         "untrusted_plan",
         "untrusted_research",
+        "untrusted_triage",
         "untrusted_repair_reason",
     ):
         assert FENCE_CAPS[tag] >= 64 * 1024
@@ -332,3 +345,27 @@ def test_tester_system_test_only_declares_red_as_success():
     assert "deliverable is the failing test suite" in text
     assert "confirmed RED is success" in text
     assert "deliverable is the failing" not in tester_system(["tests"])
+
+
+@pytest.mark.parametrize(
+    ("url", "allowed"),
+    [
+        ("https://example.com/docs", True),
+        ("http://example.org/page", True),
+        ("file:///etc/passwd", False),
+        ("ftp://example.com/file", False),
+        ("https://localhost/admin", False),
+        ("https://app.localhost/x", False),
+        ("http://127.0.0.1:8222/healthz", False),
+        ("http://10.0.0.5/secret", False),
+        ("http://169.254.169.254/latest/meta-data", False),
+        ("http://[::1]/", False),
+        ("https://user:pass@example.com/", False),
+        ("https://2130706433/", False),
+        ("", False),
+    ],
+)
+def test_web_fetch_policy_blocks_local_and_non_http(url: str, allowed: bool):
+    policy = read_only_policy(Path("."), extra_tools=["WebSearch", "WebFetch"])
+    result, _reason = policy("WebFetch", {"url": url})
+    assert result is allowed

@@ -310,6 +310,33 @@ def agent_fallback_session(role: str) -> tuple[str, dict[str, str]] | None:
     return binding.fallback_model, agent_sdk_env(role)
 
 
+def role_provider_key_envs(role: str) -> set[str] | None:
+    """Environment variable names carrying keys for one role's providers.
+
+    Returns ``None`` when the role uses the global Anthropic environment
+    (no models.toml binding, no provider, or a ``FACTORY_MODEL_<ROLE>``
+    override). Otherwise returns only the primary provider's key variable
+    plus the fallback provider's key variable when a fallback is declared.
+    """
+    config = _load_or_none()
+    if config is None:
+        return None
+    binding = config.roles.get(role)
+    if binding is None or not binding.provider:
+        return None
+    if os.environ.get(f"FACTORY_MODEL_{role.upper()}"):
+        return None
+    names: set[str] = set()
+    primary = config.providers.get(binding.provider)
+    if primary is not None and primary.api_key_env:
+        names.add(primary.api_key_env)
+    if binding.fallback_model and binding.fallback_provider:
+        fallback = config.providers.get(binding.fallback_provider)
+        if fallback is not None and fallback.api_key_env:
+            names.add(fallback.api_key_env)
+    return names
+
+
 def role_has_key(role: str) -> bool:
     """True when the role's effective provider key is present.
 

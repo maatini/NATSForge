@@ -47,7 +47,6 @@ async def test_researcher_reports_actual_sdk_effort(tmp_path, monkeypatch):
     ])
     monkeypatch.setenv("FACTORY_MODELS", str(tmp_path / "missing"))
     monkeypatch.setenv("FACTORY_EFFORT_RESEARCHER", "medium")
-    monkeypatch.setattr(researcher, "load_dotenv", lambda: None)
     monkeypatch.setattr(researcher, "connect_js", AsyncMock(return_value=(AsyncMock(), object())))
     publish = AsyncMock()
     query = AsyncMock()

@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from orchestrator.models import role_provider_key_envs
+
 Role = Literal[
     "triage",
     "planner",
@@ -47,16 +49,6 @@ _KEEP = frozenset(
         "USER",
         "LOGNAME",
         "PYTHONPATH",
-        "NATS_URL",
-    "FACTORY_MODEL",
-    "FACTORY_MODEL_TRIAGE",
-    "FACTORY_MODEL_RESEARCHER",
-    "FACTORY_MODEL_PLANNER",
-    "FACTORY_MODEL_TESTER",
-    "FACTORY_MODEL_BUILDER",
-    "FACTORY_MODEL_REVIEWER",
-    "FACTORY_MODELS",
-    "FACTORY_ROOT",
         "SYSTEMROOT",
         "WINDIR",
         "COMSPEC",
@@ -65,6 +57,35 @@ _KEEP = frozenset(
     }
 )
 
+# Non-secret factory configuration that child processes may need. Secrets
+# and operator-only settings (notification webhooks, UI roots, host
+# allowlists, repair/timeout budgets) are deliberately absent.
+_FACTORY_CHILD_ENV = frozenset(
+    {
+        "FACTORY_ROOT",
+        "FACTORY_MODELS",
+        "FACTORY_MODEL",
+        "FACTORY_EFFORT",
+        "FACTORY_MODEL_TRIAGE",
+        "FACTORY_MODEL_RESEARCHER",
+        "FACTORY_MODEL_PLANNER",
+        "FACTORY_MODEL_TESTER",
+        "FACTORY_MODEL_BUILDER",
+        "FACTORY_MODEL_REVIEWER",
+        "FACTORY_EFFORT_TRIAGE",
+        "FACTORY_EFFORT_RESEARCHER",
+        "FACTORY_EFFORT_PLANNER",
+        "FACTORY_EFFORT_TESTER",
+        "FACTORY_EFFORT_BUILDER",
+        "FACTORY_EFFORT_REVIEWER",
+        "FACTORY_REVIEW_MODE",
+        "FACTORY_LIVE_METER",
+        "FACTORY_LOG_LEVEL",
+        "FACTORY_MAX_TURNS",
+        "FACTORY_SANDBOX",
+        "FACTORY_SANDBOX_IMAGE",
+    }
+)
 
 class SandboxError(RuntimeError):
     """Requested confinement cannot be applied."""
@@ -110,21 +131,27 @@ def kill_active_processes() -> int:
 
 
 def env_for_role(role: Role, base: Mapping[str, str]) -> dict[str, str]:
-    """Copy a minimal environment for ``role``. Secrets stay off verifier/tests."""
+    """Copy a minimal environment for ``role``. Secrets stay role-scoped."""
     env: dict[str, str] = {}
     for key, value in base.items():
-        if key in _KEEP or key.startswith("FACTORY_") or key.startswith("FAKE_"):
+        if key in _KEEP or key in _FACTORY_CHILD_ENV or key.startswith("FAKE_"):
             env[key] = value
-            continue
-        if role in LLM_ROLES and (
-            key.startswith("ANTHROPIC_") or key.endswith("_API_KEY")
-        ):
-            # Provider keys named in models.toml (OPENROUTER_API_KEY,
-            # DEEPSEEK_API_KEY, ...) travel to the agent process; the
-            # agent injects the role's own key as ANTHROPIC_API_KEY for
-            # its SDK subprocess. LLM roles already receive the global
-            # ANTHROPIC_API_KEY, so this adds no new trust level.
+        elif key == "NATS_URL" and role not in LLM_ROLES:
+            # LLM agents receive --nats-url on argv; keeping the bare URL
+            # out of their shell environment removes an easy evidence path.
             env[key] = value
+    if role in LLM_ROLES:
+        key_envs = role_provider_key_envs(role)
+        if key_envs is None:
+            # Unbound roles (or a FACTORY_MODEL_<ROLE> override) keep the
+            # historical global Anthropic environment.
+            for key, value in base.items():
+                if key.startswith("ANTHROPIC_"):
+                    env[key] = value
+        else:
+            for key in key_envs:
+                if key in base:
+                    env[key] = base[key]
     for key in list(env):
         if key.startswith("AWS_") or key in {"GITHUB_TOKEN", "SSH_AUTH_SOCK"}:
             env.pop(key, None)
