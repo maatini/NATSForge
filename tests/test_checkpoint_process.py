@@ -103,9 +103,9 @@ def _argv(tmp_path, repo, root, launcher, strategy, nats_url):
 ])
 async def test_killed_child_resumes_once(nats_url, tmp_path, point, launcher, case):
     root = tmp_path / "wt"
-    examples = tmp_path / "examples"
-    examples.mkdir()
-    repo = _copy_target(examples)
+    targets = tmp_path / "targets"
+    targets.mkdir()
+    repo = _copy_target(targets)
     strategy = "research-only" if case == "output" else "implement"
     task, argv = _argv(tmp_path, repo, root, launcher, strategy, nats_url)
     env = dict(os.environ, NATS_URL=nats_url)

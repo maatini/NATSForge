@@ -1,12 +1,29 @@
 # Ergebnisqualität unabhängig prüfen
 
-Stand 13. Dezember 2026 · [Abnahme der Auftragskonsistenz](#abnahme-der-auftragskonsistenz-vom-13-dezember-2026) · [Ergebnismatrix der CLI](../README.md#ergebnis-eines-laufs)
+Stand 15. Dezember 2026 · [Abnahme der Auftragskonsistenz](#abnahme-der-auftragskonsistenz-vom-13-dezember-2026) · [Ergebnismatrix der CLI](../README.md#ergebnis-eines-laufs)
 
 [Unabhängige Qualitätssicherung · Offline-Kalibrierung und A–D-Probelauf](REVIEW-CALIBRATION.md) · [Entwicklungsplan](superpowers/plans/2026-12-14-unabhaengige-qualitaetssicherung.md) · 14.12.2026, keine Betriebsfreigabe.
 
 Die [Projektbewertung vom 13. Dezember 2026](ANALYSE.md) ordnet die Messungen für `268d23a` ein. Die 79/100 Punkte sind ein gewichtetes technisches Urteil, keine Lieferquote. Siehe insbesondere den [Vergleich von Vertrags- und Prüfkriterien](ANALYSE.md#drei-reproduzierte-befunde).
 
 Bei `search(["SS"], "ß")` ist `["SS"]` der erwartete Treffer. Die frühere Prüfung akzeptierte `query.lower() in s.casefold()`. Der [Qualitätskatalog v4](../scripts/quality/catalog.py) prüft beide Argumente mit Unicode-Beispielen. Eine korrekte Suche ohne die geforderten Regressionstests scheitert unabhängig davon an den beiden Testkriterien.
+
+## Teststand vom 15. Dezember 2026
+
+Basis `dc7f2a2` mit zwei Korrekturen am Testaufbau, ohne Änderungen am
+Produktivcode. Linux ARM64, Python 3.11.18, Go 1.27.5 und ein isolierter
+NATS-Server 2.11.17 mit JetStream. Für die Wiederanlauftests liegt das
+Testprojekt wie im Monitor unter `targets/` statt `examples/`.
+
+| Prüfung | Ergebnis |
+|---|---|
+| `mise run test` | 1.494 schnelle Tests bestanden |
+| `mise run test:all` | 1.670 bestanden, davon 176 Integrationstests, keine übersprungen |
+| [Coverage und Größenlimits](../README.md#tests) | 89,61 % Zeilenabdeckung der schnellen Suite (Minimum 85 %), alle 25 Modulgrenzen und Größenlimits eingehalten |
+| `mise run lint` und `mise run typecheck` | Ruff ohne Befund, mypy ohne Fehler in 84 Dateien |
+
+Die Zahlen belegen den lokalen Testlauf, keine Modellqualität oder
+Dauerlast. Live-Modellvergleiche und `bench:stream` sind separate Prüfungen.
 
 ## Pilot wiederholen
 
@@ -96,10 +113,12 @@ kurzlebige Testverzeichnisse, keine Änderungen an Beispielprojekten. Pro Fall
 sind Bestandstests und ggf. `go.mod` geschützt. Zwei verschiedene Teillösungen
 müssen bei den unabhängigen Prüfungen scheitern, nicht am Dateischutz.
 
-Auf dieser Linux-Umgebung: **13/15 Szenarien prüfbar, 13 Referenzen bestanden,
-26 Teillösungen abgelehnt**. `cap-mf2` und `floor-mf2` sind mangels `go`
-ungeprüft. Der Kataloglauf endet bei ungeprüften Fällen mit Status 1. Mit Go
-ab Version 1.20 vor einer Aufnahme in eine spätere Serie erneut kalibrieren.
+Am 15. Dezember 2026 mit Go 1.27.5: **15/15 Referenzen angenommen,
+30/30 Teillösungen abgelehnt**. Am 13. Dezember waren ohne Go nur 13 Fälle
+prüfbar. Bei `cap-mf2` und `floor-mf2` fehlen im unveränderten Ausgangscode
+`Capped` bzw. `AtLeast`. Die Abnahmetests kompilieren dort nicht. Der Test
+prüft deshalb ausdrücklich auf `Unchecked` (kein Testurteil). Für beide
+Teillösungen pro Fall bleibt ein tatsächliches negatives Testurteil Pflicht.
 Nicht in die geplanten 20 oder 180 Vergleichsläufe aufnehmen.
 
 ## Modellvergleich offline vorbereiten

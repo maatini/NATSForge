@@ -20,8 +20,14 @@ def test_multifile_controls(case):
     assert len(case.controls) >= 2
     for candidate in case.controls:
         assert assess_scenario(case, candidate) == (case.ticket,)
-    for candidate in (case.baseline, {}):
-        assert assess_scenario(case, candidate)
+    # The original Go APIs lack Capped/AtLeast. The acceptance tests cannot
+    # compile, so neither TestExisting nor TestAcceptance has a verdict.
+    if case.id in {"cap-mf2", "floor-mf2"}:
+        with pytest.raises(Unchecked, match="^missing Go test verdicts$"):
+            assess_scenario(case, case.baseline)
+    else:
+        assert assess_scenario(case, case.baseline)
+    assert assess_scenario(case, {})
     for path in case.protected:
         assert case.reference[path] == case.baseline[path]
     for path in (*case.protected, "extra.py"):
