@@ -52,7 +52,12 @@ class Verdicts:
     def consume(self, event: dict[str, Any]) -> None:
         kind = event.get("type", "")
         payload = event.get("payload") or {}
-        if kind in GATE_EVENTS:
+        if kind == "factory.repair.started" and not payload.get("manual"):
+            if self.gate == "passed":
+                self.gate = "pending"
+            self.review = self.human = "missing"
+            self.sealed_hash = self.review_id = ""
+        elif kind in GATE_EVENTS:
             self.gate = GATE_EVENTS[kind]
         elif kind == "factory.agent.started" and role_of(event) == "reviewer":
             self.review = "pending"

@@ -2,7 +2,7 @@
 {% block title %}Run starting…{% endblock %}
 {% block content %}
 <p><a href="/">All tasks</a></p>
-<h1>Run starting</h1>
+<h1>{{ (run and run.run_title) or "Run starting" }}</h1>
 <p class="muted">Task <code>{{ task_id }}</code> · no FACTORY events yet.</p>
 {% include "partials/run_console.html" %}
 {% if run and not run.active %}

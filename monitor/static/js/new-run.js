@@ -1,15 +1,36 @@
   (function () {
     var examples = window.__examples || [];
+    const ticket = document.getElementById('ticket');
+    const title = document.getElementById('run-title');
+    let edited = !!title.value;
+    function suggest(filename = '') {
+      if (edited) return;
+      let first = '', fence = '';
+      for (const raw of ticket.value.split('\n')) {
+        const line = raw.trim();
+        if (/^(```|~~~)/.test(line)) {
+          if (!fence || line.startsWith(fence)) fence = fence ? '' : line.slice(0, 3);
+          continue;
+        }
+        if (fence || /^(?:[<>!|]|---)/.test(line)) continue;
+        const text = line.replace(/^(?:#{1,6}|[-*+])\s+/, '').replace(/^[ *#`]+|[ *#`]+$/g, '').replace(/\s+/g, ' ');
+        if (!text || /^(ticket|task|aufgabe|anforderungen|requirements|description|beschreibung|ziel|goal|acceptance criteria|akzeptanzkriterien):?$/i.test(text)) continue;
+        if (/^#{1,6}\s+/.test(line)) { first = text; break; }
+        if (!first) first = text;
+      }
+      const fallback = filename.replace(/\.(md|markdown|txt)$/i, '').replace(/[-_]+/g, ' ');
+      const label = first || (/^(ticket|task)$/i.test(fallback) ? '' : fallback);
+      title.value = label.length > 100 ? label.slice(0, 99).trimEnd() + '…' : label;
+    }
+    title.addEventListener('input', () => { edited = !!title.value.trim(); });
+    ticket.addEventListener('input', () => suggest());
+    suggest();
     function loadExample(index) {
-      var ex = examples[Number(index)];
-      if (!ex) return;
-      var ticket = document.getElementById('ticket');
-      var name = document.getElementById('ticket-name');
-      if (name && !name.value) name.value = ex.name;
-      if (!ticket) return;
+      const ex = examples[Number(index)];
+      if (!ex || index === '') return;
       fetch('/examples/' + encodeURIComponent(ex.name))
-        .then(function (res) { return res.text(); })
-        .then(function (text) { ticket.value = text; })
+        .then(function (res) { if (!res.ok) throw new Error(); return res.text(); })
+        .then(function (text) { ticket.value = text; suggest(ex.name); })
         .catch(function () {});
     }
     var select = document.getElementById('example-select');
@@ -25,9 +46,8 @@
         if (!chosen) return;
         var reader = new FileReader();
         reader.onload = function () {
-          document.getElementById('ticket').value = reader.result;
-          var name = document.getElementById('ticket-name');
-          if (name && !name.value) name.value = chosen.name;
+          ticket.value = reader.result;
+          suggest(chosen.name);
         };
         reader.readAsText(chosen);
       });

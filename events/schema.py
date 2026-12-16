@@ -9,11 +9,14 @@ Legacy events remain readable on the unscoped `factory.*` subjects.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any
+
+from events.review_pair import valid_review_pair
 
 STREAM_NAME = "FACTORY"
 STREAM_SUBJECTS = ["factory.>"]
@@ -84,6 +87,11 @@ def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def plan_publication(path: str, text: str) -> dict[str, Any]:
+    """Bind the exact UTF-8 bytes written by a planner to this publication."""
+    return {"path": path, "chars": len(text), "planHash": hashlib.sha256(text.encode()).hexdigest()}
+
+
 def make_event(
     task_id: str,
     agent_id: str,
@@ -136,6 +144,26 @@ def validate_event(event: dict[str, Any]) -> None:
         or not event["payload"].get("changesetHash") or not valid_acceptance(event["payload"]["acceptance"])
     ):
         raise ValueError("invalid acceptance evidence")
+    if "planHash" in event["payload"] and (
+        event["type"] != "factory.plan.published" or event["agentId"] != AGENT_PLANNER
+        or not isinstance(event["payload"]["planHash"], str)
+        or not re.fullmatch(r"[0-9a-f]{64}", event["payload"]["planHash"])
+    ):
+        raise ValueError("invalid plan hash")
+    if "failureCode" in event["payload"] and (
+        event["type"] != "factory.gate.rejected" or event["agentId"] != AGENT_VERIFIER
+        or event["payload"]["failureCode"] not in ("tests", "docs-scope", "criterion")
+    ):
+        raise ValueError("invalid verifier failure code")
+    if "reviewPair" in event["payload"]:
+        pair = event["payload"]["reviewPair"]
+        if (
+            event["type"] not in ("factory.review.passed", "factory.review.rejected", "factory.review.needs_human")
+            or not valid_review_pair(pair)
+            or pair["taskId"] != event["taskId"]
+            or pair["changesetHash"] != event["payload"].get("changesetHash")
+        ):
+            raise ValueError("invalid review pair evidence")
     if event["type"] not in SUBJECTS:
         raise ValueError(f"unknown event type: {event['type']}")
 

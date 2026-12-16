@@ -142,5 +142,5 @@ async def test_failed_attempt_cannot_lend_its_assessment_to_the_next(tmp_path, l
     monkeypatch.setattr(p, "_plan", AsyncMock(side_effect=AssertionError("unexpected planner")))
     assert (await p.execute()).exit_code == 1
     result = await p.execute()
-    assert "did not publish" in result.reason
+    assert "unresolved recovery reservation" in result.reason
     p._plan.assert_not_awaited()

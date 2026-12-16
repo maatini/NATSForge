@@ -91,6 +91,9 @@ class TriageStageMixin(PipelineContextBase):
         if self._classification_signals().has_write_roots:
             cmd.append("--has-write-roots")
         cmd += self._effort_flag("triage")
+        if self.state.recovery:
+            cmd += ["--triage-retries", str(self.state.order["recovery"]["triageRetries"])]
+        await self._reserve("triage")
         code, out, timed_out = await _run_process(
             cmd, self._stage_timeout(), self.env, "triage"
         )

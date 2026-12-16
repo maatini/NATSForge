@@ -45,6 +45,7 @@ class PipelineState:
     review: str = "missing"
     review_hash: str = ""
     review_mode: str = ""
+    recovery: dict[str, Any] = field(default_factory=dict)
     repairs: int = 0
     builder_attempts: int = 0
     attempt_repair_reason: str | None = None
@@ -93,6 +94,7 @@ class PipelineState:
             "review": self.review,
             "reviewHash": self.review_hash,
             "reviewMode": self.review_mode,
+            "recovery": self.recovery,
             "repairs": self.repairs,
             "builderAttempts": self.builder_attempts,
             "attemptRepairReason": self.attempt_repair_reason,
@@ -192,6 +194,7 @@ class PipelineState:
             review=_text(data, "review") or "missing",
             review_hash=_text(data, "reviewHash"),
             review_mode=_text(data, "reviewMode"),
+            recovery=data.get("recovery", {}),
             repairs=repairs,
             builder_attempts=builder_attempts,
             attempt_repair_reason=_optional_text(data, "attemptRepairReason"),
@@ -268,7 +271,7 @@ def _validate_checkpoint(data: Mapping[str, Any]) -> str:
         stage = stage[3:]
     if stage not in STAGES:
         raise StateError(f"unknown pipeline stage: {stage!r}")
-    for key in ("order", "roles", "files", "acceptance"):
+    for key in ("order", "roles", "files", "acceptance", "recovery"):
         if not isinstance(data.get(key, {}), dict):
             raise StateError(f"invalid checkpoint {key}")
     for key in ("delivered", "applying"):

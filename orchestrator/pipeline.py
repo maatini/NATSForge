@@ -58,6 +58,7 @@ from orchestrator.pipeline_state import (  # noqa: F401  (re-exported)
 )
 from orchestrator.pipeline_types import PipelinePaths, PipelineResult  # noqa: F401  (re-exported)
 from orchestrator.policy import is_valid_task_id
+from orchestrator.recovery import remaining, task_owner
 from orchestrator.run_spec import RunSpec
 from orchestrator.stages_build import BuildGateMixin
 from orchestrator.stages_plan import PlanStageMixin
@@ -245,6 +246,13 @@ class Pipeline(
     # -- run ---------------------------------------------------------------
 
     async def execute(self) -> PipelineResult:
+        try:
+            with task_owner(self.worktree_root, self.task_id):
+                return await self._execute_owned()
+        except (StateError, OSError) as exc:
+            return self._result(error=str(exc))
+
+    async def _execute_owned(self) -> PipelineResult:
         self.nc, self.js = await connect_js(self.nats_url)
         self.worktree = None
         self.completion_seen = False
@@ -386,6 +394,8 @@ class Pipeline(
             check_files(self.state, paths)
             if stage == "done":
                 verify_artifacts(self.state, paths, self.worktree_path)
+        if self.state.recovery:
+            self.state.recovery["active"] = None
         self.state.stage = stage
         if stage == "done":
             self.state.completion = self._completion_event()
@@ -418,7 +428,7 @@ class Pipeline(
 
     def _stage_timeout(self) -> int:
         _turns, timeout, _repairs = self._budgets()
-        return timeout
+        return remaining(self.state, timeout)
 
     def _research_module(self) -> str:
         return self.researcher or "agents.researcher"

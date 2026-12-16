@@ -60,6 +60,8 @@ async def run(args: argparse.Namespace) -> int:
         skip = os.environ.get("FAKE_BUILDER_SKIP") == "1" and not stamp.exists()
         if skip:
             stamp.write_text("skip\n")
+            # A product failure (pytest exit 1), not an import/collection error.
+            (worktree / "utils.py").write_text("def add(a, b):\n    return a - b  # intentionally wrong\n")
         else:
             ticket = Path(args.ticket).read_text()
             content = "def add(a, b):\n    return a + b\n"

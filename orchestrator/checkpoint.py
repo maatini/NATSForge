@@ -21,10 +21,13 @@ from orchestrator.models import LLM_ROLES, agent_effort, agent_model, load_model
 from orchestrator.pipeline_context import PipelineContextBase
 from orchestrator.pipeline_state import PipelineState, StateError
 from orchestrator.pipeline_types import PipelinePaths
+from orchestrator.recovery import policy
+from orchestrator.review_pair import PROTOCOL
 from orchestrator.run_spec import RunSpec
 from orchestrator.strategies import CATALOG_VERSION, STAGES, get_strategy
+from orchestrator.test_contract import TEST_CONTRACT_VERSION
 
-VERSION = 2
+VERSION = 3
 
 
 def fingerprint(data: Any) -> str:
@@ -59,13 +62,18 @@ def order_record(
     worktree: Path,
     *,
     signals: dict[str, bool] | None = None,
+    started: int | None = None,
 ) -> dict[str, Any]:
     ticket = p.ticket_bytes
     if ticket is None and p.triage.outcome == "run":
         raise StateError(f"ticket unreadable: {p.original_ticket}")
     record = {
         "version": VERSION,
+        "recovery": dict(policy(p.operator_timeout, p.operator_max_repairs),
+                         started=p.state.recovery["started"] if started is None else started),
         "acceptanceVersion": 1,
+        "reviewProtocol": PROTOCOL,
+        "testContractVersion": TEST_CONTRACT_VERSION,
         "ticketPath": str(p.original_ticket),
         "ticketSha256": hashlib.sha256(ticket).hexdigest()
         if ticket is not None
@@ -99,7 +107,9 @@ def resume_spec(spec: RunSpec, state: PipelineState) -> RunSpec:
 
 
 def check_order(p: PipelineContextBase, worktree: Path, state: PipelineState) -> None:
-    current = order_record(p, worktree, signals=state.order["signals"])
+    if not isinstance(state.recovery, dict) or type(state.recovery.get("started")) is not int:
+        raise StateError("invalid recovery start")
+    current = order_record(p, worktree, signals=state.order["signals"], started=state.recovery["started"])
     if "docsScope" in state.order:
         raise StateError("legacy docsScope checkpoint: new task required")
     for name in current:
@@ -124,7 +134,7 @@ def resolve_roles(p: PipelineContextBase) -> None:
             "turns": turns,
             "model": settings["model"],
             "effort": effort_at_least(settings["effort"], EFFORT_FLOOR.get(level)),
-            "timeout": p._stage_timeout() if level else p.timeout,
+            "timeout": state.effective_timeout if level else p.timeout,
         }
 
 

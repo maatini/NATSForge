@@ -117,6 +117,8 @@ async def test_real_parsers_receive_the_bound_order_across_resume(tmp_path, nats
         assert settings["turns"] == args.max_turns == 80
         assert settings["timeout"] == timeout == 46
         assert settings["effort"] == args.effort == "high"
+        if role in ("triage", "planner"):
+            assert getattr(args, f"{role}_retries") == 1
         if role == "reviewer":
             assert not hasattr(args, "ticket")
         else:

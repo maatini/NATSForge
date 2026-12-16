@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from events.schema import SUBJECTS, make_event
+from events.schema import SUBJECTS, make_event, plan_publication
 from orchestrator.nats_client import connect_js, publish_event
 
 PLAN_TEXT = (
@@ -50,6 +50,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--architecture", default=None)
     parser.add_argument("--effort", default=None)
     parser.add_argument("--has-write-roots", action="store_true")
+    parser.add_argument("--triage-retries", type=int, default=1)
+    parser.add_argument("--planner-retries", type=int, default=1)
     parser.add_argument("--probe-role", required=True)
     return parser.parse_args(argv)
 
@@ -103,14 +105,14 @@ async def run(args: argparse.Namespace) -> int:
         elif role == "planner":
             out_path = Path(args.output)
             out_path.parent.mkdir(parents=True, exist_ok=True)
-            out_path.write_text(PLAN_TEXT)
+            out_path.write_bytes(PLAN_TEXT.encode())
             await publish_event(
                 js,
                 make_event(
                     task_id,
                     role,
                     SUBJECTS["factory.plan.published"],
-                    {"path": str(out_path), "chars": len(PLAN_TEXT)},
+                    plan_publication(str(out_path), PLAN_TEXT),
                 ),
             )
         elif role == "tester":

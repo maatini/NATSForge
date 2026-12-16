@@ -23,13 +23,16 @@ import hashlib
 import ipaddress
 import json
 import os
+import random
 import re
 import sys
 from collections.abc import Callable, Sequence
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from agents.provider_errors import _provider_error_status, is_provider_error
 from events.schema import SUBJECTS, make_event, summarize_tool_input
 from orchestrator.models import (  # noqa: F401  (re-exported for agents)
     agent_effort,
@@ -528,10 +531,17 @@ def _hook_deny(reason: str) -> dict[str, Any]:
     }
 
 
+# Hooks can run in child tasks: mutate the inherited flag rather than rebinding it.
+_effects: ContextVar[list[bool] | None] = ContextVar("sdk_effects", default=None)
+
+
 def make_pre_tool_hook(js, task_id: str, agent_id: str, policy: Policy | None = None):
     async def on_pre_tool(input_data, tool_use_id, context):
         tool_name = input_data.get("tool_name", "unknown")
         tool_input = input_data.get("tool_input") or {}
+        effects = _effects.get()
+        if effects is not None and tool_name not in READ_TOOLS:
+            effects[0] = True
         try:
             allowed, reason = (
                 policy(tool_name, tool_input) if policy is not None else (True, "")
@@ -669,51 +679,7 @@ def role_max_turns(role: str, operator_max_turns: int) -> int:
 # from the role's fallback binding (agent_fallback_session). The retry
 # is deliberately narrow: exactly once, and only on provider/model
 # errors -- validation, policy and programming errors surface as-is.
-# Evidence from the failed attempt (tool/file events already published
-# via hooks) stays in the stream; the replayed session is a second,
-# complete attempt whose outcome governs.
-
-_API_ERROR_RE = re.compile(r"API Error:?\s*(\d{3})", re.IGNORECASE)
-_RETRYABLE_STATUS = frozenset(
-    {401, 403, 404, 408, 409, 425, 429, 500, 502, 503, 504, 529}
-)
-_PROVIDER_PHRASES = (
-    "not a valid model",
-    "invalid model",
-    "model not found",
-    "unknown model",
-    "rate limit",
-    "too many requests",
-    "overloaded",
-    "service unavailable",
-)
-
-
-def _provider_error_status(exc: BaseException) -> int | None:
-    data = getattr(exc, "data", None)
-    if isinstance(data, dict):
-        for key in ("api_error_status", "status", "status_code", "code"):
-            value = data.get(key)
-            if isinstance(value, int) and 100 <= value <= 999:
-                return value
-    match = _API_ERROR_RE.search(str(exc))
-    return int(match.group(1)) if match else None
-
-
-def is_provider_error(exc: BaseException) -> bool:
-    """True when ``exc`` looks like a provider/model failure worth one
-    retry on the fallback session (auth, missing/invalid model,
-    rate-limit, overload, upstream 5xx)."""
-    if isinstance(exc, asyncio.CancelledError):
-        return False
-    text = str(exc).lower()
-    status = _provider_error_status(exc)
-    if status in _RETRYABLE_STATUS:
-        return True
-    if status == 400 and "model" in text:
-        return True
-    return any(phrase in text for phrase in _PROVIDER_PHRASES)
-
+# Never replay a session after a potentially mutating tool invocation.
 
 def fallback_options(options: Any, role: str) -> Any | None:
     """Copy of ``options`` retargeted at the role's fallback session
@@ -756,6 +722,8 @@ async def run_query_with_fallback(
     role: str,
     on_message: Callable[[Any], None] | None = None,
     reset: Callable[[], None] | None = None,
+    sleep: Callable = asyncio.sleep,
+    jitter: Callable = random.uniform,
     require_result: bool = False,
 ) -> None:
     """Run one SDK query; on a provider/model error, replay the whole
@@ -775,6 +743,8 @@ async def run_query_with_fallback(
     if fb is not None:
         attempts.append(fb)
     for index, attempt in enumerate(attempts):
+        effects = [False]
+        token = _effects.set(effects)
         try:
             result = None
             async for message in query_fn(prompt=prompt, options=attempt):
@@ -801,10 +771,22 @@ async def run_query_with_fallback(
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            if index == len(attempts) - 1 or not is_provider_error(exc):
+            if effects[0] or index == len(attempts) - 1 or not is_provider_error(exc):
                 raise
+            status = _provider_error_status(exc)
+            if status in (401, 403):
+                keys = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+                if fb is None or not any(
+                    fb.env.get(k) and fb.env.get(k) != options.env.get(k) for k in keys
+                ):
+                    raise
+            if status == 429 or (status is not None and status >= 500):
+                # The outer process timeout includes this cancellable, single backoff.
+                await sleep(jitter(0.1, 0.5))
             if reset is not None:
                 reset()
+        finally:
+            _effects.reset(token)
 
 
 

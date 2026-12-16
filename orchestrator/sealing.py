@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from events.review_pair import proof_hash
 from events.schema import valid_acceptance
 from orchestrator.acceptance import gate_proof
 from orchestrator.apply import ApplyError, Receipt, load_receipt
@@ -11,6 +12,7 @@ from orchestrator.changeset import changeset_hash
 from orchestrator.evidence import verified_seal
 from orchestrator.outcome import acceptance_review
 from orchestrator.pipeline_state import PipelineState, StateError
+from orchestrator.review_pair import PROTOCOL, matching_pair
 
 
 def seal_payload(receipt: Receipt) -> dict:
@@ -23,6 +25,9 @@ def seal_payload(receipt: Receipt) -> dict:
         "reviewChangesetHash": receipt.review_changeset_hash,
         "awaitingHuman": receipt.review_verdict == "needs_human",
         "baselineHash": hashlib.sha256(baseline.encode()).hexdigest(),
+        **({"reviewProtocol": receipt.review_protocol,
+            "reviewProofHash": proof_hash(receipt.review_pair or {})}
+           if receipt.review_protocol or receipt.review_pair is not None else {}),
     }
 
 
@@ -56,8 +61,8 @@ def ensure_seal_matches(
 
 def checked_review(events: list[dict], state: PipelineState, verdict: str) -> str:
     """Use the same gate/review pair for first decision, seal and resume."""
-    if verdict not in ("passed", "needs_human"):
-        return verdict
+    if verdict not in ("passed", "needs_human", "rejected"):
+        return "unavailable"
     contract = state.acceptance
     if not state.order or not contract:
         return "unavailable"
@@ -78,5 +83,18 @@ def checked_review(events: list[dict], state: PipelineState, verdict: str) -> st
                 or result["contractHash"] != proof["contractHash"]
             ):
                 break
+            pair = payload.get("reviewPair")
+            if state.order.get("reviewProtocol") is not None or pair is not None:
+                gate = next(e for e in reversed(events) if e["type"] == "factory.gate.passed")
+                if (
+                    state.order.get("reviewProtocol") != PROTOCOL
+                    or not matching_pair(pair, task=state.task_id, gate=gate.get("eventId", ""),
+                                      digest=state.review_hash, verdict=verdict)
+                    or pair["baseCommit"] != state.order.get("baseCommit")
+                    or pair["contractHash"] != proof["contractHash"]
+                    or pair["criteria"] != [{k: c[k] for k in ("id", "required")} for c in contract["criteria"]]
+                    or pair["reviews"][1]["results"] != result["results"]
+                ):
+                    return "unavailable"
             return acceptance_review(contract["criteria"], result["results"], verdict)
     return "unavailable"

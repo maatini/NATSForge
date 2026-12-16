@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from monitor.run_types import RunHandle
+from monitor.titles import clean_title
 from orchestrator.strategies import RESEARCH_MODES
 
 
@@ -22,6 +23,7 @@ def restore_handle(task_id: str, data: dict[str, Any]) -> RunHandle:
     return RunHandle(
         task_id=task_id,
         ticket_path=ticket_path,
+        run_title=clean_title(data.get("runTitle")),
         ticket_name=str(data.get("ticketName") or ticket_path.name),
         repo=Path(str(data.get("repo") or "")),
         log_path=Path(str(data.get("logPath") or "")),
@@ -58,6 +60,7 @@ def state_payload(handle: RunHandle) -> dict:
         "pid": handle.pid,
         "ticketPath": str(handle.ticket_path),
         "ticketName": handle.ticket_name,
+        "runTitle": handle.run_title,
         "repo": str(handle.repo),
         "logPath": str(handle.log_path),
         "startedAt": handle.started_at,

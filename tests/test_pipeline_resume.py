@@ -392,7 +392,9 @@ def reviewed(tmp_path, monkeypatch):
         reason="test command passed", classification=_classification_dict(),
     )
     from orchestrator.acceptance import contract_for, contract_hash
+    from orchestrator.recovery import initial
 
+    p.state.recovery = initial()
     p.state.order = order_record(p, worktree)
     contract = p.state.acceptance = contract_for(p.ticket_bytes, 'implement')
     proof = dict(contractHash=contract_hash(contract), results={})
@@ -408,6 +410,17 @@ def reviewed(tmp_path, monkeypatch):
         {"type": "factory.review.passed", "eventId": "r", "payload": {"changesetHash": digest, "acceptance": reviewed_proof}},
     ]
 
+    from orchestrator.review_pair import PROTOCOL, pair_context, review_part
+
+    context = pair_context(p.task_id, "g", p.state.order["baseCommit"], digest,
+                           dict(contractHash=proof["contractHash"], criteria=contract["criteria"]))
+    parsed = dict(verdict="passed", reason="checked", changesetHash=digest,
+                  results=reviewed_proof["results"])
+    events[2]["payload"]["reviewPair"] = dict(
+        context, reviews=[review_part(context, role, parsed) for role in ("code", "acceptance")])
+    events[0]["payload"]["reviewProtocol"] = PROTOCOL
+    for event in events:
+        event["taskId"] = p.task_id
     p.state.evidence = history_hashes(events[:1])
     p.state.save(p.paths.state)
 
@@ -450,8 +463,8 @@ async def test_resume_reuses_seal_once_and_never_reapplies(reviewed, stage):
     p.state.stage = stage
     p.state.save(p.paths.state)
     receipt = p.paths.receipt.read_bytes()
-    # The retained seal names its original reviews, even after another replay.
-    events.extend([{**events[1], "eventId": "g2"}, {**events[2], "eventId": "r2"}])
+    # Re-delivery of the exact evidence does not create a new review round.
+    events.extend([dict(events[1]), dict(events[2])])
     assert (await p.execute()).exit_code == 0
     assert (await p.execute()).exit_code == 0
     assert p.paths.receipt.read_bytes() == receipt
@@ -514,6 +527,7 @@ async def test_resume_rejects_later_conflicting_verdicts(reviewed, event_type):
     _disable_apply(p, events)
     if event_type == "review.needs_human":
         events[2]["type"] = f"factory.{event_type}"
+        events[2]["payload"]["reviewPair"]["reviews"][0]["verdict"] = "needs_human"
         p.state.review = "needs_human"
         p.state.save(p.paths.state)
     await p.execute()
@@ -837,5 +851,33 @@ async def test_resume_rejects_modified_acceptance(reviewed, bad):
     p.state.save(p.paths.state)
     result = await p.execute()
     assert not result.merge_allowed and result.exit_code != 0
+    assert not p.paths.receipt.exists()
+    apply.assert_not_called()
+
+
+@pytest.mark.parametrize('damage', ['missing_pair', 'missing_part', 'old_round', 'base',
+                                    'contract', 'criteria', 'results', 'legacy_order'])
+async def test_resume_cannot_downgrade_split_review(reviewed, damage):
+    p, events, apply = reviewed
+    pair = events[2]['payload']['reviewPair']
+    if damage == 'missing_pair':
+        del events[2]['payload']['reviewPair']
+    elif damage == 'missing_part':
+        pair['reviews'].pop()
+    elif damage == 'old_round':
+        pair['roundId'] = 'another-round'
+    elif damage == 'base':
+        pair['baseCommit'] = '0' * 40
+    elif damage == 'contract':
+        pair['contractHash'] = '0' * 64
+    elif damage == 'criteria':
+        pair['criteria'][0]['required'] = False
+    elif damage == 'results':
+        pair['reviews'][1]['results'] = {}
+    else:
+        del p.state.order['reviewProtocol']
+        p.state.save(p.paths.state)
+    result = await p.execute()
+    assert result.exit_code == 1 and not result.merge_allowed
     assert not p.paths.receipt.exists()
     apply.assert_not_called()

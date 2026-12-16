@@ -2,7 +2,9 @@
   const form = document.getElementById('task-filters');
   const scope = form.elements;
   let healthOpen = false;
+  let focusedLink = null;
   document.addEventListener('htmx:beforeSwap', () => {
+    focusedLink = document.activeElement.closest('#nav-projects a');
     healthOpen = document.getElementById('stream-health')?.open;
   });
   function sync() {
@@ -32,6 +34,13 @@
       if (selected) link.setAttribute('aria-current', 'true');
       else link.removeAttribute('aria-current');
     });
+    // The out-of-band project refresh replaces even unchanged links.
+    if (focusedLink && !focusedLink.isConnected && document.activeElement === document.body) {
+      const links = document.querySelectorAll('#nav-projects a');
+      const replacement = Array.from(links).find(link => link.href === focusedLink.href);
+      replacement?.focus({preventScroll: true});
+    }
+    focusedLink = null;
   }
   form.addEventListener('input', () => { scope.page.value = '1'; }, true);
   form.addEventListener('change', e => {

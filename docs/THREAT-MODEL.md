@@ -128,6 +128,20 @@ as a CLI process is refused, and without NATS the endpoint answers
 therefore a local log the operator can erase — it is not a WORM
 archive, and an erased task leaves no tombstone.
 
+Project deletion (`POST /projects/{name}/delete`) additionally erases the entire
+local target directory, including Git history and untracked files. It requires the
+control token, an exact typed name and the current preview revision (directory
+identity and task list). Only direct, non-symlink local targets qualify. Ownership
+is checked against full paths from the event projection, run registers and
+checkpoints, never the active dashboard filter or a project basename alone.
+Unsettled runs, conflicting ownership and unfinished apply journals block deletion.
+Monitor writes are serialized within one process. Do not start concurrent CLI
+runs, external writes or a second monitor during removal. No cross-system atomicity
+is claimed: evidence is purged before local removal; errors can leave a partial
+purge. External repos, backups and artifacts with no surviving ownership record
+are outside the deletion scope. Worker ledger edits share a process lock with
+worker writes to preserve unrelated entries.
+
 ## Monitor
 
 - Ticket sidecars are read only from `{worktree_root}`,
@@ -311,3 +325,80 @@ Logs and counts can be incomplete or spoofed within a runner. Keep the hard
 spending limit outside the runner, protect the report directory and use only
 reviewed first-party fixtures. A live benchmark does not grant authorization
 for Wave 5, a host monitor or a production rollout.
+
+## Offline review calibration bundles
+
+`scripts.quality review-freeze` repeats only built-in trusted controls and
+writes local operator reports, never JetStream evidence, receipts or approvals.
+The manifest pins actual source bytes and both copies of each report; it always
+states that production is not ready. `review-verify` checks file integrity only,
+not authorship. An attacker who can replace both reports and manifest can forge
+a consistent bundle. Keep the manifest digest separately and keep the whole
+bundle outside agent worktrees: `operator.json` contains the answer key.
+These visible fixtures are not a held-out benchmark. Host execution of the
+trusted controls does not establish a sandbox for untrusted submissions.
+Neither command grants a model budget or activates split production reviews.
+
+## Split review protocol (`split-v1`)
+
+New orders freeze two independent review perspectives within the existing
+reviewer process. Each uses a fresh SDK query and the shared read-only tool
+policy (`Read`, `Glob`, `Grep`, no Bash/MCP/settings); neither receives the other
+review's transcript or tool evidence. The total turn and stage-time budgets
+are shared, not doubled. Gate identity, base revision and changeset are checked
+before each query and afterwards; sealing and apply recheck the baseline.
+
+Both conducted verdicts are embedded atomically in one existing review event.
+No partial pass can release a run. Their bindings cover task, round, gate,
+base, changeset, contract and mandatory criterion IDs. A pure common aggregator
+fails closed for missing evidence and prioritizes rejection over escalation.
+New receipts retain both verdicts; seals hash the entire pair. Resume, monitor
+projection and receipt-only apply validate them. Human approval cannot substitute
+for a missing review. Legacy checkpoints cannot resume under the new protocol;
+already sealed legacy receipts remain explicitly legacy.
+
+This is not OS confinement or evidence authentication. Hash checks cannot detect
+a transient mutation restored between checks. A local attacker who can rewrite
+a receipt entirely as legacy can bypass the distinction in offline apply, just
+as they can forge existing receipts or publish events. Two model opinions do
+not prove correctness or independence of their errors. The operator approved
+activation without a real paired model-benefit experiment; the offline doubles
+do not establish that benefit. See the split-review v1 specification.
+
+## Test-contract integrity before execution
+
+New orders freeze `testContractVersion: 1`. A bounded, non-executing AST check
+rejects contradictory literal string-membership assertions in straight-line
+Python test blocks before RED and again before locking. It assumes ordinary
+stable string values; it is not a general proof of test correctness and does not
+validate arbitrary Python semantics, other languages or browser behaviour.
+
+The shared guard checks protected tests before and after each builder and before
+and after verification. Missing/invalid locks fail closed; the orchestrator binds
+lock bytes to the checkpoint. Narrow declared test roots also reject newly added
+files, including injected `conftest.py`, while allowing newly generated ephemeral
+caches. The verifier accepts these roots via `--protected-test-root`; without
+roots it can check only the supplied lock entries. Broad `.` roots retain the
+existing selective-lock behaviour. Integrity violations stop repair immediately.
+A repeated failure on an identical changeset also stops the repair loop.
+
+This detects persistent mutations; it does not prevent all writes by a host
+interpreter or make tests OS-read-only. Transient mutations between checks,
+changes outside protected roots and hostile production code remain outside this
+guarantee. No tests are automatically unlocked or rewritten, no failed contract
+is manually approvable as a passed gate, and no new model or launch path is added.
+
+## Bounded recovery v1
+
+[Recovery v1](superpowers/specs/2026-12-16-recovery-v1.md) binds new orders to
+finite role budgets. A local task lock prevents cooperating launchers using the
+same root from concurrently consuming a checkpoint. Reservations precede side
+effects; an interrupted reservation is not permission to replay. Local time,
+filesystem locks and a single protected metadata root are trusted; this is not
+distributed fencing or authentication. Never infer a safe retry from a dead PID,
+missing ledger record, free-text error, or absence of persistent writes alone.
+Provider replay after a potentially mutating tool is forbidden. An evidenced
+product finding can only spend existing builder budget, never relax the lock,
+release a rejected pair, or change the ticket. No automatic test rewrite under
+contract v1. A fresh gate and two new reviews are mandatory before sealing;
+recovery cannot reopen a receipt, override a human decision or repeat an apply.

@@ -1,8 +1,12 @@
 # NATSForge · Unabhängige Qualitätssicherung
 
-**Planungsstand:** 14.12.2026 · **Basis:** `e962a7d` · **Status:** Vorschlag, keine Umsetzungs-, Betriebs- oder Kostenfreigabe
+**Planungsstand:** 14.12.2026 · **Basis:** `e962a7d` · **Entscheidung 16.12.2026:** Operator-GO für die verbindliche Zweiteilung auf Grundlage der durchgeführten Offline-Prüfungen; kein GO für kostenpflichtige Modellserien.
 
-**Umsetzungsstand:** [Offline-Kalibrierung und A–D-Probelauf](../../REVIEW-CALIBRATION.md) implementiert und wiederholt. Vertragsbestätigung, verdeckte Testfamilien, Modellvergleich und verbindliche Integration stehen aus.
+**Aktuelle Abweichung vom ursprünglichen Ablauf:** Der Operator verzichtet auf den vorgeschalteten echten Modellvergleich als Aktivierungsvoraussetzung. [Split Review v1](../specs/2026-12-16-split-review-v1.md) implementiert zwei unabhängige Prüfaufträge innerhalb der bestehenden Review-Stage samt Auftrag-, Siegel-, Replay- und Receipt-Bindung. Das belegt keinen empirischen Zusatznutzen und erklärt QS-1/QS-2/QS-3 nicht nachträglich für abgeschlossen.
+
+**Historischer Umsetzungsstand vor diesem GO:** [Offline-Kalibrierung und A–D-Probelauf](../../REVIEW-CALIBRATION.md) implementiert und wiederholt. Vertragsbestätigung, verdeckte Testfamilien, Modellvergleich und verbindliche Integration stehen aus.
+
+**Ergänzung 16.12.2026:** [Reproduktionsbündel v1](../specs/2026-12-16-review-calibration-bundle.md) automatisiert die doppelte Offline-Kalibrierung samt Quell- und Berichtshashes. Es bestätigt keine Verträge, führt keine echten Modelle aus und aktiviert QS-4 nicht. Die [Abnahmetabelle](../../REVIEW-CALIBRATION.md#noch-erforderliche-abnahmen) trennt vorhandene Werkzeuge von offenen Nachweisen.
 
 **Ziel:** Fehler erkennen, die trotz grünem Gate und plausibler Implementierung beim Nutzer ankommen würden. Für jede Pflichtanforderung soll nachvollziehbar sein, *was* geprüft wurde, *an welchem Stand* und *wodurch* das Ergebnis belegt ist. Ob zwei Reviewer dafür besser sind als einer, wird gemessen, nicht vorausgesetzt.
 
@@ -38,7 +42,7 @@ Die beiden Review-Perspektiven sind zunächst **Prüfaufträge**, keine neuen Ag
 
 ### QS-0 · Referenz und Messprotokoll einfrieren — zuerst, ohne Modelle
 
-- [ ] Pilot und Vollkontrollen gemäß [Anleitung](../../QUALITY.md#pilot-wiederholen) je zweimal offline ausführen. Version, Commit, Eingabe- und Berichtshashes festhalten. Bei Abweichungen erst den Auswerter klären.
+- [x] Pilot und Vollkontrollen gemäß [Anleitung](../../QUALITY.md#pilot-wiederholen) je zweimal offline ausführen. Version, Commit, Eingabe- und Berichtshashes festhalten. Bei Abweichungen erst den Auswerter klären. Erneut vollständig reproduziert am 16.12.2026; [Bericht und Hashes](../../REVIEW-CALIBRATION.md#wiederholung-vom-16122026).
 - [ ] Für die 18 Merge-Aufgaben eine Prüftabelle anlegen: Ticketstelle → fachliche Teilanforderung → Prüfmethode → positive und negative Variante → erwarteter Befund. Alle 78 Katalogkriterien zuordnen. Zusätzliche Annahmen des Auswerters ausdrücklich kennzeichnen, nicht stillschweigend zu Anforderungen machen.
 - [ ] Technische Fehler, die der fachliche Katalog nicht erfasst, durch separat versionierte Paare ergänzen, etwa eine verhaltensgleiche Änderung mit bzw. ohne Verstoß gegen eine vorab festgelegte Architekturregel. Zwei Personen bewerten strittige Fälle unabhängig und ohne Kenntnis der Modellurteile; ungelöste Fälle bleiben ungeklärt.
 - [ ] Pro Kandidat dokumentieren, ob er das echte Gate erreicht und besteht. Nur Gate-Pässe mit vollständigem Prüfkontext zählen zum primären Reviewer-Vergleich. Bereits am Gate erkannte Fehler separat ausweisen. Keine fiktiven Gate-Pässe als Betriebsdaten verwenden.
@@ -118,4 +122,4 @@ Je Strategie und Prüfvariante ausweisen. Ungeklärte Sollurteile und ungeprüft
 
 Für spätere Umsetzung jedes Paket **Test zuerst**, schnelle Tests ohne NATS mit `tests/fakes/`, dann `mise run lint`, `mise run typecheck`, `mise run test`. Vor verbindlichen Änderungen zusätzlich `mise run coverage` und `mise run test:all` mit isoliertem JetStream. Reale Modellläufe, Wave 5 und Host-UI sind nicht freigegeben.
 
-**Nächster beschlussfähiger Schritt:** nur QS-0 beauftragen. Ergebnis sind Prüftabelle, reproduzierbarer Kontrollbericht und ein Vorschlag für die Vergleichsgrenzen. Erst auf dieser Grundlage über die Vertragsvarianten und die Kosten eines Reviewer-Experiments entscheiden.
+**Historischer nächster Schritt vor dem Operator-GO vom 16.12.2026:** nur QS-0 beauftragen. Ergebnis sind Prüftabelle, reproduzierbarer Kontrollbericht und ein Vorschlag für die Vergleichsgrenzen. Erst auf dieser Grundlage über die Vertragsvarianten und die Kosten eines Reviewer-Experiments entscheiden.

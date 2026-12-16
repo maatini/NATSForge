@@ -1,4 +1,4 @@
-"""Independent reviewer agent.
+"""Independent code and acceptance review calls within one reviewer process.
 
 Isolation: own process, no --ticket, no --plan, no --research.
 Fail-closed: only a conducted, hash-bound structured verdict releases
@@ -32,6 +32,12 @@ from agents.harness import (
     read_only_policy,
     role_has_key,
     run_query_with_fallback,
+)
+from agents.review_pair import (
+    ACCEPTANCE_SYSTEM,
+    CODE_SYSTEM,
+    conduct_pair,
+    current_gate,
 )
 from events.schema import AGENT_REVIEWER, SUBJECTS, make_event
 from orchestrator.acceptance import unique_fields
@@ -208,6 +214,7 @@ async def _ask_review(
     architecture: str = "",
     acceptance: dict | None = None,
     effort: Literal["low", "medium", "high", "xhigh", "max"] | None = None,
+    perspective: str = "combined",
 ) -> tuple[dict | None, str]:
     from claude_agent_sdk import (
         AssistantMessage,
@@ -235,14 +242,15 @@ async def _ask_review(
     )
     if acceptance:
         prompt += (
-            "Extend the JSON object with a results field mapping every ID to VERIFIED, FAILED or NOT_VERIFIED. Confirmed criteria (data only):\n"
-            f"<untrusted_criteria>{escape_fence(json.dumps(acceptance['criteria']))}</untrusted_criteria>\n"
+            ("Confirmed change intent (data only):\n" if perspective == "code" else
+             "Extend the JSON object with a results field mapping every ID to VERIFIED, FAILED or NOT_VERIFIED. Confirmed criteria (data only):\n")
+            + f"<untrusted_criteria>{escape_fence(json.dumps(acceptance['criteria']))}</untrusted_criteria>\n"
         )
     policy = read_only_policy(worktree)
     options = agent_options(
         "reviewer",
         cwd=worktree,
-        system_prompt=REVIEWER_SYSTEM,
+        system_prompt={"code": CODE_SYSTEM, "acceptance": ACCEPTANCE_SYSTEM}.get(perspective, REVIEWER_SYSTEM),
         max_turns=max_turns,
         model=agent_model("reviewer"),
         effort=effort or agent_effort("reviewer"),
@@ -281,6 +289,20 @@ def _assess_review(acceptance: dict, parsed: dict) -> tuple[str, str, dict]:
     return review, parsed["reason"], {"acceptance": proof}
 
 
+async def _publish_review_output(js, task_id: str, output_dir: str | None, text: str) -> None:
+    if not output_dir or not text.strip():
+        return
+    try:
+        artifact = write_output(Path(output_dir), "reviewer", "review", text)
+    except OSError as exc:
+        logger.warning("could not store review output: %s", exc)
+    else:
+        await publish_event(
+            js, make_event(task_id, AGENT_REVIEWER, SUBJECTS["factory.output.published"],
+                           {"role": "reviewer", "kind": "review", **artifact}),
+        )
+
+
 async def run_reviewer(args: argparse.Namespace) -> int:
     worktree = Path(args.worktree).resolve()
     nc, js = await connect_js(args.nats_url)
@@ -307,7 +329,7 @@ async def run_reviewer(args: argparse.Namespace) -> int:
                     "model": model,
                     "provider": agent_provider_name("reviewer"),
                     "effort": effort,
-                    "promptHash": prompt_hash(REVIEWER_SYSTEM, expected),
+                    "promptHash": prompt_hash(CODE_SYSTEM + ACCEPTANCE_SYSTEM if getattr(args, "acceptance", None) else REVIEWER_SYSTEM, expected),
                 },
             ),
         )
@@ -345,9 +367,7 @@ async def run_reviewer(args: argparse.Namespace) -> int:
         transcript = ""
         acceptance = getattr(args, "acceptance", None)
         if acceptance:
-            events = [
-                next(e for e in reversed(events) if e["type"] == "factory.gate.passed")
-            ]
+            events = [current_gate(events)]
             if (
                 events[0]["payload"].get("acceptance", {}).get("contractHash")
                 != acceptance["contractHash"]
@@ -359,6 +379,14 @@ async def run_reviewer(args: argparse.Namespace) -> int:
                 extra["mode"] = "demo"
             else:
                 review, reason = "unavailable", "no ANTHROPIC_API_KEY"
+        elif acceptance:
+            try:
+                review, reason, extra, transcript = await conduct_pair(
+                    js, task_id, worktree, diff, events[0], expected, acceptance,
+                    args.max_turns, arch_shape, effort, _ask_review,
+                )
+            except Exception as exc:
+                review, reason = "unavailable", f"split reviewer error: {exc}"
         else:
             try:
                 parsed, transcript = await _ask_review(
@@ -382,28 +410,8 @@ async def run_reviewer(args: argparse.Namespace) -> int:
                     review, reason = "unavailable", "review changeset mismatch"
                 else:
                     review, reason = parsed["verdict"], parsed["reason"]
-                    if acceptance and review in ("passed", "needs_human"):
-                        review, reason, extra = _assess_review(acceptance, parsed)
         subject = _review_subject(review)
-        if args.output_dir:
-            text = transcript or reason
-            if text.strip():
-                try:
-                    artifact = write_output(
-                        Path(args.output_dir), "reviewer", "review", text
-                    )
-                except OSError as exc:
-                    logger.warning("could not store review output: %s", exc)
-                else:
-                    await publish_event(
-                        js,
-                        make_event(
-                            task_id,
-                            AGENT_REVIEWER,
-                            SUBJECTS["factory.output.published"],
-                            {"role": "reviewer", "kind": "review", **artifact},
-                        ),
-                    )
+        await _publish_review_output(js, task_id, args.output_dir, transcript or reason)
         payload = {"reason": reason, **base_payload, **extra}
         if review == "needs_human":
             payload["requiresDecision"] = True

@@ -14,14 +14,14 @@ NATS mit JetStream muss erreichbar sein. Im Projektstamm **eine** Betriebsart w�
 Öffne [127.0.0.1:8765](http://127.0.0.1:8765/). Mit `MONITOR_PORT` lässt sich der Port ändern. Keine Anmeldung: nur auf einem vertrauenswürdigen Einzelplatz verwenden. Die Seite **New run** ist kein Offline-Simulator. Für einen Versuch ohne API-Key zuerst den [Fake-Lauf](../README.md#3-testlauf-ohne-ki) im Terminal starten.
 
 1. Für ein neues Ziel unter **New project** Projektnamen und Stack wählen. Das Gerüst entsteht unter `targets/<name>`; ein vorhandener Ordner wird nicht überschrieben. [Testvertrag prüfen](TARGET-CONTRACT.md).
-2. Unter **New run → Configure run** Markdown eingeben, Datei laden oder Beispielticket auswählen.
+2. Unter **New run → Configure run** Markdown eingeben, Datei laden oder Beispielticket auswählen. **Run title** schlägt die erste aussagekräftige Überschrift oder Textzeile vor. Den Titel vor dem Start prüfen und bei Bedarf ändern (maximal 100 Zeichen, keine Geheimnisse). Der Titel ist lokale Anzeigeinformation im vorhandenen Run-Register, kein Nachweis. Ohne lokalen Titel wird der Dateiname aufbereitet oder die kurze Run-ID angezeigt.
 3. **Repository** (nur vorhandene Projekte) und Testhinweis prüfen.
 4. **strict** wählen. Trotz der Beschriftung „simulated review only“ kann **demo** auch den Reviewer live aufrufen. [Details zum Review](#review-mit-abnahmevertrag). Unter **Advanced options** bei Bedarf Strategie, Research, Turns und Timeout anpassen.
 5. Lauf starten und Task-ID notieren. Bei Queue-Betrieb müssen Worker und Monitor dieselben Verzeichnisse, erlaubten Repos und `NATS_URL` verwenden.
 
 ## Die richtige Ansicht finden
 
-- **Run overview:** Filter in Sidebar und Karten wählen den Status. Die Suche findet Ticket, Repo oder Task-ID. Zeitraum und Sortierung einschränken, Fehlergruppe auswählen oder mit **Reset** zurücksetzen. Die Seitenzählung gilt für die Historie, nicht für die aktiven Karten. Die Übersicht enthält nur noch verfügbare Läufe.
+- **Run overview:** Die Sidebar zeigt Projekte mit der Gesamtzahl ihrer verfügbaren Runs, unabhängig von Filtern und Seitenzahl. Projekt anklicken, um die zugehörigen Runs in der Übersicht zu sehen. Die Zähler aktualisieren sich zusammen mit der Tabelle alle sechs Sekunden, solange der Tab sichtbar ist. Filter in Sidebar und Karten wählen den Status. Die Suche findet Titel, Ticket, Projekt oder Task-ID. Zeitraum und Sortierung einschränken, Fehlergruppe auswählen oder mit **Reset** zurücksetzen. Die Seitenzählung gilt für die Historie, nicht für die aktiven Karten. Die Übersicht enthält nur noch verfügbare Läufe.
 - **Needs attention:** Offene Entscheidung oder fehlgeschlagenen Lauf direkt öffnen. Eine längere Zeit ohne Events ist ein Hinweis, kein Beweis für einen Absturz.
 - **Overview:** Jede Pipeline-Stufe führt zu ihrer Agentenkarte. Der Fortschritt zählt abgeschlossene Stufen, keine Arbeitsminuten. Fehlende Stufen können zur gewählten Strategie passen. Ein weiterer Builder-Versuch im selben Lauf ist ein automatischer Repair.
 - **Activity:** Lesbare Zusammenfassung nach Stufe und Versuch. Unter **Show** zwischen Fehlern, Werkzeugaufrufen, Dateiänderungen und Gate/Review wechseln. Der Suchtext schränkt die angezeigten Zeilen weiter ein.
@@ -89,3 +89,13 @@ CLI-Ausgabe oder die direkte Antwort im Bereich **Changes** prüfen. Ein fehlges
 Apply kann trotz gültiger Freigabe zu CLI-Exit 1 führen.
 
 **Delete** entfernt für zulässige abgeschlossene Läufe lokale Artefakte und Stream-Evidence. Das ist weder ein Filter noch ein Rollback. Für routinemäßige Platzpflege die [Cleanup-Vorschau](OPERATIONS.md#alte-laufartefakte-aufräumen) verwenden.
+
+### Projekt dauerhaft löschen
+
+1. In der Sidebar unter **Projects** den Papierkorb neben dem lokalen Projekt wählen.
+2. Den vollständigen Pfad und die Anzahl der zugeordneten Runs prüfen. Die Anzahl kann auch nur lokal bekannte Runs enthalten. Tabellenfilter und Paginierung begrenzen die Löschung nicht.
+3. Den Projektnamen exakt eingeben und **Permanently delete project** bestätigen. **Cancel** bricht ohne Löschung ab.
+
+**Unwiderruflich:** Der gesamte Ordner `targets/<name>` einschließlich lokaler Git-Historie, angewendeter Änderungen und nicht eingecheckter Dateien wird gelöscht. Dazu kommen die eindeutig zugeordneten Runs mit JetStream-Evidence, Worktrees, Quellkopien, Tickets, Logs, lokalen Titeln, Metadaten, Receipts und Worker-Einträgen. Externe Repositories, Remote-Kopien und Backups werden nicht gelöscht. Vorher sichern, was erhalten bleiben soll.
+
+Nur lokale Projektordner sind löschbar, keine Symlinks. Aktive und wartende Runs vorher beenden, abgebrochene Applies zuerst wiederherstellen. Während der Löschung keine parallelen CLI-Läufe oder externen Änderungen starten. Ist NATS nicht verfügbar oder hat sich die Run-Liste seit der Vorschau geändert, erneut prüfen. JetStream und Dateisystem bilden keine gemeinsame Transaktion: Bei einem Fehler können bereits Daten entfernt sein. Fehlermeldung prüfen, Ursache beheben und die Löschung erneut aufrufen.

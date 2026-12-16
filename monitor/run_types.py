@@ -31,6 +31,7 @@ class RunHandle:
     repair_of: str | None = None
     # subprocess: this monitor spawns the run; queue: the worker does.
     launcher: str = "subprocess"
+    run_title: str = ""
 
     def _pid_alive(self) -> bool:
         if self.pid is None or self.pid <= 0:

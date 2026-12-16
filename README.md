@@ -72,10 +72,10 @@ NATSForge nimmt eine Aufgabe und lässt sie automatisch bearbeiten. Die Aufgabe 
 Die Triage klassifiziert das Ticket und bestimmt den Ablauf. Beim Standardablauf `implement` folgen optional der Researcher und dann fünf Stufen in getrennten Prozessen:
 
 1. Der **Planner** schreibt einen Plan als Sidecar mit festen Abschnitten (**Task type**, **Architecture**, **Layers**, **Simplicity**, **Steps** — fehlt einer, bricht der Lauf vor dem Tester ab). Kein Code.
-2. Der **Tester** schreibt zuerst die Tests. Nur unter den `write_roots` aus `factory.toml` (Default `tests/`).
+2. Der **Tester** schreibt zuerst die Tests. Nur unter den `write_roots` aus `factory.toml` (Default `tests/`). Die Fabrik prüft neue Python-Tests auf offensichtliche widersprüchliche String-Assertions, bevor sie RED ausführt und die Tests sperrt. Testintegritätsverstöße stoppen den Lauf; identische Fehler am unveränderten Changeset beenden weitere Builder-Reparaturen. [Prüfvertrag und Grenzen](docs/superpowers/specs/2026-12-16-test-contract-integrity.md).
 3. Der **Builder** schreibt den Code, der die Tests grün macht.
 4. Das **Gate** prüft deterministisch: den konfigurierten Testbefehl und den gehashten Änderungsstand (kanonische Pfade + sha256), nicht nur Event-Pfade.
-5. Der **Reviewer** bewertet die Abnahmekriterien und bindet sein JSON-Urteil (`passed` / `rejected` / `needs_human`) an den Changeset-Hash des letzten Gate-Passes. Nur ein `passed` mit bestätigten Pflichtkriterien erlaubt die automatische Freigabe. Fehlt der Key oder ein gültiges Urteil, oder läuft die Zeit ab, gilt `unavailable`.
+5. Die **Review-Stage** führt zwei unabhängige Modellaufrufe aus: **Code Review** für technische Qualität und **Acceptance Review** für jede bestätigte Anforderung. Beide arbeiten nur lesend, ohne gegenseitige Urteile, auf demselben Gate- und Änderungsstand. Nur zwei gültige positive Urteile mit bestätigten Pflichtkriterien erlauben `passed`. Eine Ablehnung führt zu `rejected`, offene Pflichtkriterien zu `needs_human`; fehlt eine Prüfung oder läuft die Zeit ab, gilt `unavailable`. Das bisherige Reviewer-Turn-Budget wird zwischen beiden aufgeteilt. [Protokoll und Migration](docs/superpowers/specs/2026-12-16-split-review-v1.md).
 
 Die Agenten teilen weder Gedächtnis noch Chat. Gate und Reviewer erhalten keine Ticketdatei. Das Gate erhält Pfadvorgaben und mechanische Prüfwerte, der Reviewer die Kriterien im Wortlaut, den Diff und den letzten Gate-Pass. Die Kriterien können den gesamten Tickettext enthalten.
 
@@ -98,7 +98,7 @@ Am Ende stehen **Gate** (`passed` / `rejected`) und **Review** (`passed` / `reje
 | Reviewer | Bewertet die Kriterien am geprüften Stand. Ein fehlendes oder ungültiges Urteil führt zu `unavailable`. |
 | Researcher | Optional. Einziger Agent mit Web. Schreibt Research als Sidecar. |
 | Sidecar | Plan und Research unter `_meta/{taskId}/`. Nicht im git Diff. |
-| Repair | Nach Gate-Reject nur Builder+Gate nochmal, je nach Aufwand ein-, zwei- oder dreimal, sofern `--max-repairs` nichts anderes festlegt. |
+| Repair | Typisierter Gate-Fehler oder belegter Produktfehler im Split-Review: Builder, neues Gate und bei Erfolg ein neues Review-Paar. Gemeinsames Limit `--max-repairs`. |
 | NATS JetStream | Der Nachrichten-Speicher. Hier liegt der Beweis. |
 | Merge allowed | Freigabe für den versiegelten Stand. Die CLI meldet den lokalen Ausgang einer angeforderten Übernahme separat. |
 
@@ -389,7 +389,7 @@ Gekürzte Auswahl eines erfolgreichen `implement`-Laufs. Maßgeblich ist `type` 
 | `--repair-reason` | Menschliche Begründung; startet den ersten Builder-Versuch mit diesem Grund |
 | `--task-id` | Vorab vergebene Task-ID (die Monitor-UI kennt sie schon vor dem Start) |
 | `--worktree-root` | Ablage der Worktrees. Default `$FACTORY_WORKTREE_ROOT` bzw. `.factory-worktrees/` |
-| `--max-repairs` | Extra Builder+Gate nach Gate-Reject. Optional; ohne Wert aus der Aufwand-Klasse (1/2/3) bzw. `FACTORY_MAX_REPAIRS` |
+| `--max-repairs` | Gemeinsame Zusatzversuche für Gate- und Review-Reparaturen. Optional; ohne Wert aus der Aufwand-Klasse (1/2/3) bzw. `FACTORY_MAX_REPAIRS` |
 | `--strategy` | Operator-Override: `auto` (Default — der Triage-Agent klassifiziert) oder eine Katalog-ID (`implement`, `docs`, `research-only`, `refactor`, `test-only`, `reject`). Ein expliziter Hint gewinnt immer den Workflow; die Klassifikation und ihre Budgets werden trotzdem als Evidence gespeichert. `reject` ist kein üblicher Operator-Wert |
 
 ### Autonome Klassifikation (Katalog v3)
@@ -500,7 +500,13 @@ Apply ist eine Kopie, kein git merge. Staging unter `{ziel}/.factory-apply-stagi
 
 Der Testbefehl muss nach dem Tester regulär enden und einen Fehler gemäß [Testvertrag](docs/TARGET-CONTRACT.md) melden. Ein Timeout, ein Startfehler oder ein Signalabbruch sperrt den Builder. Der Python-Standard verlangt einen nachgewiesenen fehlgeschlagenen neuen Test (Exit `1`). Exit `2` zählt nur, wenn die Sammlung ausschließlich am direkten Import eines fehlenden Symbols aus einem vorhandenen lokalen Modul in neuen Tests scheitert.
 
-Repair läuft nur nach einem Gate-Reject, und nur wenn der Builder schon einmal gelaufen ist. Reviewer-Reject beendet den Lauf ohne Repair.
+[Recovery v1](docs/superpowers/specs/2026-12-16-recovery-v1.md) erlaubt erneute
+Builder-Versuche nur nach einem belegten fachlichen Gate-Fehler oder bei `implement`
+nach einem eindeutig gebundenen Produktbefund im Split-Review. Eine Ablehnung allein
+reicht nicht. `--max-repairs 0` sperrt beide Rückläufe. Widersprüchliche Tests
+stoppen vor dem orchestrierten RED; es gibt keine automatische Testkorrektur.
+Neue Aufträge erfordern Checkpoints mit `order.version = 3`. Bei unterbrochener
+Reservierung keine automatische Wiederholung: [Betriebsanleitung](docs/OPERATIONS.md#recovery-v1).
 
 Das Gate prüft den Worktree deterministisch. Für die fachliche Abnahme erhält der Reviewer die Kriterien und den Diff. Aus dem JetStream-Replay übernimmt der Reviewer mit Abnahmevertrag nur das letzte `factory.gate.passed` in den Modellkontext.
 
@@ -554,7 +560,7 @@ Die CLI-Flags des Orchestrators stehen unter [Flags](#flags); diese Tabelle list
 | `FACTORY_MAX_TURNS` | _(leer)_ | Schritt-Limit pro Stufe (`--max-turns`); ohne Wert leitet die Triage-Klassifikation die Budgets ab, gesetzte Werte wirken als Untergrenze der Rollen-Fußböden (triage 12 / researcher 30 / planner 20 / tester 20 / reviewer 12 in `standard`) |
 | `FACTORY_TIMEOUT_SECONDS` | _(leer)_ | Prozess-Timeout pro Stufe (`--timeout`); ohne Wert Faktor der Aufwand-Klasse (0,5×/1×/1,5× von 600 s); Kill der Prozessgruppe |
 | `FACTORY_RUN_LAUNCHER` | `subprocess` | `queue`: UI publiziert nur, ein separater Worker (`mise run worker`) führt aus. Von `mise run ui:queue` gesetzt |
-| `FACTORY_MAX_REPAIRS` | _(leer)_ | Extra Builder+Gate-Versuche nach Gate-Reject (`--max-repairs`); ohne Wert aus der Aufwand-Klasse (1/2/3) |
+| `FACTORY_MAX_REPAIRS` | _(leer)_ | Gemeinsame Zusatzversuche für Gate und Review (`--max-repairs`); ohne Wert aus der Aufwand-Klasse (1/2/3) |
 | `FACTORY_WORKTREE_ROOT` | `.factory-worktrees/` | Ablage der Worktrees (`--worktree-root`) |
 | `FACTORY_SANDBOX` | `process` | `docker` nur für den eingefrorenen Testbefehl (Docker nötig). |
 | `FACTORY_SANDBOX_IMAGE` | `python:3.11-slim` | Image für den Test-Container. |

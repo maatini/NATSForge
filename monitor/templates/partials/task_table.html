@@ -1,7 +1,7 @@
 {% from 'partials/icons.html' import icon %}
 {% macro task_link(task) %}
-  <a class="ticket-link" href="/tasks/{{ task.task_id }}">{{ task.ticket_name or ('Task ' ~ task.task_id[:8]) }}</a>
-  <span class="ticket-meta">{{ task.repo.rstrip('/').split('/')[-1] ~ ' · ' if task.repo else '' }}<code>{{ task.task_id[:8] }}</code> · {{ task.strategy_id or 'auto' }}</span>
+  <a class="ticket-link" href="/tasks/{{ task.task_id }}" title="{{ task.ticket_name or task.task_id }}">{{ task.run_title }}</a>
+  <span class="ticket-meta">{{ task.repo.rstrip('/').split('/')[-1] ~ ' · ' if task.repo else '' }}<code>{{ task.task_id[:8] }}</code> · {{ task.strategy_id or 'auto' }}{% if task.repair_of %} · Repair of {{ task.repair_of[:8] }}{% endif %}</span>
 {% endmacro %}
 {% macro controls(task) %}
   {% if repair_ids and repair_ids.get(task.task_id) %}
@@ -76,7 +76,7 @@
 {% if dashboard.active %}<div class="section-title"><h2>Run history <small>{{ dashboard.history_total }}</small></h2></div>{% endif %}
 <div class="panel history">
 <table class="task-table">
-  <thead><tr><th>Ticket</th><th>Result</th><th>Duration</th><th>Started</th><th>Actions</th></tr></thead>
+  <thead><tr><th>Run</th><th>Result</th><th>Duration</th><th>Started</th><th>Actions</th></tr></thead>
   <tbody>
   {% for task in dashboard.history %}
     {% set status = dashboard.status[task.task_id] %}
@@ -90,7 +90,7 @@
       </td>
       <td data-label="Duration">{{ format_duration(task.duration_s) if task.duration_s is not none else '—' }}</td>
       <td data-label="Started"><time title="{{ task.created_at or '' }}">{{ relative_time(task.created_at) or task.created_at or '—' }}</time></td>
-      <td>{% if status == 'failed' %}<a class="button" href="/tasks/{{ task.task_id }}#diagnosis" title="Show why this run failed">Explain</a> {% endif %}{{ controls(task) }} <a class="open-run" href="/tasks/{{ task.task_id }}" aria-label="Open {{ task.ticket_name or task.task_id }}">{{ icon('arrow',17) }}</a></td>
+      <td>{% if status == 'failed' %}<a class="button" href="/tasks/{{ task.task_id }}#diagnosis" title="Show why this run failed">Explain</a> {% endif %}{{ controls(task) }} <a class="open-run" href="/tasks/{{ task.task_id }}" aria-label="Open {{ task.run_title }}">{{ icon('arrow',17) }}</a></td>
     </tr>
   {% endfor %}
   </tbody>
@@ -105,3 +105,4 @@
 </nav>
 {% endif %}
 {% include 'partials/health.html' %}
+{% if refresh_projects %}{% include 'partials/nav_projects.html' %}{% endif %}

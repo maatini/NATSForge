@@ -75,8 +75,10 @@ def _review_event_id(events: list[dict], review: str) -> str:
 
 
 def gate_approved_hash(events: list[dict]) -> str:
-    """Return changesetHash from the latest factory.gate.passed, or empty."""
+    """Return only a still-current gate approval."""
     for event in reversed(events):
+        if event["type"] in ("factory.repair.started", "factory.gate.rejected"):
+            return ""
         if event["type"] == SUBJECTS["factory.gate.passed"]:
             return str((event.get("payload") or {}).get("changesetHash") or "")
     return ""

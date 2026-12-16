@@ -11,14 +11,14 @@ from agents.plan_schema import (
     task_class_line,
     validate_plan,
 )
-from events.schema import SUBJECTS
+from events.schema import SUBJECTS, plan_publication
 from orchestrator.changeset import (
     changed_paths,
     freeze_paths,
     lock_after_tester,
     snapshot_changes,
 )
-from orchestrator.checkpoint import check_acceptance, read_artifact
+from orchestrator.checkpoint import check_acceptance, check_files, read_artifact
 from orchestrator.delivery import collect_artifacts
 from orchestrator.nats_client import replay_task_events
 from orchestrator.pipeline_context import PipelineContextBase
@@ -30,6 +30,7 @@ from orchestrator.target_contract import (
     tester_cli_flags,
     write_allowed,
 )
+from orchestrator.test_contract import test_contract_rejection
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +47,7 @@ class PlanStageMixin(PipelineContextBase):
             "--output",
             str(self._paths().research),
         ] + self._effort_flag("researcher")
+        await self._reserve("researcher")
         code, out, timed_out = await _run_process(
             cmd, self._stage_timeout(), self.env, "researcher"
         )
@@ -80,6 +82,12 @@ class PlanStageMixin(PipelineContextBase):
         ] + self._effort_flag("planner")
         if self._research_module() and self._paths().research.is_file():
             cmd += ["--research", str(self._paths().research)]
+        if self.state.recovery:
+            cmd += ["--planner-retries", str(self.state.order["recovery"]["plannerRetries"])]
+            if self._paths().plan.exists() or self._paths().plan.is_symlink():
+                await self._reject("unbound planner output")
+                return False
+        await self._reserve("planner")
         code, out, timed_out = await _run_process(
             cmd, self._stage_timeout(), self.env, "planner"
         )
@@ -94,9 +102,16 @@ class PlanStageMixin(PipelineContextBase):
             )
             return False
         try:
-            plan_text = self._paths().plan.read_text(encoding="utf-8")
+            plan_text = self._paths().plan.read_bytes().decode()
         except OSError:
             plan_text = ""
+        if self.state.recovery:
+            plans = [e for e in self._stage_events(events) if e["type"] == "factory.plan.published"]
+            if (len(plans) != 1 or plans[0].get("agentId") != "planner"
+                    or self._paths().plan.is_symlink()
+                    or plans[0]["payload"] != plan_publication(str(self._paths().plan), plan_text)):
+                await self._reject("planner artifact differs from publication")
+                return False
         errors = validate_plan(plan_text)
         if errors:
             await self._reject(
@@ -150,8 +165,34 @@ class PlanStageMixin(PipelineContextBase):
         """
         return None
 
+    def _test_contract_rejection(self) -> str | None:
+        paths = (entry.path for entry in snapshot_changes(self.worktree_path)
+                 if entry.action == "write" and write_allowed(entry.path, self.contract.write_roots))
+        return test_contract_rejection(self.worktree_path, paths)
+
+    def _tester_violation(self, existing_before: dict, worktree_before: dict) -> str:
+        contract = self.contract
+        existing_after = freeze_paths(self.worktree_path, contract.write_roots)
+        for path in sorted(existing_before):
+            if existing_after.get(path) != existing_before[path]:
+                return f"tester modified existing tests: {path}"
+        worktree_after = freeze_paths(self.worktree_path, (".",))
+        outside = [
+            path
+            for path in changed_paths(
+                worktree_before, worktree_after, contract.ignored_allow
+            )
+            if not write_allowed(path, contract.write_roots)
+        ]
+        if outside:
+            return f"tester modified files outside write_roots: {outside[0]}"
+        return ""
+
     async def _test(self) -> bool:
         contract = self.contract
+        if self._paths().lock.exists() or self._paths().lock.is_symlink():
+            await self._reject("tester lock already exists")
+            return False
         # Existing files under the write roots are the test asset: snapshot
         # their digests before the tester runs so a tester that rewrites or
         # deletes them is rejected here instead of locking the damage in.
@@ -188,6 +229,7 @@ class PlanStageMixin(PipelineContextBase):
             cmd += ["--triage", str(self._paths().triage)]
         if self._paths().research.is_file():
             cmd += ["--research", str(self._paths().research)]
+        await self._reserve("tester")
         code, out, timed_out = await _run_process(
             cmd, self._stage_timeout(), self.env, "tester"
         )
@@ -200,6 +242,11 @@ class PlanStageMixin(PipelineContextBase):
                 status="timeout" if timed_out else "crash",
             )
             return False
+        if violation := self._tester_violation(existing_before, worktree_before):
+            await self._reject(violation)
+            return False
+        if self.state.recovery:
+            check_files(self.state, self._paths())
         new_tests = {
             entry.path
             for entry in snapshot_changes(self.worktree_path)
@@ -207,22 +254,12 @@ class PlanStageMixin(PipelineContextBase):
             and entry.path not in existing_before
             and write_allowed(entry.path, contract.write_roots)
         } if contract.builtin_pytest else set()
+        if rejection := self._test_contract_rejection():
+            await self._reject(rejection)
+            return False
         result = run_command(self.worktree_path, contract, timeout=self._stage_timeout())
-        existing_after = freeze_paths(self.worktree_path, contract.write_roots)
-        for path in sorted(existing_before):
-            if existing_after.get(path) != existing_before[path]:
-                await self._reject(f"tester modified existing tests: {path}")
-                return False
-        worktree_after = freeze_paths(self.worktree_path, (".",))
-        outside = [
-            path
-            for path in changed_paths(
-                worktree_before, worktree_after, contract.ignored_allow
-            )
-            if not write_allowed(path, contract.write_roots)
-        ]
-        if outside:
-            await self._reject(f"tester modified files outside write_roots: {outside[0]}")
+        if violation := self._tester_violation(existing_before, worktree_before):
+            await self._reject(violation)
             return False
         try:
             plan_text = self._paths().plan.read_text(encoding="utf-8")
@@ -239,6 +276,9 @@ class PlanStageMixin(PipelineContextBase):
         if rejection:
             await self._reject(rejection)
             return False
+        if rejection := self._test_contract_rejection():
+            await self._reject(rejection)
+            return False
         await self._publish_changeset("tester")
         lock = lock_after_tester(
             self.worktree_path,
@@ -246,10 +286,8 @@ class PlanStageMixin(PipelineContextBase):
             snapshot_changes(self.worktree_path),
             mutable_existing=tuple(sorted(mutable_existing)),
         )
-        self._paths().lock.write_text(
-            json.dumps(lock, sort_keys=True, indent=2) + "\n",
-            encoding="utf-8",
-        )
+        with self._paths().lock.open("x", encoding="utf-8") as handle:
+            handle.write(json.dumps(lock, sort_keys=True, indent=2) + "\n")
         if self.state.strategy_id == "test-only":
             # Confirmed RED is the deliverable: collect the tester changeset
             # and lock digests as output artifacts, then end as output.

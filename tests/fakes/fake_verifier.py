@@ -83,6 +83,7 @@ async def run(args: argparse.Namespace) -> int:
                     SUBJECTS["factory.gate.rejected"],
                     {
                         "reason": reason,
+                        **({"failureCode": "tests"} if result.exit_code == 1 else {}),
                         "testCommand": command,
                         "exitCode": result.exit_code,
                         "changesetHash": live_hash,

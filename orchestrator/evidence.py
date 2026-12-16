@@ -1,5 +1,7 @@
 """Necessary evidence for a retained task, without claiming audit completeness."""
 
+from orchestrator.review_pair import verified_pair_seal
+
 
 def _last_seal(events: list[dict]) -> dict | None:
     return next(
@@ -36,6 +38,12 @@ def verified_seal(events: list[dict]) -> dict | None:
         return None
     data = _last_seal(events)
     assert data is not None
+    # No gate or review from before the latest repair can authorize a seal.
+    boundary = next((i + 1 for i in reversed(range(len(events)))
+                     if events[i]["type"] == "factory.repair.started"), 0)
+    current = events[boundary:]
+    if boundary and _last_seal(current) is None:
+        return None
     digest = data.get("changesetHash")
     verdict = data.get("reviewVerdict")
     if (
@@ -53,7 +61,7 @@ def verified_seal(events: list[dict]) -> dict | None:
             row["type"] == kind
             and row.get("eventId") == ref
             and row["payload"].get("changesetHash") == digest
-            for row in events
+            for row in current
         ):
             return None
         # A replay can repeat a verdict with another ID. A different digest,
@@ -63,4 +71,4 @@ def verified_seal(events: list[dict]) -> dict | None:
             return None
         if verdict == "needs_human" and prefix == "factory.review." and latest.get("eventId") != ref:
             return None
-    return data
+    return data if verified_pair_seal(events, data) else None

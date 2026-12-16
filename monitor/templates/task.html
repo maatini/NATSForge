@@ -1,9 +1,10 @@
 {% extends "base.html" %}
-{% block title %}{{ summary.ticket_name or summary.task_id }}{% endblock %}
+{% set run_title = (run and run.run_title) or summary.run_title %}
+{% block title %}{{ run_title }}{% endblock %}
 {% block content %}
 <a href="/" class="breadcrumb">{{ icon('back',15) }} All tasks</a>
 <span class="muted"> / {{ summary.repo.rstrip('/').split('/')[-1] ~ ' / ' if summary.repo else '' }}<code>{{ task_id[:8] }}</code></span>
-<div class="page-title run-title"><h1>{{ summary.ticket_name or ("Task " ~ summary.task_id[:8]) }}</h1>
+<div class="page-title run-title"><h1>{{ run_title }}</h1>
   {% include "partials/task_delete.html" %}
 </div>
 {% include "partials/task_header.html" %}

@@ -15,6 +15,7 @@ from monitor.strategies import (
     strategy_output_terminal,
     strategy_roles,
 )
+from monitor.titles import filename_title
 from orchestrator.outcome import Outcome, triage_guidance
 
 _ROLE_ORDER = ("planner", "tester", "builder", "gate", "reviewer")
@@ -63,6 +64,13 @@ class TaskSummary:
     incomplete: bool = False
     outcome: Outcome = Outcome()
     reason: str = ""
+
+    display_title: str = ""
+    repair_of: str = ""
+
+    @property
+    def run_title(self) -> str:
+        return self.display_title or filename_title(self.ticket_name, self.task_id)
 
     @property
     def progress(self) -> dict[str, Any]:
@@ -142,6 +150,7 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:  # noq
     triage_outcome = ""
     triage_reason_code = ""
     verdicts = Verdicts()
+    repair_of = ""
     repairs = 0
     completed = False
     cancelled = False
@@ -171,6 +180,7 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:  # noq
             role_state.setdefault("researcher", "pending")
 
         if event_type == "factory.command.requested":
+            repair_of = str(payload.get("repairOf") or "")
             repo = repo or payload.get("repo")
             created_at = created_at or event.get("timestamp")
             ticket_path = ticket_path or payload.get("ticketPath")
@@ -236,6 +246,8 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:  # noq
                 # run; it is not an in-run repair attempt.
                 continue
             repairs += 1
+            role_state["gate"] = verdicts.gate if verdicts.gate == "pending" else "failed"
+            role_state["reviewer"] = "pending"
             if "builder" not in open_roles:
                 open_roles.append("builder")
             role_state["builder"] = "running"
@@ -288,6 +300,7 @@ def summarize(task_id: str, events: list[dict[str, Any]]) -> TaskSummary:  # noq
         gate=gate,
         review=review,
         repairs=repairs,
+        repair_of=repair_of,
         event_count=len(events),
         completed=completed,
         roles=roles,

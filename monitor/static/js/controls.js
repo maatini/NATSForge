@@ -152,8 +152,6 @@
     if (details) details.open = true;
     if (typeof window.__loadExample === 'function' && (window.__examples || []).length) {
       window.__loadExample(0);
-      var name = document.getElementById('ticket-name');
-      if (name && window.__examples[0]) name.value = window.__examples[0].name;
     }
     if (details) details.scrollIntoView({ block: 'start' });
   });

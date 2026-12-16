@@ -1,0 +1,22 @@
+{% extends 'base.html' %}
+{% block title %}Delete project {{ plan.target.name }}{% endblock %}
+{% block content %}
+<section class="panel delete-project">
+  <h1>Delete project {{ plan.target.name }}?</h1>
+  <p>This permanently deletes the entire folder, including uncommitted files and local Git history:</p>
+  <p><code>{{ plan.target }}</code></p>
+  <p><strong>{{ plan.task_ids | length }} associated runs</strong> will be removed, including their JetStream evidence, worktrees, tickets, logs, receipts and run metadata. Filters do not limit deletion.</p>
+  <p>External repositories and remote copies are not affected. This cannot be undone.</p>
+  <form class="run-form" method="post" action="/projects/{{ plan.target.name }}/delete">
+    <input type="hidden" name="token" value="{{ control_token }}">
+    <input type="hidden" name="revision" value="{{ plan.revision }}">
+    <label class="wide">Type <strong>{{ plan.target.name }}</strong> to confirm
+      <input type="text" name="confirm" required autocomplete="off" spellcheck="false" pattern="{{ plan.target.name }}">
+    </label>
+    <div class="wide run-form-actions">
+      <a class="button" href="/?repo={{ plan.target.name }}">Cancel</a>
+      <button class="button danger" type="submit">Permanently delete project</button>
+    </div>
+  </form>
+</section>
+{% endblock %}

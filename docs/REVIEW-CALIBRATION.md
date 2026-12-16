@@ -4,6 +4,8 @@
 
 **Was findet ein zusätzlicher Verhaltenstest hinter dem Gate?** Auf den fest eingebauten Beispielen erkennen die neuen Proben 24 von 99 absichtlich fehlerhaften Gate-Pässen. 75 bleiben unerkannt. Keine der 18 korrekten Referenzen scheitert. Das ist eine Gegenprobe für den Prüfaufbau, **keine Fehlfreigabequote der Fabrik und kein Vergleich echter Reviewer**.
 
+**Aktualisierung 16.12.2026:** Nach dem dokumentierten Offline-Lauf hat der Operator die verbindliche Zweiteilung ausdrücklich freigegeben. [Split Review v1](superpowers/specs/2026-12-16-split-review-v1.md) beschreibt den jetzt umgesetzten Freigabepfad. Die folgenden Kalibrierungszahlen und historischen offenen Abnahmen sind kein Nachweis eines Modell-Zusatznutzens; das Offline-Bündel selbst erteilt weiterhin keine Produktionsfreigabe.
+
 ## Wiederholen
 
 Nur die im Projekt hinterlegten vertrauenswürdigen Kontrollen verwenden. Der Prozessmodus führt Tests mit Benutzerrechten aus. Die folgenden Befehle brauchen Python 3.11, die Projektabhängigkeiten und Git, aber weder Provider noch JetStream. Sie ändern keine Freigabe und starten keine Pipeline. Berichte und Antwortschlüssel außerhalb aller Agenten-Worktrees halten.
@@ -73,3 +75,83 @@ Arbeitsstand auf `e962a7d` mit dieser Erweiterung, Linux aarch64, Python 3.11.18
 **Vor einer Modellserie:** Zwei unabhängige Personen müssen strittige Sollurteile und Vertragsentwürfe prüfen. Andere, ungesehene Aufgabenfamilien getrennt reservieren. Als Vorschlag für D gegenüber C vorab vereinbaren: mindestens fünf Prozentpunkte weniger Fehlannahmen, höchstens zwei Prozentpunkte mehr Fehlablehnungen und Eskalationen jeweils, höchstens 20 % Mehrkosten und 25 % zusätzliche Wandzeit. Keine Umstellung bei unklaren gepaarten Unsicherheitsintervallen auf Familienebene. Diese Schwellen sind nicht abgenommen. Separates Operator-GO, feste Modellversion, Effort und anbieterseitiges Kostenlimit fehlen; der Offline-Plan hat ein Limit von 0 USD.
 
 **Vor QS-4:** Keine Doppelprüfung im Freigabepfad ohne belegten Zusatznutzen. Geschützte Ausführung und Nachweisquelle, versionierte Spezifikation und Threat-Model-Eintrag, Replay-/Resume-/Apply-Nachweise und gesonderte Freigabe sind weiterhin erforderlich. Die Daten hier rechtfertigen weder Live-Betrieb noch die Auswahl einer Review-Variante.
+
+## Gesamten Offline-Prüfstand einfrieren (Bündel v1)
+
+Statt Einzelbefehle und Prüfsummen von Hand zu koordinieren, führt der neue
+Bündelbefehl Pilot, Vollkontrolle, Gate-Kalibrierung, Versuchsplan und
+Testdouble-Auswertung **je zweimal** aus. Er benötigt keine Modellschlüssel
+und startet keine Pipeline. Je nach Rechner dauert das mehrere Minuten.
+
+```bash
+# Das Zielverzeichnis darf noch nicht existieren und muss außerhalb von
+# Agenten-Worktrees liegen. Der Elternordner darf bereits existieren.
+mise exec -- python -m scripts.quality review-freeze /tmp/natsforge-qs-bundle
+mise exec -- python -m scripts.quality review-verify /tmp/natsforge-qs-bundle
+sha256sum /tmp/natsforge-qs-bundle/manifest.json
+```
+
+Das Manifest enthält den Git-Commit **und die tatsächlichen Quell-Dateihashes**,
+Python-/Plattformversionen sowie die Prüfsummen aller fünf Berichte. Dadurch ist
+auch ein uncommitteter Arbeitsstand nachvollziehbar. Beide Berichtkopien bleiben
+erhalten. Bei Abweichung oder Quelldrift wird kein Abschlussmanifest geschrieben;
+die vorhandenen Dateien dienen ausschließlich der Diagnose. Ein erneuter Versuch
+braucht ein neues Zielverzeichnis.
+
+**Erfolgreiche Reproduktion ist keine Freigabe.** Das Manifest enthält immer
+`production_ready: false` und die offenen Voraussetzungen. `review-verify`
+bestätigt nur Integrität, nicht Herkunft oder fachliche Richtigkeit. Die
+Manifest-Prüfsumme separat archivieren. Das gesamte Bündel, insbesondere der
+Lösungsschlüssel in `operator.json`, darf nicht in Reviewer-Kontexte gelangen.
+Siehe [Dateivertrag und Grenzen](superpowers/specs/2026-12-16-review-calibration-bundle.md).
+
+### Noch erforderliche Abnahmen
+
+**Historischer Stand vor dem anschließenden Operator-GO zur Zweiteilung.** Der aktuelle Produktionsvertrag und seine abgeschlossenen Tests stehen in [Split Review v1](superpowers/specs/2026-12-16-split-review-v1.md). Offene empirische Nachweise werden durch das GO nicht zu bestandenen Experimenten.
+
+| Paket | Automatisiert vorhanden | Nicht durch Code ersetzbar / noch offen |
+|---|---|---|
+| QS-0 | doppelte Kontrollausführung, Quell- und Berichtshashes, Zuordnung der 78 Katalogkriterien, technische Negativkontrollen und echte Gate-Charakterisierung | zwei unabhängige Bewertungen strittiger Sollurteile; ungesehene Aufgabenfamilien reservieren |
+| QS-1 | 135 atomare Kriterienvorschläge mit Originalbezug und Vertragsbindung | Auftraggeber bestätigt die neuen Ticketversionen |
+| QS-2 | Entwicklungsproben auf separaten temporären Kopien; positive/negative Kontrollen und gebundene Schattenbelege | geschützte Ausführung für fremden Code; vertrauenswürdige Nachweisquelle und zurückgehaltene Fälle |
+| QS-3 | ausgeglichener A–D-Plan, drei Wiederholungen, gleiche Turn-Budgets, Urteilsaggregation und Testdouble-Auswertung | Schwellen und Kosten abnehmen; echte Modellserie mit fixiertem Modell; gepaarte Unsicherheitsauswertung auf Familienebene |
+| QS-4 | bestehende Produktionsfreigabe bleibt unverändert und fail-closed | Variante anhand des Vergleichs auswählen; erst danach Produktionsprotokoll, Referenzkette, Replay/Resume/Apply-Tests, Beobachtungsphase und Aktivierungs-GO |
+
+Die Entwicklungsproben und immer positiven Testdoubles sind **kein Ersatz** für
+die offenen Nachweise. Insbesondere darf aus einer grünen Offline-Suite keine
+Zweiteilung im produktiven Freigabepfad abgeleitet werden. Der Plan verlangt bei
+fehlenden Grundlagen einen Stopp; dieses Bündel macht den Stopp nachvollziehbar.
+
+### Wiederholung vom 16.12.2026
+
+Der neue Bündelbefehl wurde vollständig ausgeführt und anschließend mit
+`review-verify` geprüft: alle fünf Berichtpaare sind bytegleich.
+Python 3.11.18, Linux aarch64; Basiscommit `22a3ff0` mit lokalen Änderungen.
+Die tatsächlichen Quell-Dateihashes stehen im Manifest, nicht nur der Commit.
+
+- 18 Merge-Aufgaben, 78 zugeordnete Katalogkriterien.
+- 162 Kandidaten: 12 erreichen das Gate nicht, 33 werden abgelehnt,
+  117 bestehen; davon sind 99 absichtlich fehlerhaft.
+- 1.404 simulierte Entscheidungen. In C und D jeweils 225/297
+  Fehlannahmen über alle Wiederholungen; **kein gemessener Modellvergleich**.
+- Manifest-SHA-256:
+  `83b879d536e08e6c934887925e8bb11460965a7292329f34791738011c6c9882`.
+
+| Bericht (jeweils beide Kopien) | Datei-SHA-256 |
+|---|---|
+| `full.json` | `4005ba61076fccb08da5f5e06851a5e1c90ce084015643758a3600f4e30f918e` |
+| `gate.json` | `0c62ba67231fe808f49f202d97727b73ba77d8168e7e2e87d4c42d6f9c78682e` |
+| `operator.json` | `e7b8f1921e3af3f06f942c0d884c7608cd48da095b72df05bd89f558c1d293b9` |
+| `pilot.json` | `b9db6f9a3ba583ec5ae765bcb1d5e6a402e2ed844f0c7638f88456e6de06f855` |
+| `trial.json` | `261bbd9822d9d7df3630ee1bdc93b85f2e94ef67ffdb29639d656609a897cca8` |
+
+Die Bündeldateien dieses lokalen Laufs liegen unter
+`/tmp/natsforge-qs-results/calibration/`; dieses temporäre Verzeichnis ist kein
+dauerhaftes Archiv und wird nicht eingecheckt. Vor einer späteren Verwendung
+extern sichern. Die einheitliche Serialisierung des Bündelbefehls kann andere
+Dateiprüfsummen als die bisherigen Einzelbefehle erzeugen.
+
+Prüfungen des Arbeitsstands: `mise run lint`, `mise run typecheck`,
+`mise run test` (1.570 bestanden, 2 übersprungen, 177 Integrationstests nicht
+gewählt) und Größen-Ratchets erfolgreich. Die 17 neuen Bündeltests sind darin
+enthalten. Keine Live-Modelle, kein Apply und keine verbindliche QS-4-Änderung.

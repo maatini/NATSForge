@@ -23,6 +23,7 @@ from monitor.deps import (
     examples,
     flow,
     human_view,
+    navigation,
     next_action,
     repair_ids,
     run_form,
@@ -55,6 +56,7 @@ async def _create_task(
         handle = await deps.runs.start(
             ticket=submitted["ticket"],
             ticket_name=submitted["name"],
+            run_title=submitted["run_title"],
             repo=submitted["repo"],
             researcher=submitted["researcher"],
             research_mode=submitted.get("research_mode", "auto"),
@@ -179,6 +181,7 @@ def build_tasks_router(deps: AppDeps) -> APIRouter:
             "partials/task_table.html",
             _ctx(
                 dashboard=dashboard,
+                refresh_projects=True,
                 repair_ids=_repair_ids(dashboard.get("tasks")),
                 delete_ids=_delete_ids(dashboard.get("tasks")),
             ),
@@ -191,7 +194,7 @@ def build_tasks_router(deps: AppDeps) -> APIRouter:
                 return templates.TemplateResponse(
                     request,
                     "not_found.html",
-                    _ctx(),
+                    _ctx(nav_projects=navigation(deps, current_task_id=task_id)),
                     status_code=404,
                 )
             return templates.TemplateResponse(
@@ -200,6 +203,7 @@ def build_tasks_router(deps: AppDeps) -> APIRouter:
                 _ctx(
                     task_id=task_id,
                     can_delete=_can_delete(task_id),
+                    nav_projects=navigation(deps, current_task_id=task_id),
                     **_run_view(task_id),
                 ),
             )
@@ -214,6 +218,7 @@ def build_tasks_router(deps: AppDeps) -> APIRouter:
                 events=events,
                 view=_flow(task_id),
                 task_id=task_id,
+                nav_projects=navigation(deps, current_task_id=task_id),
                 next_action=_next_action(task_id, changes),
                 can_delete=_can_delete(task_id),
                 **_sidecars(events),

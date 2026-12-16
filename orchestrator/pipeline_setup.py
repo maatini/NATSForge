@@ -42,6 +42,7 @@ from orchestrator.pipeline_state import (
     ensure_strategy_matches,
 )
 from orchestrator.pipeline_types import PipelinePaths
+from orchestrator.recovery import check_recovery, initial, reserve
 from orchestrator.sealing import ensure_seal_matches
 from orchestrator.strategies import (
     CATALOG_VERSION,
@@ -91,6 +92,8 @@ class PipelineSetupMixin(PipelineContextBase):
         verify_history(history, state.evidence)
         if history[0]["payload"].get("orderHash") != fingerprint(state.order):
             raise StateError("task origin evidence differs from the saved order")
+        if any(row["type"] == "factory.task.cancelled" for row in history):
+            raise StateError("task cancelled")
         expected = state.completion
         for row in history[len(state.evidence):]:
             if row["type"] == "factory.task.completed" and row != expected:
@@ -114,6 +117,7 @@ class PipelineSetupMixin(PipelineContextBase):
             raise StateError(
                 "incomplete evidence: cannot resume without task origin and retained seal references"
             )
+        check_recovery(state)
         self.state = state
         self.ticket = self._paths().sidecar / "ticket.md"
         self.strategy_id, self.strategy_source = state.strategy_id, state.strategy_source
@@ -121,10 +125,32 @@ class PipelineSetupMixin(PipelineContextBase):
         self.apply = self.apply and self.strategy.allow_apply
         return worktree
 
+    async def _reserve(self, role: str) -> None:
+        if not self.state.recovery:
+            return
+        paths = self._paths()
+        if paths.receipt.exists() or paths.receipt.is_symlink():
+            raise StateError("cannot reopen receipt for recovery")
+        check_files(self.state, paths)
+        check_order(self, self.worktree_path, self.state)
+        self._stage_timeout()
+        await self._remember_history()
+        digest = changeset_hash(snapshot_changes(self.worktree_path))
+        if self.state.recovery["active"] is None and digest != self.state.changeset_hash:
+            raise StateError("worktree changed before reservation")
+        reserve(self.state, role, digest)
+        self.state.save(paths.state)
+
     async def _remember_history(self) -> None:
         if self.state.order:
             events = await replay_task_events(self.js, self.task_id, include_legacy=False)
             verify_history(events, self.state.evidence)
+            if any(e["type"] == "factory.task.cancelled" for e in events):
+                raise StateError("task cancelled")
+            if self.state.stage not in ("review", "sealed", "done") and any(
+                e["type"] == "factory.run.sealed" for e in events
+            ):
+                raise StateError("unexpected seal before stage completion")
             self.state.evidence = history_hashes(events)
 
     async def _create_worktree(self) -> Path:
@@ -146,6 +172,7 @@ class PipelineSetupMixin(PipelineContextBase):
         )
         self.state = PipelineState(
             task_id=self.task_id,
+            recovery=initial(),
             attempt_repair_reason=self.repair_reason or None,
             strategy_id=self.strategy_id,
             strategy_catalog_version=CATALOG_VERSION,
@@ -193,6 +220,7 @@ class PipelineSetupMixin(PipelineContextBase):
             {
                 "ticketPath": str(self.original_ticket),
                 "orderHash": fingerprint(self.state.order),
+                "reviewProtocol": self.state.order["reviewProtocol"],
                 "repo": str(self.repo),
                 "worktree": str(worktree),
                 "testCommand": list(contract.command),

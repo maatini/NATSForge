@@ -37,6 +37,7 @@ from orchestrator.pipeline_events import (
     gate_approved_hash,
 )
 from orchestrator.pipeline_state import StateError
+from orchestrator.recovery import allow_repair, product_finding
 from orchestrator.sealing import checked_review, ensure_seal_matches, seal_payload
 from orchestrator.strategies import get_strategy
 
@@ -47,6 +48,22 @@ class ReviewStageMixin(PipelineContextBase):
     async def _review(self) -> bool:
         if self.state.gate != "passed":
             return True
+        while True:
+            hint = await self._review_once()
+            if not hint or not allow_repair(
+                self.state, "review", self.state.review_hash, hint,
+                self._budgets()[2], self.state.recovery["failures"],
+            ):
+                return True
+            self.state.gate = "rejected"
+            self.state.review = "missing"
+            self.state.review_hash = self.state.review_mode = ""
+            self.state.attempt_repair_reason = hint
+            self.state.repairs += 1
+            if not await self._build_gate():
+                return True
+
+    async def _review_once(self) -> str:
         cmd = (
             _command(self.reviewer)
             + self.common
@@ -67,6 +84,7 @@ class ReviewStageMixin(PipelineContextBase):
         summary = self._classification_dict()
         if summary:
             cmd += ["--architecture", str(summary.get("architectureShape") or "")]
+        await self._reserve("reviewer")
         code, out, timed_out = await _run_process(
             cmd, self._stage_timeout(), self.env, "reviewer"
         )
@@ -123,7 +141,21 @@ class ReviewStageMixin(PipelineContextBase):
         elif review in {"rejected", "unavailable"}:
             self.state.reason = review_reason or self.state.reason
         verified = checked_review(events, self.state, review)
-        if review in ("passed", "needs_human") and (
+        pair = None
+        if self.state.recovery and verified != "unavailable":
+            rows = [e for e in current if e["type"].startswith("factory.review.")]
+            rounds = self.state.recovery["rounds"]
+            if (len(rows) != 1 or rows[0].get("agentId") != "reviewer"
+                    or rows[0].get("taskId") != self.task_id
+                    or any(e["type"].startswith("factory.gate.") for e in current)):
+                verified = "unavailable"
+            else:
+                pair = rows[0]["payload"].get("reviewPair")
+                if not pair or pair["roundId"] in rounds:
+                    verified = "unavailable"
+                else:
+                    rounds.append(pair["roundId"])
+        if review in ("passed", "needs_human", "rejected") and (
             timed_out or code != (0 if review == "passed" else 1)
         ):
             verified = "unavailable"
@@ -151,7 +183,13 @@ class ReviewStageMixin(PipelineContextBase):
                 ),
             )
         self.state.review = verified
-        return True
+        if verified == "rejected" and pair and self.state.strategy_id == "implement":
+            entries = snapshot_changes(self.worktree_path)
+            if changeset_hash(entries) != self.state.review_hash:
+                raise StateError("worktree changed during review")
+            return product_finding(pair, self.state.acceptance, self.worktree_path,
+                                   tuple(entries), self.contract.write_roots)
+        return ""
 
     async def _seal_apply(self) -> bool:
         if self.state.gate != "passed" or self.state.review not in {
@@ -187,6 +225,13 @@ class ReviewStageMixin(PipelineContextBase):
             if self._paths().receipt.exists():
                 self.state.reason = "incomplete evidence: receipt exists without a seal"
                 return False
+            if self.state.order.get("reviewProtocol"):
+                base = subprocess.check_output(
+                    ["git", "rev-parse", "HEAD"], cwd=self.worktree_path, text=True
+                ).strip()
+                if base != self.state.order.get("baseCommit"):
+                    self.state.reason = "sealing failed: reviewed baseline changed"
+                    return False
             entries = snapshot_changes(self.worktree_path)
             digest = changeset_hash(entries)
             approved = gate_approved_hash(events)
@@ -216,6 +261,9 @@ class ReviewStageMixin(PipelineContextBase):
                 review_verdict=self.state.review,
                 target=str(self.repo),
                 review_changeset_hash=self.state.review_hash,
+                review_protocol=self.state.order.get("reviewProtocol", ""),
+                review_pair=next(e["payload"].get("reviewPair") for e in reversed(events)
+                                 if e.get("eventId") == review_id),
             )
             write_receipt(self._paths().receipt, receipt)
             await publish_event(
@@ -275,7 +323,7 @@ class ReviewStageMixin(PipelineContextBase):
             "reason": self.state.reason,
             "awaitingHuman": self.state.review == "needs_human"
             and self._paths().receipt.is_file(),
-            "retryable": self.state.stage != "done",
+            "retryable": self.state.stage != "done" and not self.state.recovery.get("active"),
             "strategyId": self.state.strategy_id,
         }
         if self.state.apply_error is not None:

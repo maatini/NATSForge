@@ -36,14 +36,15 @@ from orchestrator.changeset import (
     PathContract,
     changeset_hash,
     ignored_paths,
-    lock_intact,
     path_violation,
     snapshot_changes,
+    valid_scope,
 )
 from orchestrator.logsetup import configure_logging
 from orchestrator.nats_client import connect_js, publish_event, replay_task_events
 from orchestrator.outputs import write_output
 from orchestrator.target_contract import gate_is_green, run_command
+from orchestrator.test_contract import load_test_lock, protected_test_rejection
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +65,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--green-exit", action="append", type=int)
     parser.add_argument("--timeout", type=int, default=None)
     parser.add_argument("--tester-lock", default=None)
+    parser.add_argument("--protected-test-root", action="append", default=None)
     parser.add_argument("--output-dir", default=None)
     parser.add_argument("--ignored-allow", action="append", default=None)
     return parser.parse_args(argv)
@@ -107,6 +109,13 @@ def decide_gate(
         return "rejected", "invalid strategy"
     if violation := path_violation(entries, strategy, docs_scope):
         return "rejected", violation
+    return _integrity(entries, live_hash, events, tester_lock, ignored)
+
+
+def _integrity(
+    entries: Sequence[FileEntry], live_hash: str, events: list,
+    tester_lock: Mapping[str, str] | None, ignored: Sequence[str],
+) -> tuple[str, str]:
     writes = [item for item in entries if item.action != "delete"]
     if not writes:
         return "rejected", "changeset is empty"
@@ -156,6 +165,7 @@ def evaluate_worktree(
     strategy: str,
     ignored_allow: Sequence[str] = (),
     request: dict | None = None,
+    protected_roots: Sequence[str] = (),
 ) -> tuple[str, str, str, dict]:
     """Check the post-test snapshot against the pre-test evidence and contract."""
     entries = snapshot_changes(worktree)
@@ -163,26 +173,27 @@ def evaluate_worktree(
     ignored = ignored_paths(worktree, tuple(ignored_allow))
     if request and request["strategy"] != strategy:
         raise ValueError("acceptance strategy mismatch")
-    extra = {}
-    gate, reason = decide_gate(
-        tests_ok,
-        entries,
-        live_hash,
-        events,
-        lock,
-        ignored,
-        strategy=strategy,
-        docs_scope=request["paths"] if request else None,
-    )
-    if gate == "passed" and lock:
-        violated = lock_intact(worktree, lock)
-        if violated:
-            gate, reason = "rejected", f"tester lock violated: {violated}"
+    extra: dict = {}
+    if lock is not None and (rejection := protected_test_rejection(worktree, lock, protected_roots)):
+        return "rejected", rejection, live_hash, extra
+    if strategy not in ("implement", "refactor", "docs"):
+        return "rejected", "invalid strategy", live_hash, extra
+    scope = request["paths"] if request else None
+    violation = path_violation(entries, strategy, scope)
+    gate, reason = _integrity(entries, live_hash, events, lock, ignored)
+    if violation:
+        if (strategy == "docs" and scope and valid_scope(scope, strategy)
+                and gate == "passed" and tests_ok):
+            extra["failureCode"] = "docs-scope"
+        return "rejected", violation, live_hash, extra
+    if gate == "passed" and not tests_ok:
+        return "rejected", "tests failed", live_hash, {"failureCode": "tests"}
     if gate == "passed" and request:
         proof = mechanical_checks(worktree, entries, request)
         for check in request["checks"]:
             if check["required"] and proof["results"][check["id"]] != "VERIFIED":
                 gate, reason = "rejected", f"FAILED criterion: {check['id']}"
+                extra["failureCode"] = "criterion"
                 break
         else:
             extra["acceptance"] = proof
@@ -206,9 +217,14 @@ async def run_verifier(args: argparse.Namespace) -> int:
         events = await replay_task_events(js, task_id)
         lock = None
         if args.tester_lock:
-            lock_path = Path(args.tester_lock)
-            if lock_path.is_file():
-                lock = json.loads(lock_path.read_text(encoding="utf-8"))
+            lock = load_test_lock(Path(args.tester_lock))
+            if rejection := protected_test_rejection(worktree, lock, args.protected_test_root or ()):
+                await publish_event(
+                    js, make_event(task_id, AGENT_VERIFIER, SUBJECTS["factory.gate.rejected"],
+                                   {"reason": rejection,
+                                    "changesetHash": changeset_hash(snapshot_changes(worktree))}),
+                )
+                return 1
         command = list(args.test_command)
         greens = args.green_exit or [0]
         result = run_command(worktree, command, timeout=args.timeout)
@@ -218,11 +234,13 @@ async def run_verifier(args: argparse.Namespace) -> int:
             worktree, tests_ok, events, lock,
             strategy=args.strategy, ignored_allow=args.ignored_allow or (),
             request=getattr(args, "acceptance", None),
+            protected_roots=args.protected_test_root or (),
         )
-        if result.execution_error is not None:
-            reason = f"test command failed to execute: {result.execution_error}"
-        elif not tests_ok:
-            reason = f"tests failed:\n{output[-2000:]}"
+        if extra.get("failureCode") == "tests":
+            if result.execution_error is not None or result.timed_out or result.exit_code != 1:
+                extra.pop("failureCode")
+            reason = (f"test command failed to execute: {result.execution_error}"
+                      if result.execution_error is not None else f"tests failed:\n{output[-2000:]}")
         if args.output_dir:
             try:
                 artifact = write_output(Path(args.output_dir), "gate", "tests", output)

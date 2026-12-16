@@ -16,10 +16,12 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from agents.review_pair import base_commit, current_gate
 from events.schema import AGENT_REVIEWER, SUBJECTS, make_event
 from orchestrator.changeset import changeset_hash, snapshot_changes
-from orchestrator.nats_client import connect_js, publish_event
+from orchestrator.nats_client import connect_js, publish_event, replay_task_events
 from orchestrator.outputs import write_output
+from orchestrator.review_pair import aggregate_pair, pair_context, review_part
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -68,49 +70,40 @@ async def run(args: argparse.Namespace) -> int:
                     {"role": "reviewer", "kind": "review", **artifact},
                 ),
             )
-        if forced == "reject":
-            await publish_event(
-                js,
-                make_event(
-                    task_id,
-                    AGENT_REVIEWER,
-                    SUBJECTS["factory.review.rejected"],
-                    {"reason": "FAKE_REVIEW=reject", "changesetHash": live_hash},
-                ),
-            )
-            return 1
-        if forced in {"needs_human", "needs-human"}:
-            await publish_event(
-                js,
-                make_event(
-                    task_id,
-                    AGENT_REVIEWER,
-                    SUBJECTS["factory.review.needs_human"],
-                    {**extra, "reason": "FAKE_REVIEW=needs_human", "changesetHash": live_hash, "requiresDecision": True},
-                ),
-            )
-            return 1
-        if forced == "unavailable":
-            await publish_event(
-                js,
-                make_event(
-                    task_id,
-                    AGENT_REVIEWER,
-                    SUBJECTS["factory.review.unavailable"],
-                    {"reason": "FAKE_REVIEW=unavailable", "changesetHash": live_hash},
-                ),
-            )
-            return 1
+        verdict = {"reject": "rejected", "needs-human": "needs_human"}.get(forced, forced or "passed")
+        if verdict == "pass":
+            verdict = "passed"
+        if args.acceptance and "acceptance" in extra and verdict != "unavailable":
+            gate = current_gate(await replay_task_events(js, task_id))
+            context = pair_context(task_id, gate["eventId"], base_commit(Path(args.worktree)),
+                                   live_hash, args.acceptance)
+            parsed = dict(verdict=verdict, reason="fake review", changesetHash=live_hash,
+                          results=extra["acceptance"]["results"])
+            pair = dict(context, reviews=[review_part(context, role, parsed)
+                                         for role in ("code", "acceptance")])
+            if os.getenv("FAKE_PRODUCT_FINDING") and not any(
+                row["type"] == "factory.review.rejected"
+                for row in await replay_task_events(js, task_id)
+            ):
+                criterion = args.acceptance["criteria"][0]["id"]
+                product = Path(args.worktree) / "utils.py"
+                failure = pair["reviews"][1]
+                failure["verdict"] = "rejected"
+                failure["results"][criterion] = "FAILED"
+                failure["finding"] = dict(criterion=criterion, path="utils.py", line=1,
+                                          text=product.read_text().splitlines()[0])
+            verdict = aggregate_pair(pair)
+            if verdict != "unavailable":
+                extra["reviewPair"] = pair
+        if verdict == "unavailable":
+            extra = {}
+        if verdict == "needs_human":
+            extra["requiresDecision"] = True
         await publish_event(
-            js,
-            make_event(
-                task_id,
-                AGENT_REVIEWER,
-                SUBJECTS["factory.review.passed"],
-                {**extra, "reason": "fake reviewer pass", "changesetHash": live_hash},
-            ),
+            js, make_event(task_id, AGENT_REVIEWER, "factory.review." + verdict,
+                           {**extra, "reason": "fake reviewer " + verdict, "changesetHash": live_hash}),
         )
-        return 0
+        return 0 if verdict == "passed" else 1
     except Exception as exc:
         await publish_event(
             js,

@@ -132,10 +132,13 @@ def _planner_args(tmp_path: Path, extra: list[str] | None = None):
 
 
 async def test_planner_valid_plan_publishes_and_writes(tmp_path, monkeypatch):
+    import hashlib
+
     published, _calls = _install(monkeypatch, planner_agent, [VALID_PLAN])
     args = _planner_args(tmp_path)
     assert await planner_agent.run_planner(args) == 0
     assert Path(args.output).read_text().strip() == VALID_PLAN.strip()
+    assert published[1]["payload"]["planHash"] == hashlib.sha256(Path(args.output).read_bytes()).hexdigest()
     assert [e["type"] for e in published] == [
         "factory.agent.started",
         "factory.plan.published",

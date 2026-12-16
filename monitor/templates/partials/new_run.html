@@ -23,20 +23,21 @@
     </label>
     {% endif %}
     <label class="wide">
+      <span>Run title (optional)</span>
+      <input id="run-title" name="run_title" type="text" maxlength="100" value="{{ form.get('run_title', '') }}" placeholder="Suggested from ticket markdown">
+      <span class="hint">Shown in run history. Do not include secrets.</span>
+    </label>
+    <label class="wide">
       <span>Ticket markdown</span>
       <textarea id="ticket" name="ticket" rows="10" required
                 placeholder="# Ticket&#10;&#10;What should the factory build?">{{ form.get('ticket', '') }}</textarea>
-    </label>
-    <label>
-      <span>Ticket name</span>
-      <input id="ticket-name" name="name" type="text" value="{{ form.get('name', '') }}" placeholder="ticket.md">
     </label>
     <label>
       <span>Load from file</span>
       <input type="file" id="ticket-file" accept=".md,.markdown,.txt,text/markdown,text/plain">
     </label>
     <label>
-      <span>Repository</span>
+      <span>Project</span>
       <select name="repo" id="run-repo" required>
         {% for repo in repos %}
         <option value="{{ repo.name }}" data-hint="{{ repo.test_hint or '' }}" {% if form.get('repo', '') == repo.name %}selected{% endif %}>{{ repo.name }} — {{ repo.path }}</option>

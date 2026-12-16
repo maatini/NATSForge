@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from events.schema import make_event
 from orchestrator import (
     pipeline_setup,
     stages_build,
@@ -67,24 +68,34 @@ def pipeline(tmp_path, monkeypatch):
 @pytest.mark.parametrize("budget", [0, 1, 3])
 async def test_repair_budget_and_reason(pipeline, budget):
     p = pipeline
+    p.paths.lock.write_text("{}")
     p.state.effective_max_repairs = budget
-    p.js.append({"type": "factory.gate.rejected", "payload": {"reason": "red"}})
+    async def run(*args):
+        if args[-1] == "verifier":
+            p.js.append(make_event(p.task_id, "verifier", "factory.gate.rejected", dict(
+                changesetHash=changeset_hash(()), failureCode="tests", reason="red",
+                exitCode=1, testCommand=list(p.contract.command))))
+            return 1, "", False
+        return 0, "", False
+
+    stages_build._run_process.side_effect = run
     assert not await p._build_gate()
-    assert p.state.builder_attempts == budget + 1
-    assert p.state.repairs == budget
-    assert sum(e["type"] == "factory.repair.started" for e in p.js) == budget
+    assert p.state.builder_attempts == min(budget + 1, 2)
+    assert p.state.repairs == min(budget, 1)
+    assert sum(e["type"] == "factory.repair.started" for e in p.js) == min(budget, 1)
     builders = [
         c.args[0]
         for c in stages_build._run_process.await_args_list
         if c.args[-1] == "builder"
     ]
     assert "--repair-reason" not in builders[0]
-    assert all(cmd[cmd.index("--repair-reason") + 1] == "red" for cmd in builders[1:])
+    assert all(cmd[cmd.index("--repair-reason") + 1].startswith("pytest failed") for cmd in builders[1:])
 
 
 @pytest.mark.parametrize("exit_code,timeout", [(1, False), (0, True)])
 async def test_builder_failure_overrides_gate_pass(pipeline, exit_code, timeout):
     p = pipeline
+    p.paths.lock.write_text("{}")
     p.state.effective_max_repairs = 0
     p.js.append({"type": "factory.gate.passed"})
     stages_build._run_process.side_effect = [(exit_code, "", timeout), (0, "", False)]
@@ -475,16 +486,15 @@ async def test_attempt_must_prove_current_change(pipeline, stale):
         proof["results"]["unknown"] = "VERIFIED"
     if stale == "timeout":
         stages_build._run_process.return_value = (1, "", True)
-    p.js.append(
-        {
-            "type": "factory.gate.passed",
-            "payload": dict(
-                acceptance=proof, changesetHash="other" if stale == "hash" else digest
-            ),
-        }
-    )
-    if stale == "attempt":
-        p.js.append({"type": "factory.repair.started"})
+    async def report(*args):
+        p.js.append(make_event(p.task_id, "verifier", "factory.gate.passed", dict(
+            acceptance=proof, changesetHash="other" if stale == "hash" else digest,
+            testCommand=list(p.contract.command), exitCode=0)))
+        if stale == "attempt":
+            p.js.append({"type": "factory.repair.started"})
+        return 0, "", stale == "timeout"
+
+    stages_build._run_process.side_effect = report
     await p._verify_attempt(None, False)
     assert p.state.gate == ("passed" if stale is None else "rejected")
     cmd = stages_build._run_process.await_args.args[0]

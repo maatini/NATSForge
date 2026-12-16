@@ -297,6 +297,34 @@ Task-ID statt den Checkpoint zu ändern. Keine Migration von `docsScope`.
 Prüfung über die zum Review und Changeset gehörige Entscheidung fortfahren.
 Ein fehlender Gate-Nachweis oder ein fehlgeschlagener Test ist nicht überstimmbar.
 
+### Recovery v1
+
+Neue Aufträge verwenden [Recovery v1](superpowers/specs/2026-12-16-recovery-v1.md)
+mit `order.version = 3`. Für offene ältere Aufträge keine Migration und kein
+Editieren von `state.json`. Bereits versiegelte Receipts bleiben unverändert.
+
+- Alle Startwege müssen dieselbe geschützte Worktree-Wurzel nutzen. `_owners/`
+  enthält stabile Sperrdateien. Ihr Vorhandensein ist kein Aktivitätsnachweis;
+  nicht während des Betriebs löschen. Bei Konkurrenz nicht mit anderem Root starten.
+- `recovery.counts`, `failures`, `rounds` und `active` im Checkpoint dienen der
+  Diagnose. Bei offener Reservierung zuerst Kindprozesse, Register, Auftrag und
+  Evidence abgleichen. Nur eine offene Abschlusszustellung darf identisch nachgeholt
+  werden. Nicht blind neu starten; nach Klärung ggf. **neue Task-ID** beauftragen.
+- Worker-Claims ohne bestätigten Start bedürfen der Klärung. Eine erneute Zustellung
+  oder ein fehlender Prozess ist keine Startfreigabe. Ein expliziter Abbruch bleibt
+  bindend. Auch nach Ablauf der Frist keine Budgetänderung im Checkpoint.
+- Das gemeinsame Zusatzbudget (`--max-repairs`, auch `0`) umfasst Gate und Review.
+  Bei jeder Reparatur verfallen die bisherigen Freigaben. Der Test-Lock bleibt
+  unverändert. Bei einem Konflikt unter Testvertrag v1 Sollverhalten mit dem
+  Auftraggeber klären, niemals Tests entsperren oder ersetzen.
+- Ein konfigurierter Provider-Fallback läuft höchstens einmal je SDK-Anfrage und
+  nicht nach einem potenziell verändernden Werkzeugaufruf. Bei 401/403 braucht
+  er andere Zugangsdaten. Die Gesamtfrist begrenzt neue Prozessaufrufe und
+  schließt Wartezeiten ein; keine Token- oder Kostenobergrenze.
+- Apply und Journal-Recovery verwenden dieselbe lokale Zielsperre im Elternordner
+  des Ziels. Nicht durch Entfernen der Datei umgehen. Bei unsicherem Apply gilt
+  ausschließlich [Abgebrochenes Apply](#abgebrochenes-apply).
+
 ### Offline-Befund P2.3 (Linux aarch64, Python 3.11.18)
 
 Die schnelle Suite prüft unter anderem abgebrochenen Indexersatz, Lücken beim

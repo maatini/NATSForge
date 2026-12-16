@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import secrets
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -27,7 +27,12 @@ from events.schema import (
     SUBJECTS,
     make_event,
 )
-from monitor.dashboard import TaskQuery, dashboard_view, failure_label
+from monitor.dashboard import (
+    TaskQuery,
+    dashboard_view,
+    failure_label,
+    project_navigation,
+)
 from monitor.files import (
     changed_file_views,
     receipt_path,
@@ -42,6 +47,7 @@ from monitor.human import (
     latest_request,
 )
 from monitor.index import EventIndex
+from monitor.project_delete import local_target
 from monitor.render import flow_view
 from monitor.runs import RunManager
 from monitor.sidecars import read_sidecar
@@ -95,14 +101,33 @@ async def publish_run_event(deps: AppDeps, task_id: str, subject: str, payload: 
 
 
 def ctx(deps: AppDeps, **extra):
+    repos = deps.runs.repos()
+    if dashboard := extra.get("dashboard"):
+        extra["nav_projects"] = project_navigation(
+            dashboard["all_tasks"],
+            [repo.name for repo in repos],
+            selected_repo=dashboard["query"].repo,
+        )
     return {
         "nats_ok": deps.index.nats_ok,
-        "repos": deps.runs.repos(),
+        "repos": repos,
+        "deletable_projects": {
+            repo.name for repo in repos if repo.path == local_target(deps.runs, repo.name)
+        } if extra.get("nav_projects") else set(),
         "command_token": deps.app.state.command_token,
         "control_token": deps.app.state.control_token,
         "now_clock": time.strftime("%H:%M:%S", time.localtime()),
         **extra,
     }
+
+
+def navigation(deps: AppDeps, *, current_task_id: str) -> list[dict]:
+    """Task pages show all projects, independent of dashboard filters."""
+    return project_navigation(
+        deps.index.tasks(),
+        [repo.name for repo in deps.runs.repos()],
+        current_task_id=current_task_id,
+    )
 
 
 def examples(deps: AppDeps, ) -> list[dict]:
@@ -473,6 +498,7 @@ def run_view(deps: AppDeps,
     return {
         "run": {
             "task_id": handle.task_id,
+            "run_title": handle.run_title,
             "status": handle.status(),
             "state": handle.state,
             "active": handle.active,
@@ -608,6 +634,7 @@ def run_form(deps: AppDeps, form) -> dict:
     return {
         "ticket": str(form.get("ticket") or ""),
         "name": str(form.get("name") or ""),
+        "run_title": str(form.get("run_title") or ""),
         "repo": str(form.get("repo") or ""),
         "review_mode": str(form.get("review_mode") or "strict"),
         "strategy": str(form.get("strategy") or "auto"),
@@ -622,7 +649,11 @@ def dashboard_data(deps: AppDeps, request: Request) -> dict:
     query = TaskQuery.from_mapping(request.query_params)
     start = time.monotonic()
     tasks = deps.index.tasks()
-    data = dashboard_view(tasks,query)
+    rows = [
+        replace(task, display_title=title) if (title := deps.runs.display_title(task.task_id)) else task
+        for task in tasks
+    ]
+    data = dashboard_view(rows, query)
     deps.index.metrics.dashboard.append(time.monotonic()-start)
     data['health'] = deps.index.health(tasks)
     return data

@@ -39,6 +39,7 @@ from monitor.scaffolding import (
     validate_repo_name,
 )
 from monitor.scaffolding import factory_toml_text as factory_toml_text
+from monitor.titles import clean_title, suggest_title
 from orchestrator.policy import bounded_int, is_valid_task_id
 from orchestrator.run_register import read_register, write_register
 from orchestrator.run_spec import RunSpec
@@ -212,6 +213,17 @@ class RunManager:
             # handle: record that the monitor can no longer see it.
             self._record(handle, "lost")
         return handle
+
+    def display_title(self, task_id: str) -> str:
+        """Local metadata only; listing titles must not refresh process state."""
+        handle = self._runs.get(task_id)
+        return handle.run_title if handle else ""
+
+    def registered_ids(self) -> set[str]:
+        return set(self._runs)
+
+    def discard_handle(self, task_id: str) -> None:
+        self._runs.pop(task_id, None)
 
     def knows(self, task_id: str) -> bool:
         return task_id in self._runs
@@ -433,7 +445,8 @@ class RunManager:
             raise RunRequestError(f"The reason is too long (limit {REASON_CAP:,} chars).")
         return await self.start(
             ticket=ticket,
-            ticket_name=handle.ticket_name,
+            ticket_name=handle.ticket_name.removeprefix(f"{task_id}-"),
+            run_title=handle.run_title,
             repo=handle.repo.name,
             researcher=bool(handle.extra.get("researcher")),
             review_mode=str(handle.extra.get("reviewMode") or "strict"),
@@ -489,7 +502,7 @@ class RunManager:
                     ticket_path.unlink()
                 except OSError:
                     pass
-        self._runs.pop(task_id, None)
+        self.discard_handle(task_id)
 
     # -- start ----------------------------------------------------------
 
@@ -512,6 +525,7 @@ class RunManager:
         *,
         ticket: str,
         ticket_name: str = "",
+        run_title: str = "",
         repo: str = "",
         researcher: bool = False,
         review_mode: str = "strict",
@@ -627,6 +641,7 @@ class RunManager:
             task_id=task_id,
             ticket_path=ticket_path,
             ticket_name=ticket_path.name,
+            run_title=clean_title(run_title) or suggest_title(text),
             repo=target.path,
             log_path=log_path,
             started_at=time.time(),

@@ -31,9 +31,9 @@
     </select>
   </label>
   <label>
-    <span>Repository</span>
+    <span>Project</span>
     <select name="repo">
-      <option value="">All repos</option>
+      <option value="">All projects</option>
       {% set repo_names = repos | map(attribute='name') | list %}
       {% for name in repo_names %}
       <option value="{{ name }}" {% if dashboard.query.repo == name %}selected{% endif %}>{{ name }}</option>
@@ -61,7 +61,7 @@
   </label>
   <label class="grow">
     <span>Search</span>
-    <input name="q" type="search" value="{{ dashboard.query.q }}" placeholder="task id, ticket, repo">
+    <input name="q" type="search" value="{{ dashboard.query.q }}" placeholder="title, task ID, ticket, project">
   </label>
   <button class="button" type="submit">Filter</button>
   <a class="reset" href="/">Reset</a>

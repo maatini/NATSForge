@@ -132,6 +132,34 @@ def failure_label(task: TaskSummary) -> str:
         return f"review {task.review}"
     return "Seal missing or invalid"
 
+def project_navigation(
+    tasks: Iterable[TaskSummary],
+    project_names: Iterable[str] = (),
+    *,
+    current_task_id: str = "",
+    selected_repo: str = "",
+) -> list[dict[str, Any]]:
+    """One stable count per project, independent of filters and pagination."""
+    counts: Counter[str] = Counter()
+    current_repo = ""
+    for task in tasks:
+        name = _repo_name(task.repo) or "Unassigned"
+        counts[name] += 1
+        if current_task_id and task.task_id == current_task_id:
+            current_repo = name
+    names = list(dict.fromkeys(name for name in project_names if name))
+    names.extend(sorted(counts.keys() - set(names)))
+    return [
+        {
+            "name": name,
+            "repo": name if name != "Unassigned" else "",
+            "href": "/?" + urlencode({"repo": name}) if name != "Unassigned" else "/",
+            "selected": name in (selected_repo, current_repo),
+            "run_count": counts[name],
+        }
+        for name in names
+    ]
+
 
 def _repo_name(path: str | None) -> str:
     if not path:
@@ -165,7 +193,7 @@ def _matches_text(task: TaskSummary, query: str) -> bool:
     needle = query.casefold()
     haystack = " ".join(
         str(value or "")
-        for value in (task.task_id, task.ticket_name, task.ticket_path, task.repo)
+        for value in (task.task_id, task.run_title, task.ticket_name, task.ticket_path, task.repo)
     ).casefold()
     return needle in haystack
 
@@ -293,6 +321,7 @@ def dashboard_view(
     shown = active + visible if pages > 1 else selected
     return {
         "tasks": shown,
+        "all_tasks": tasks,
         "history_total": len(history),
         "pages": pages,
         "page": page,

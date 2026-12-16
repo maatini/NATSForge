@@ -1,0 +1,19 @@
+{% from 'partials/icons.html' import icon %}
+<div id="nav-projects"{% if refresh_projects %} hx-swap-oob="outerHTML"{% endif %}>
+  {% if nav_projects %}
+  <h2>Projects</h2>
+  <div class="nav-projects">
+    {% for project in nav_projects %}
+    <section class="nav-project" data-project="{{ project.name }}" aria-label="{{ project.name }}">
+      <a class="nav-project-link"{% if project.repo %} data-repo="{{ project.repo }}"{% endif %} href="{{ project.href }}"{% if project.selected %} aria-current="true"{% endif %}>
+        {{ icon('repo',16) }} <span class="repo-name" title="{{ project.name }}">{{ project.name }}</span>
+        <span class="nav-run-count">{{ project.run_count }}</span>
+      </a>
+      {% if project.repo in deletable_projects %}
+      <a class="project-delete-link" href="/projects/{{ project.repo }}/delete" title="Delete project" aria-label="Delete project {{ project.name }}">{{ icon('trash',15) }}</a>
+      {% endif %}
+    </section>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>

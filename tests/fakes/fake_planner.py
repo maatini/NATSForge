@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from events.schema import AGENT_PLANNER, SUBJECTS, make_event
+from events.schema import AGENT_PLANNER, SUBJECTS, make_event, plan_publication
 from orchestrator.nats_client import connect_js, publish_event
 
 
@@ -83,14 +83,14 @@ async def run(args: argparse.Namespace) -> int:
             f"Implement: {first}\n"
         )
         output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(text)
+        output.write_bytes(text.encode())
         await publish_event(
             js,
             make_event(
                 task_id,
                 AGENT_PLANNER,
                 SUBJECTS["factory.plan.published"],
-                {"path": str(output), "chars": len(text)},
+                plan_publication(str(output), text),
             ),
         )
         await publish_event(

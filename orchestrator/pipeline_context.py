@@ -72,6 +72,9 @@ class PipelineContextBase:
         """Only evidence after the last checkpoint can satisfy a new stage."""
         return history[len(self.state.evidence):]
 
+    async def _reserve(self, role: str) -> None:
+        raise NotImplementedError
+
     async def _remember_history(self) -> None:
         raise NotImplementedError
 

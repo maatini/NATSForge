@@ -7,12 +7,83 @@ from functools import partial
 from fastapi import APIRouter, Request
 from fastapi.responses import (
     HTMLResponse,
+    PlainTextResponse,
+    RedirectResponse,
     Response,
 )
 
-from monitor.deps import AppDeps, console_view, token_matches
+from monitor.deps import AppDeps, console_view, ctx, navigation, token_matches
+from monitor.project_delete import erase_local, local_target, plan_deletion
 from monitor.runs import RunRequestError
 from orchestrator.nats_client import connect_js, purge_task
+
+
+async def _project_delete(deps: AppDeps, request: Request, name: str):
+    runs, index = deps.runs, deps.index
+    form = None
+    if request.method == "POST":
+        form = await request.form()
+        if not token_matches(deps, form, deps.app.state.control_token):
+            return PlainTextResponse("Invalid control token.", 400)
+        if form.get("confirm") != name:
+            return PlainTextResponse(
+                "Type the exact project name to confirm deletion.", 400
+            )
+    target = local_target(runs, name)
+    if target is None:
+        return PlainTextResponse("Local project not found.", 404)
+    try:
+        await index.refresh_for_action()
+    except Exception:
+        return PlainTextResponse(
+            "JetStream unavailable. No project data was deleted.", 503
+        )
+    try:
+        plan = plan_deletion(runs, index, target)
+    except RunRequestError as exc:
+        return PlainTextResponse(str(exc), 409)
+    except (ValueError, OSError):
+        return PlainTextResponse("Could not verify local run metadata.", 409)
+    if form is None:
+        return deps.templates.TemplateResponse(
+            request,
+            "delete_project.html",
+            ctx(
+                deps,
+                plan=plan,
+                nav_projects=navigation(deps, current_task_id=""),
+            ),
+        )
+    if form.get("revision") != plan.revision:
+        return PlainTextResponse("Project changed. Review the deletion again.", 409)
+    try:
+        nc, js = await connect_js(deps.nats_url)
+        try:
+            for key in plan.task_ids:
+                await purge_task(js, key)
+        finally:
+            await nc.close()
+    except Exception:
+        return PlainTextResponse(
+            "Evidence deletion incomplete. Some events may have been removed. "
+            "Local project files were kept. Review and retry.",
+            503,
+        )
+    try:
+        if (
+            local_target(runs, name) != target
+            or plan_deletion(runs, index, target) != plan
+        ):
+            return PlainTextResponse(
+                "Project changed during evidence deletion. Local files kept.", 409
+            )
+        erase_local(runs, index, plan)
+    except (RunRequestError, ValueError, OSError):
+        return PlainTextResponse(
+            "Evidence deleted, but local cleanup is incomplete. Check files and retry.",
+            500,
+        )
+    return RedirectResponse("/", status_code=303)
 
 
 def build_control_router(deps: AppDeps) -> APIRouter:  # noqa: C901 -- factory holds 5 handlers; baseline
@@ -22,6 +93,11 @@ def build_control_router(deps: AppDeps) -> APIRouter:  # noqa: C901 -- factory h
     app = deps.app
     _token_matches = partial(token_matches, deps)
     _console = partial(console_view, deps)
+
+    @router.get("/projects/{name}/delete", response_class=HTMLResponse)
+    @router.post("/projects/{name}/delete")
+    async def project_delete(request: Request, name: str):
+        return await _project_delete(deps, request, name)
 
     @router.post("/tasks/{task_id}/cancel", response_class=HTMLResponse)
     async def task_cancel(request: Request, task_id: str) -> HTMLResponse:

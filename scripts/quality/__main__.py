@@ -9,6 +9,7 @@ from orchestrator.acceptance import unique_fields
 from scripts.quality.catalog import CASES
 from scripts.quality.checks import Unchecked
 from scripts.quality.report import compare, controls, prepare
+from scripts.quality.review_bundle import freeze, verify
 from scripts.quality.review_experiment import optimistic, schedule, score
 from scripts.quality.review_gate import calibration
 
@@ -26,6 +27,12 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser(
         "review-controls", help="run offline merge fixtures through the gate"
     )
+    for action, help_text in (
+        ("review-freeze", "repeat all trusted QS controls and freeze an offline bundle"),
+        ("review-verify", "verify an offline bundle without running any code from it"),
+    ):
+        command = sub.add_parser(action, help=help_text)
+        command.add_argument("directory", type=Path)
     trial = sub.add_parser(
         "review-trial", help="compare all-pass doubles on a pinned control report"
     )
@@ -55,7 +62,11 @@ def main(argv: list[str] | None = None) -> None:
             protocol = json.loads(args.protocol.read_text(encoding="utf-8"))
             if not isinstance(protocol, dict):
                 raise ValueError("protocol must be a JSON object")
-        if args.action == "review-controls":
+        if args.action == "review-freeze":
+            report = freeze(args.directory)
+        elif args.action == "review-verify":
+            report = verify(args.directory)
+        elif args.action == "review-controls":
             report = calibration()
         elif args.action == "review-trial":
             raw = args.controls.read_bytes()

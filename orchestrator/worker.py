@@ -18,13 +18,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import json
 import logging
 import os
 import shlex
 import signal
 import sys
-import time
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +36,7 @@ from events.schema import (
     make_event,
     parse_event,
 )
+from orchestrator.command_ledger import CommandLedger as CommandLedger
 from orchestrator.nats_client import (
     connect_js,
     follow_task_events,
@@ -63,7 +62,6 @@ TICKET_CAP = 200_000
 REASON_CAP = 4_000
 MAX_PARALLEL_DEFAULT = 3
 TASK_CREATE_TIMEOUT_DEFAULT = 120.0
-LEDGER_LIMIT = 2_000
 
 _REVIEW_MODES = ("strict", "demo")
 
@@ -216,58 +214,6 @@ def command_argv(
     return effective.to_argv(
         python=python or sys.executable, module=main_module, nats_url=nats_url
     )
-
-class CommandLedger:
-    """Remember handled command event ids across worker restarts.
-
-    The ledger is operational state under ``_worker/``; it is not
-    evidence. It matters for commands that were rejected and therefore
-    never produced a ``task.created`` event.
-    """
-
-    def __init__(self, worktree_root: Path | str) -> None:
-        self.path = Path(worktree_root) / "_worker" / "commands.json"
-        self._entries: dict[str, dict[str, Any]] = {}
-        self._load()
-
-    def _load(self) -> None:
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return
-        entries = data.get("commands") if isinstance(data, dict) else None
-        if isinstance(entries, dict):
-            self._entries = {
-                str(key): value
-                for key, value in entries.items()
-                if isinstance(value, dict)
-            }
-
-    def seen(self, event_id: str) -> dict[str, Any] | None:
-        return self._entries.get(event_id)
-
-    def mark(self, event_id: str, outcome: str, **extra: Any) -> None:
-        self._entries[event_id] = {
-            "outcome": outcome,
-            "at": time.time(),
-            **extra,
-        }
-        if len(self._entries) > LEDGER_LIMIT:
-            ordered = sorted(
-                self._entries.items(), key=lambda item: item[1].get("at", 0)
-            )
-            self._entries = dict(ordered[-LEDGER_LIMIT:])
-        self._write()
-
-    def _write(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_name(self.path.name + ".tmp")
-        tmp.write_text(
-            json.dumps({"commands": self._entries}, indent=2, sort_keys=True) + "\n",
-            encoding="utf-8",
-        )
-        os.replace(tmp, self.path)
-
 
 class Worker:
     def __init__(
@@ -469,6 +415,19 @@ class Worker:
         if self._previous_attempt_in_flight(spec):
             return False
 
+        register = read_register(self.worktree_root, spec.task_id)
+        if ((register and register.get("state") in ("lost", "exited", "reserved"))
+                or (self.worktree_root / "_meta" / spec.task_id / "state.json").exists()
+                or (self.worktree_root / spec.task_id).exists()):
+            self.ledger.mark(spec.event_id, "unresolved", taskId=spec.task_id)
+            return False
+        if not self.ledger.claim(spec.event_id, spec.task_id):
+            return False
+        update_register(self.worktree_root, spec.task_id, state="reserved",
+                        commandEventId=spec.event_id, pid=None)
+        if self._register_cancelled(spec.task_id):
+            self.ledger.mark(spec.event_id, "cancelled", taskId=spec.task_id)
+            return False
         try:
             process = await self._spawn(spec)
         except Exception as exc:

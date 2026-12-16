@@ -26,6 +26,8 @@ from orchestrator.changeset import (
     snapshot_changes,
     status_entries,
 )
+from orchestrator.ownership import exclusive_owner
+from orchestrator.review_pair import PROTOCOL, bound_pair
 
 
 class ApplyError(ValueError):
@@ -58,6 +60,8 @@ class Receipt:
     review_verdict: str
     target: str
     review_changeset_hash: str = ""
+    review_protocol: str = ""
+    review_pair: dict | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -73,6 +77,8 @@ class Receipt:
             "reviewVerdict": self.review_verdict,
             "target": self.target,
             "reviewChangesetHash": self.review_changeset_hash,
+            **({"reviewProtocol": self.review_protocol, "reviewPair": self.review_pair}
+               if self.review_protocol or self.review_pair is not None else {}),
         }
 
     @classmethod
@@ -96,6 +102,8 @@ class Receipt:
             review_verdict=str(data.get("reviewVerdict") or ""),
             target=str(data.get("target") or ""),
             review_changeset_hash=str(data.get("reviewChangesetHash") or ""),
+            review_protocol=str(data.get("reviewProtocol") or ""),
+            review_pair=data.get("reviewPair"),
         )
 
 
@@ -130,6 +138,13 @@ def _digest_at(path: Path) -> str:
 
 
 def verify_worktree(worktree: Path, receipt: Receipt) -> tuple[FileEntry, ...]:
+    if receipt.review_protocol == PROTOCOL:
+        try:
+            base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=worktree, text=True).strip()
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise ApplyError("cannot verify reviewed baseline") from exc
+        if not isinstance(receipt.review_pair, dict) or base != receipt.review_pair.get("baseCommit"):
+            raise ApplyError("reviewed baseline changed; refusing apply")
     entries = snapshot_changes(worktree)
     live = changeset_hash(entries)
     if live != receipt.changeset_hash:
@@ -189,6 +204,12 @@ def _require_verdict(
     receipt: Receipt, approval: HumanApproval | None
 ) -> None:
     verdict = receipt.review_verdict
+    if receipt.review_protocol or receipt.review_pair is not None:
+        if receipt.review_protocol != PROTOCOL or not bound_pair(
+            receipt.review_pair, task=receipt.task_id, gate=receipt.gate_event_id,
+            digest=receipt.changeset_hash, verdict=verdict,
+        ):
+            raise ApplyError("invalid or missing split review evidence; refusing apply")
     if verdict not in {"passed", "needs_human"}:
         raise ApplyError(f"review is {verdict or 'missing'}; refusing apply")
     if not receipt.gate_event_id or not receipt.review_event_id:
@@ -342,7 +363,17 @@ def _rollback_staging(target: Path, staging_root: Path, journal: dict) -> None:
     _write_journal(staging_root, journal)
 
 
+def target_owner(target: Path):
+    resolved = target.resolve()
+    return exclusive_owner(resolved.with_name(f".{resolved.name}.factory-apply.lock"), ApplyError)
+
+
 def recover_apply(target: Path, task_id: str | None = None) -> list[str]:
+    with target_owner(target):
+        return _recover_owned(target, task_id)
+
+
+def _recover_owned(target: Path, task_id: str | None) -> list[str]:
     """Roll back (or finish cleaning up) journaled incomplete applies.
 
     Returns the task ids whose staging area was recovered. Journals in
@@ -415,6 +446,23 @@ def apply_changes(
     dry_run: bool = False,
     human_approval: HumanApproval | None = None,
 ) -> list[str]:
+    """Serialize real apply and journal recovery for the same destination."""
+    if dry_run:
+        return _apply_owned(worktree, target, receipt, human_approval=human_approval, dry_run=True)
+    if not target.is_dir():
+        raise ApplyError(f"target directory not found: {target}")
+    with target_owner(target):
+        return _apply_owned(worktree, target, receipt, human_approval=human_approval)
+
+
+def _apply_owned(
+    worktree: Path,
+    target: Path,
+    receipt: Receipt,
+    *,
+    dry_run: bool = False,
+    human_approval: HumanApproval | None = None,
+) -> list[str]:
     """Copy writes and deletions from ``worktree`` into ``target``.
 
     Existing target files are overwritten only when they still match the
@@ -439,7 +487,7 @@ def apply_changes(
     _validate_dest_paths(target, entries)
     staging_root = _staging_root_for(target, receipt.task_id)
     if staging_root.exists() and not dry_run:
-        recover_apply(target, receipt.task_id)
+        _recover_owned(target, receipt.task_id)
     verify_target_conflicts(target, receipt)
 
     applied = [item.path for item in entries]

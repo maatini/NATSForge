@@ -116,6 +116,15 @@ async def _lifespan(app: FastAPI):
                 pass
 
 
+async def _serialize_writes(request: Request):
+    """Do not race project removal with a monitor launch, apply or repair."""
+    if request.method == "POST":
+        async with request.app.state.write_lock:
+            yield
+    else:
+        yield
+
+
 async def _load_detail(request: Request):
     task = request.path_params.get("task_id")
     if not task:
@@ -183,6 +192,7 @@ def create_app(  # noqa: C901 -- baseline; split in plan Phase 3B
         app.mount(
             "/examples", StaticFiles(directory=str(examples_dir)), name="examples"
         )
+    app.state.write_lock = asyncio.Lock()
     app.state.index = idx
     app.state.injected_index = injected
     app.state.worktree_root = root
@@ -223,7 +233,7 @@ def create_app(  # noqa: C901 -- baseline; split in plan Phase 3B
         build_decision_router(deps),
         build_apply_router(deps),
     ):
-        app.include_router(router, dependencies=[Depends(_load_detail)])
+        app.include_router(router, dependencies=[Depends(_serialize_writes), Depends(_load_detail)])
     return app
 
 

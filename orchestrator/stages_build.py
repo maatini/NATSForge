@@ -13,6 +13,7 @@ from orchestrator.checkpoint import bind_files
 from orchestrator.nats_client import publish_event, replay_task_events
 from orchestrator.pipeline_context import PipelineContextBase
 from orchestrator.pipeline_events import _command, _latest_gate, _run_process
+from orchestrator.recovery import allow_repair
 from orchestrator.sandbox import CommandResult
 from orchestrator.strategies import get_strategy
 from orchestrator.target_contract import (
@@ -21,6 +22,10 @@ from orchestrator.target_contract import (
     run_command,
     test_command_flags,
     tester_cli_flags,
+)
+from orchestrator.test_contract import (
+    load_test_lock,
+    protected_test_rejection,
 )
 
 logger = logging.getLogger(__name__)
@@ -37,26 +42,50 @@ class BuildGateMixin(PipelineContextBase):
                 lock_path = self._paths().baseline_lock
         elif strategy.gate_mode != "contract":
             lock_path = self._paths().lock
+        seen = self.state.recovery.get("failures", [])
         while True:
+            if not await self._protected_tests(lock_path):
+                return False
             builder_failed = await self._build_once()
-            await self._verify_attempt(lock_path, builder_failed)
+            if not await self._protected_tests(lock_path):
+                return False
+            diagnosis = await self._verify_attempt(lock_path, builder_failed)
+            if not await self._protected_tests(lock_path):
+                return False
             if self.state.gate == "passed":
                 return True
-            _turns, _timeout, repair_budget = self._budgets()
-            if self.state.builder_attempts > 0 and self.state.repairs < repair_budget:
-                self.state.repairs += 1
-                self.state.attempt_repair_reason = self.state.reason
-                await publish_event(
-                    self.js,
-                    make_event(
-                        self.task_id,
-                        AGENT_ORCHESTRATOR,
-                        SUBJECTS["factory.repair.started"],
-                        {"attempt": self.state.repairs, "reason": self.state.reason},
-                    ),
-                )
-                continue
+            if not diagnosis or not allow_repair(
+                self.state, "gate", changeset_hash(snapshot_changes(self.worktree_path)),
+                self.state.reason, self._budgets()[2], seen,
+            ):
+                return False
+            self.state.repairs += 1
+            self.state.attempt_repair_reason = diagnosis
+
+    async def _start_repair(self) -> None:
+        event = make_event(
+            self.task_id, AGENT_ORCHESTRATOR, SUBJECTS["factory.repair.started"],
+            {"attempt": self.state.repairs, "reason": self.state.attempt_repair_reason},
+        )
+        await publish_event(self.js, event)
+        history = await replay_task_events(self.js, self.task_id)
+        if history[-1:] != [event] or (self.state.order and self._stage_events(history) != [event]):
+            raise ValueError("unconfirmed repair invalidation")
+        await self._remember_history()
+
+    async def _protected_tests(self, lock_path: Path | None) -> bool:
+        if lock_path is None:
+            return True
+        try:
+            expected = self.state.files.get(lock_path.name, "") if self.state.order else None
+            lock = load_test_lock(lock_path, expected)
+            reason = protected_test_rejection(self.worktree_path, lock, self.contract.write_roots)
+        except (ValueError, OSError) as exc:
+            reason = str(exc)
+        if reason:
+            await self._reject(reason)
             return False
+        return True
 
     async def _prepare_baseline(self) -> bool:
         """Re-evaluate cached exits too: a failed baseline can be checkpointed."""
@@ -120,12 +149,17 @@ class BuildGateMixin(PipelineContextBase):
             cmd += ["--research", str(self._paths().research)]
         if self.state.attempt_repair_reason:
             cmd += ["--repair-reason", self.state.attempt_repair_reason]
+        if not self.state.recovery:
+            self.state.builder_attempts += 1
+        await self._reserve("builder")
+        if self.state.repairs:
+            await self._start_repair()
+            self.state.reason = ""
         code, out, timed_out = await _run_process(
             cmd, self._stage_timeout(), self.env, "builder"
         )
         await self._echo(out)
         await self._record_output("builder", out, code, timed_out)
-        self.state.builder_attempts += 1
         builder_failed = bool(timed_out or code != 0)
         await self._publish_changeset("builder")
         if timed_out:
@@ -158,7 +192,7 @@ class BuildGateMixin(PipelineContextBase):
 
     async def _verify_attempt(
         self, lock_path: Path | None, builder_failed: bool
-    ) -> None:
+    ) -> str:
         v_cmd = (
             _command(self.verifier)
             + self.common
@@ -175,6 +209,10 @@ class BuildGateMixin(PipelineContextBase):
             v_cmd += ["--acceptance", json.dumps(verifier_input(self.state.acceptance))]
         if lock_path is not None:
             v_cmd += ["--tester-lock", str(lock_path)]
+            for root in self.contract.write_roots:
+                v_cmd += ["--protected-test-root", root]
+        await self._reserve("verifier")
+        before = list(await replay_task_events(self.js, self.task_id))
         v_code, v_out, v_timeout = await _run_process(
             v_cmd, self._stage_timeout(), self.env, "verifier"
         )
@@ -191,45 +229,46 @@ class BuildGateMixin(PipelineContextBase):
                 ),
             )
 
-        events = self._stage_events(await replay_task_events(self.js, self.task_id))
+        history = await replay_task_events(self.js, self.task_id)
+        events = history[len(before):]
+        gates = [e for e in events if e["type"] in ("factory.gate.passed", "factory.gate.rejected")]
+        if builder_failed:
+            await self._reject("builder failed")
+            return ""
+        if (v_timeout or history[:len(before)] != before or len(gates) != 1
+                or gates[0].get("agentId") != "verifier"
+                or gates[0].get("taskId") != self.task_id
+                or any(e["type"] == "factory.repair.started" for e in events)
+                or any(e.get("eventId") == gates[0].get("eventId") for e in before)):
+            await self._reject(f"missing or ambiguous verifier evidence (exit {v_code})")
+            return ""
+        payload = gates[0]["payload"]
+        digest = changeset_hash(snapshot_changes(self.worktree_path))
         self.state.gate, self.state.reason = _latest_gate(events)
-        failure = "builder failed" if builder_failed else ""
-        if self.state.gate == "passed" and self.state.acceptance and not failure:
-            try:
-                gate_proof(
-                    self.state.acceptance,
-                    events,
-                    changeset_hash(snapshot_changes(self.worktree_path)),
-                )
-            except ValueError as exc:
-                failure = str(exc)
-            if v_timeout or v_code:
-                failure = "verifier did not finish successfully"
-        if self.state.gate == "passed" and failure:
-            self.state.reason = failure
-            await publish_event(
-                self.js,
-                make_event(
-                    self.task_id,
-                    AGENT_ORCHESTRATOR,
-                    SUBJECTS["factory.gate.rejected"],
-                    {"reason": self.state.reason},
-                ),
-            )
-            self.state.gate = "rejected"
-        if not any(
-            event["type"]
-            in {SUBJECTS["factory.gate.passed"], SUBJECTS["factory.gate.rejected"]}
-            for event in events
-        ):
-            self.state.reason = self.state.reason or f"verifier exit {v_code}"
-            await publish_event(
-                self.js,
-                make_event(
-                    self.task_id,
-                    AGENT_ORCHESTRATOR,
-                    SUBJECTS["factory.gate.rejected"],
-                    {"reason": self.state.reason},
-                ),
-            )
-            self.state.gate = "rejected"
+        passed = self.state.gate == "passed"
+        if (v_code != (0 if passed else 1) or payload.get("changesetHash") != digest
+                or payload.get("testCommand") != list(self.contract.command)
+                or type(payload.get("exitCode")) is not int):
+            await self._reject("verifier outcome does not match the current attempt")
+            return ""
+        if passed:
+            if not gate_is_green(self.contract.command, CommandResult(payload["exitCode"], ""),
+                                 self.contract.green_exit_codes):
+                await self._reject("gate pass with non-green command")
+            elif self.state.acceptance:
+                try:
+                    gate_proof(self.state.acceptance, events, digest)
+                except ValueError as exc:
+                    await self._reject(str(exc))
+            return ""
+        failure = payload.get("failureCode")
+        if gate_is_green(self.contract.command, CommandResult(payload["exitCode"], ""),
+                         self.contract.green_exit_codes):
+            if failure == "docs-scope" and self.state.strategy_id == "docs":
+                return "Keep documentation changes within the confirmed ticket scope"
+            if failure == "criterion" and self.state.strategy_id == "implement":
+                return "Satisfy the confirmed required mechanical criteria in the ticket"
+        if (failure == "tests" and payload["exitCode"] == 1
+                and 1 not in self.contract.green_exit_codes and self.contract.builtin_pytest):
+            return "pytest failed (exit 1); reproduce using the frozen test command"
+        return ""
