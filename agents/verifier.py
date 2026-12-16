@@ -29,6 +29,7 @@ import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from events.diagnostics import valid_detail
 from events.schema import AGENT_VERIFIER, SUBJECTS, make_event
 from orchestrator.acceptance import mechanical_checks
 from orchestrator.changeset import (
@@ -40,10 +41,11 @@ from orchestrator.changeset import (
     snapshot_changes,
     valid_scope,
 )
+from orchestrator.gate_command import run_command
 from orchestrator.logsetup import configure_logging
 from orchestrator.nats_client import connect_js, publish_event, replay_task_events
 from orchestrator.outputs import write_output
-from orchestrator.target_contract import gate_is_green, run_command
+from orchestrator.target_contract import gate_is_green
 from orchestrator.test_contract import load_test_lock, protected_test_rejection
 
 logger = logging.getLogger(__name__)
@@ -194,6 +196,11 @@ def evaluate_worktree(
             if check["required"] and proof["results"][check["id"]] != "VERIFIED":
                 gate, reason = "rejected", f"FAILED criterion: {check['id']}"
                 extra["failureCode"] = "criterion"
+                detail = dict(scope=request['contractHash'], ids=sorted(
+                    c['id'] for c in request['checks']
+                    if c['required'] and proof['results'][c['id']] != 'VERIFIED'))
+                if valid_detail('criterion', detail):
+                    extra['failureDetail'] = detail
                 break
         else:
             extra["acceptance"] = proof
@@ -239,6 +246,8 @@ async def run_verifier(args: argparse.Namespace) -> int:
         if extra.get("failureCode") == "tests":
             if result.execution_error is not None or result.timed_out or result.exit_code != 1:
                 extra.pop("failureCode")
+            elif detail := getattr(result, 'failure_detail', None):
+                extra['failureDetail'] = detail
             reason = (f"test command failed to execute: {result.execution_error}"
                       if result.execution_error is not None else f"tests failed:\n{output[-2000:]}")
         if args.output_dir:

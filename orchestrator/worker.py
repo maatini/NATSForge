@@ -542,7 +542,8 @@ class Worker:
             self.worktree_root,
             spec.task_id,
             state="lost",
-            error="worker restarted; previous process is gone",
+            error=("worker restarted; previous process is gone; completion unconfirmed. "
+                   "Check task evidence, checkpoint and apply journal before any new work."),
         )
         self.ledger.mark(spec.event_id, "lost", taskId=spec.task_id)
         logger.error("task %s was left behind by a previous worker", spec.task_id)

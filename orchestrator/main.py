@@ -276,6 +276,8 @@ def _print_result(result: PipelineResult, repo: Path) -> None:
             f"python -m orchestrator.apply --worktree {result.worktree} --repo {repo}"
             f" --task-id {result.task_id} --dry-run"
         )
+    if result.handoff:
+        print(f"Handoff: {result.handoff}")
     print(f"Merge allowed: {allowed}")
 
 

@@ -34,8 +34,8 @@ from orchestrator.classification import (
     resolve_role_turns,
 )
 from orchestrator.delivery import verify_artifacts
+from orchestrator.handoff import local_handoff
 from orchestrator.nats_client import connect_js
-from orchestrator.outcome import decide_outcome
 from orchestrator.pipeline_context import PipelineContextBase
 from orchestrator.pipeline_events import (  # noqa: F401  (re-exported)
     _command,
@@ -58,7 +58,7 @@ from orchestrator.pipeline_state import (  # noqa: F401  (re-exported)
 )
 from orchestrator.pipeline_types import PipelinePaths, PipelineResult  # noqa: F401  (re-exported)
 from orchestrator.policy import is_valid_task_id
-from orchestrator.recovery import remaining, task_owner
+from orchestrator.recovery import RecoveryExpired, remaining, task_owner
 from orchestrator.run_spec import RunSpec
 from orchestrator.stages_build import BuildGateMixin
 from orchestrator.stages_plan import PlanStageMixin
@@ -253,7 +253,10 @@ class Pipeline(
             return self._result(error=str(exc))
 
     async def _execute_owned(self) -> PipelineResult:
-        self.nc, self.js = await connect_js(self.nats_url)
+        try:
+            self.nc, self.js = await connect_js(self.nats_url)
+        except Exception:
+            return self._result(error='JetStream connection unavailable; admission unconfirmed')
         self.worktree = None
         self.completion_seen = False
         try:
@@ -262,20 +265,22 @@ class Pipeline(
             except Exception as exc:
                 # A failed admission cannot append evidence to the old run.
                 return self._result(error=f"orchestrator error: {exc}. Use a new task ID.")
-            self._prepare_env()
             try:
+                self._prepare_env()
                 if self.state.completion is not None and not self.state.delivered:
                     # Only reconcile this attempt. Even a retryable failure must
                     # be reported before a later invocation can retry its stage.
                     await self._publish_completed()
-                elif self.state.stage != "done":
+                elif self.state.recovery.get('stop') and not self.state.completion:
+                    return self._result(error='interrupted stop; inspect checkpoint and task evidence')
+                elif self.state.stage != "done" and not self.state.recovery.get('stop'):
                     await self._execute_attempt()
                     await self._publish_completed()
             except Exception as exc:
                 detail = str(exc) or type(exc).__name__
                 if self.state.completion is not None:
                     return self._result(error=(
-                        f"completion delivery unconfirmed; retry with the same task ID: {detail}"
+                        "completion delivery unconfirmed; reconcile with the same task ID"
                     ))
                 return self._result(error=f"orchestrator error: {detail}")
             result = self._result()
@@ -283,7 +288,10 @@ class Pipeline(
                 self._cleanup_completed(result)
             return result
         finally:
-            await self.nc.close()
+            try:
+                await self.nc.close()
+            except Exception:
+                logger.warning('JetStream connection close failed')
 
     def _cleanup_completed(self, result: PipelineResult) -> None:
         """Only discard settled results that no longer need local evidence."""
@@ -292,6 +300,9 @@ class Pipeline(
             return
         if get_strategy(result.strategy_id).terminal == "output" and result.output_artifacts:
             result.cleanup_note = "cleanup deferred: output files retained"
+            return
+        if result.exit_code and self.state.recovery.get('stop'):
+            result.cleanup_note = 'cleanup deferred: unresolved task evidence retained'
             return
         sidecar = self._paths().sidecar
         try:
@@ -320,9 +331,19 @@ class Pipeline(
             self.state.save(self._paths().state)
         try:
             if self.triage.outcome != "run":
+                self.current_stage = 'preflight'
                 await self._publish_triage_terminal()
             else:
                 await self._run_stages()
+        except RecoveryExpired as exc:
+            # Never grant a milestone or spend a pending repair on deadline expiry.
+            if self.state.completion or self.state.applying:
+                raise
+            self.state.repairs = max(0, self.state.builder_attempts - 1)
+            self.state.recovery['stop'] = 'deadline'
+            await self._reject(str(exc))
+            await self._remember_history()
+            self._advance('done')
         except Exception as exc:
             if self.state.completion or self.state.applying or isinstance(exc, StateError):
                 raise
@@ -371,7 +392,10 @@ class Pipeline(
             if stage is None:
                 self._advance("done")
                 return
+            self.current_stage = stage
             if not await handlers[stage]():
+                if self.state.recovery and self.state.stage != 'done' and not self.state.recovery['stop']:
+                    self.state.recovery['stop'] = 'rejected'
                 if stage == "build_gate" and self.state.builder_attempts:
                     await self._remember_history()
                     self._advance("done")
@@ -396,6 +420,8 @@ class Pipeline(
                 verify_artifacts(self.state, paths, self.worktree_path)
         if self.state.recovery:
             self.state.recovery["active"] = None
+            if stage != 'done' and not self.state.recovery['stop']:
+                self.state.recovery['milestone'] = stage
         self.state.stage = stage
         if stage == "done":
             self.state.completion = self._completion_event()
@@ -437,20 +463,7 @@ class Pipeline(
         state = self.state
         done = state.stage == "done"
         summary = self._classification_dict()
-        outcome = decide_outcome(
-            strategy_id=state.strategy_id,
-            completed=done,
-            gate=state.gate,
-            review=state.review,
-            # Merge workflows can only reach done through _seal_apply.
-            # Resume additionally validates the receipt and retained seal.
-            sealed=done and state.review in ("passed", "needs_human"),
-            triage_outcome=state.triage_outcome,
-            artifacts=state.output_artifacts,
-            reason=state.reason,
-            aborted=bool(error),
-            apply_error=state.apply_error,
-        )
+        outcome = state.outcome(aborted=bool(error))
         reason = error or state.reason or state.triage_reason
         if (done and not reason and not outcome.success
                 and get_strategy(state.strategy_id).terminal == "output"):
@@ -476,6 +489,8 @@ class Pipeline(
             architecture_shape=(summary or {}).get("architectureShape", ""),
             merge_allowed=outcome.merge_allowed,
             pending=outcome.pending,
+            handoff=(local_handoff(self.task_id, state, self.current_stage) if error
+                     else (state.completion or {}).get('payload', {}).get('handoff', '')),
         )
 
     def _paths(self) -> PipelinePaths:

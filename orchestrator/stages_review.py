@@ -21,7 +21,9 @@ from orchestrator.changeset import (
     changeset_hash,
     snapshot_changes,
 )
+from orchestrator.diagnosis import Finding, safe_ref
 from orchestrator.evidence import intact_history
+from orchestrator.handoff import handoff
 from orchestrator.nats_client import publish_event, replay_task_events
 from orchestrator.pipeline_context import PipelineContextBase
 from orchestrator.pipeline_events import (
@@ -49,16 +51,19 @@ class ReviewStageMixin(PipelineContextBase):
         if self.state.gate != "passed":
             return True
         while True:
+            self.finding = None
             hint = await self._review_once()
             if not hint or not allow_repair(
-                self.state, "review", self.state.review_hash, hint,
-                self._budgets()[2], self.state.recovery["failures"],
+                self.state, budget=self._budgets()[2], record=self.state.recovery, finding=self.finding,
+                entries=tuple(snapshot_changes(self.worktree_path)), roots=self.contract.write_roots, hint=hint,
             ):
+                if (self.state.review not in ('passed', 'needs_human') and self.state.recovery
+                        and not self.state.recovery['stop']):
+                    self.state.recovery['stop'] = 'review'
                 return True
             self.state.gate = "rejected"
             self.state.review = "missing"
             self.state.review_hash = self.state.review_mode = ""
-            self.state.attempt_repair_reason = hint
             self.state.repairs += 1
             if not await self._build_gate():
                 return True
@@ -155,6 +160,7 @@ class ReviewStageMixin(PipelineContextBase):
                     verified = "unavailable"
                 else:
                     rounds.append(pair["roundId"])
+                    self.state.recovery['reviewRef'] = safe_ref(rows[0])
         if review in ("passed", "needs_human", "rejected") and (
             timed_out or code != (0 if review == "passed" else 1)
         ):
@@ -187,8 +193,13 @@ class ReviewStageMixin(PipelineContextBase):
             entries = snapshot_changes(self.worktree_path)
             if changeset_hash(entries) != self.state.review_hash:
                 raise StateError("worktree changed during review")
-            return product_finding(pair, self.state.acceptance, self.worktree_path,
+            hint = product_finding(pair, self.state.acceptance, self.worktree_path,
                                    tuple(entries), self.contract.write_roots)
+            if hint:
+                detail = dict(scope=contract_hash(self.state.acceptance),
+                              ids=[pair['reviews'][1]['finding']['criterion']])
+                self.finding = Finding('review', self.state.recovery['reviewRef'], detail)
+            return hint
         return ""
 
     async def _seal_apply(self) -> bool:
@@ -323,9 +334,12 @@ class ReviewStageMixin(PipelineContextBase):
             "reason": self.state.reason,
             "awaitingHuman": self.state.review == "needs_human"
             and self._paths().receipt.is_file(),
-            "retryable": self.state.stage != "done" and not self.state.recovery.get("active"),
+            "retryable": self.state.stage != "done" and not self.state.recovery.get("active")
+            and not self.state.recovery.get('stop'),
             "strategyId": self.state.strategy_id,
         }
+        if self.state.recovery:
+            payload['handoff'] = handoff(self.state, self.current_stage, payload['retryable'])
         if self.state.apply_error is not None:
             payload["applyError"] = self.state.apply_error
         if strategy.terminal == "output":

@@ -414,3 +414,15 @@ product finding can only spend existing builder budget, never relax the lock,
 release a rejected pair, or change the ticket. No automatic test rewrite under
 contract v1. A fresh gate and two new reviews are mandatory before sealing;
 recovery cannot reopen a receipt, override a human decision or repeat an apply.
+
+## Bounded recovery v2
+
+[Recovery v2](superpowers/specs/2026-12-16-recovery-v2.md) binds the comparison
+policy to new orders only. The optional gate observer runs in the untrusted
+pytest process. Its invocation-scoped report can be suppressed or forged by
+host code. It may narrow retries and suggest locations, never authorize a
+retry, modify the command, or prove success. Do not copy raw output, parameter
+values, or review prose into repair context or the handoff. Treat even bounded
+identifiers as untrusted data. A completion report is descriptive, not a seal,
+a new evidence source or permission to replay. Lost acknowledgements must not
+produce a second build or apply. Existing isolation and local trust limits hold.

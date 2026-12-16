@@ -16,6 +16,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+from events.diagnostics import validate_diagnostics
 from events.review_pair import valid_review_pair
 
 STREAM_NAME = "FACTORY"
@@ -139,6 +140,7 @@ def validate_event(event: dict[str, Any]) -> None:
         raise ValueError(f"event missing required fields: {', '.join(missing)}")
     if not isinstance(event["payload"], dict):
         raise ValueError("event payload must be an object")
+    validate_diagnostics(event)
     if "acceptance" in event["payload"] and (
         event["type"] not in ("factory.gate.passed", "factory.review.passed", "factory.review.rejected", "factory.review.needs_human")
         or not event["payload"].get("changesetHash") or not valid_acceptance(event["payload"]["acceptance"])

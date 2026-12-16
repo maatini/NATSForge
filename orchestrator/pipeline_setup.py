@@ -119,6 +119,7 @@ class PipelineSetupMixin(PipelineContextBase):
             )
         check_recovery(state)
         self.state = state
+        self.current_stage = state.stage
         self.ticket = self._paths().sidecar / "ticket.md"
         self.strategy_id, self.strategy_source = state.strategy_id, state.strategy_source
         self.strategy = get_strategy(state.strategy_id)
@@ -321,6 +322,8 @@ class PipelineSetupMixin(PipelineContextBase):
     async def _reject(
         self, message: str, role: str | None = None, status: str = "error"
     ) -> None:
+        if self.state.recovery and not self.state.recovery['stop']:
+            self.state.recovery['stop'] = 'rejected'
         self.state.gate = "rejected"
         self.state.reason = message
         self.state.review = "missing"
@@ -334,13 +337,9 @@ class PipelineSetupMixin(PipelineContextBase):
                     {"role": role, "status": status, "output": message[-500:]},
                 ),
             )
-        await publish_event(
-            self.js,
-            make_event(
-                self.task_id,
-                AGENT_ORCHESTRATOR,
-                SUBJECTS["factory.gate.rejected"],
-                {"reason": message},
-            ),
-        )
+        event = make_event(self.task_id, AGENT_ORCHESTRATOR, SUBJECTS["factory.gate.rejected"],
+                           {"reason": message})
+        await publish_event(self.js, event)
+        if self.state.recovery:
+            self.state.recovery['gateRef'] = event['eventId']
         self.state.save(self._paths().state)

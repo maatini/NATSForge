@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from orchestrator.classification import Classification, RepoSignals
+from orchestrator.diagnosis import Finding
 from orchestrator.pipeline_state import PipelineState
 from orchestrator.pipeline_types import PipelinePaths, PipelineResult
 from orchestrator.run_spec import RunSpec
@@ -19,6 +20,8 @@ from orchestrator.target_contract import TargetContract, TriageDecision
 
 class PipelineContextBase:
     completion_seen: bool = False
+    finding: Finding | None = None
+    current_stage: str = "created"
     spec: RunSpec
     original_ticket: Path
     ticket_bytes: bytes | None

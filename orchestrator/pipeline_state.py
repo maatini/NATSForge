@@ -21,6 +21,7 @@ from orchestrator.classification import (
     classification_from_dict,
     classification_to_dict,
 )
+from orchestrator.outcome import Outcome, decide_outcome
 from orchestrator.strategies import (
     CATALOG_VERSION,
     STAGES,
@@ -75,6 +76,23 @@ class PipelineState:
     completion: dict[str, Any] | None = None
     delivered: bool = False
     applying: bool = False
+
+    def outcome(self, *, aborted: bool = False) -> Outcome:
+        done = self.stage == 'done'
+        return decide_outcome(
+            strategy_id=self.strategy_id,
+            completed=done,
+            gate=self.gate,
+            review=self.review,
+            # Merge workflows can only reach done through _seal_apply.
+            # Resume additionally validates the receipt and retained seal.
+            sealed=done and self.review in ("passed", "needs_human"),
+            triage_outcome=self.triage_outcome,
+            artifacts=self.output_artifacts,
+            reason=self.reason,
+            aborted=aborted,
+            apply_error=self.apply_error,
+        )
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {

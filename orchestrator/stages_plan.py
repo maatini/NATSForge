@@ -243,6 +243,8 @@ class PlanStageMixin(PipelineContextBase):
             )
             return False
         if violation := self._tester_violation(existing_before, worktree_before):
+            if self.state.recovery:
+                self.state.recovery['stop'] = 'protection'
             await self._reject(violation)
             return False
         if self.state.recovery:
@@ -255,10 +257,15 @@ class PlanStageMixin(PipelineContextBase):
             and write_allowed(entry.path, contract.write_roots)
         } if contract.builtin_pytest else set()
         if rejection := self._test_contract_rejection():
+            if self.state.recovery:
+                self.state.recovery['stop'] = ('test-conflict' if rejection.startswith('test contract conflict:')
+                                               else 'test-unavailable')
             await self._reject(rejection)
             return False
         result = run_command(self.worktree_path, contract, timeout=self._stage_timeout())
         if violation := self._tester_violation(existing_before, worktree_before):
+            if self.state.recovery:
+                self.state.recovery['stop'] = 'protection'
             await self._reject(violation)
             return False
         try:
@@ -274,9 +281,14 @@ class PlanStageMixin(PipelineContextBase):
             result, new_tests, planned_modules=planned_modules
         )
         if rejection:
+            if self.state.recovery:
+                self.state.recovery['stop'] = 'red'
             await self._reject(rejection)
             return False
         if rejection := self._test_contract_rejection():
+            if self.state.recovery:
+                self.state.recovery['stop'] = ('test-conflict' if rejection.startswith('test contract conflict:')
+                                               else 'test-unavailable')
             await self._reject(rejection)
             return False
         await self._publish_changeset("tester")

@@ -27,7 +27,7 @@ from orchestrator.run_spec import RunSpec
 from orchestrator.strategies import CATALOG_VERSION, STAGES, get_strategy
 from orchestrator.test_contract import TEST_CONTRACT_VERSION
 
-VERSION = 3
+VERSION = 4
 
 
 def fingerprint(data: Any) -> str:

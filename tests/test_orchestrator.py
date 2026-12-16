@@ -335,6 +335,8 @@ async def test_repair_reruns_builder_then_passes(nats_url: str, tmp_path: Path, 
     )
     assert result.exit_code == 0
     assert result.repairs == 1
+    assert "resolved after repair" in result.handoff
+    assert "failed tests" in result.handoff
     events = await _events(nats_url, result.task_id)
     types = [e["type"] for e in events]
     assert types.count(SUBJECTS["factory.repair.started"]) == 1

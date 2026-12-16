@@ -452,6 +452,7 @@ def test_previous_attempt_dead_is_marked_lost(tmp_path: Path):
     )
     assert worker._previous_attempt_in_flight(spec) is True
     assert read_register(worktree, spec.task_id)["state"] == "lost"
+    assert "unconfirmed" in read_register(worktree, spec.task_id)["error"]
     assert worker.ledger.seen(spec.event_id)["outcome"] == "lost"
 
 

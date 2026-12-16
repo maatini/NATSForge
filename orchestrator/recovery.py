@@ -7,13 +7,18 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-from orchestrator.changeset import FileEntry, path_allowed, valid_path
+from orchestrator.changeset import FileEntry, changeset_hash, path_allowed, valid_path
 from orchestrator.classification import resolve_max_repairs, resolve_timeout
+from orchestrator.diagnosis import Finding, repair_context, signature, validate_history
 from orchestrator.ownership import exclusive_owner
 from orchestrator.pipeline_state import PipelineState, StateError
-from orchestrator.strategies import get_strategy
+from orchestrator.strategies import STAGES, get_strategy
 from orchestrator.target_contract import write_allowed
 from orchestrator.test_contract import failure_key
+
+
+class RecoveryExpired(StateError):
+    """No new work may start after the bound deadline."""
 
 
 @contextmanager
@@ -45,7 +50,8 @@ def policy(timeout: int | None, repairs: int | None) -> dict:
             seconds=(timeout or 600) + (5 + 3 * (maximum + 1)) * seconds,
         )
     return dict(
-        version=1,
+        version=2,
+        stagnationLimit=2,
         profiles=profiles,
         plannerRetries=1,
         triageRetries=1,
@@ -56,7 +62,16 @@ def policy(timeout: int | None, repairs: int | None) -> dict:
 
 def initial() -> dict:
     return dict(
-        started=int(time.time()), counts={}, active=None, failures=[], rounds=[]
+        started=int(time.time()),
+        counts={},
+        active=None,
+        failures=[],
+        rounds=[],
+        history=[],
+        stop="",
+        milestone="created",
+        gateRef="",
+        reviewRef="",
     )
 
 
@@ -72,7 +87,7 @@ def remaining(state: PipelineState, timeout: int) -> int:
     now = int(time.time())
     seconds = start + _profile(state)["seconds"] - now
     if now < start or seconds <= 0:
-        raise StateError("recovery deadline exceeded or clock moved backwards")
+        raise RecoveryExpired("recovery deadline exceeded or clock moved backwards")
     return min(timeout, seconds)
 
 
@@ -94,6 +109,32 @@ def check_recovery(state: PipelineState) -> None:
     record = state.recovery
     if not isinstance(record, dict) or set(record) != set(initial()):
         raise StateError("invalid recovery checkpoint")
+    validate_history(record["history"], state.builder_attempts)
+    if (
+        record["stop"]
+        not in (
+            "",
+            "cycle",
+            "stagnation",
+            "budget",
+            "test-conflict",
+            "test-unavailable",
+            "protection",
+            "baseline",
+            "rejected",
+            "red",
+            "builder",
+            "verifier",
+            "review",
+            "deadline",
+        )
+        or record["milestone"] not in STAGES
+        or not all(
+            isinstance(record[k], str) and len(record[k]) <= 64
+            for k in ("gateRef", "reviewRef")
+        )
+    ):
+        raise StateError("invalid recovery termination")
     counts = record["counts"]
     limits = _limits(state)
     if (
@@ -120,6 +161,9 @@ def check_recovery(state: PipelineState) -> None:
             or len(items) > state.builder_attempts
         ):
             raise StateError("invalid recovery history")
+    keys = [finding_key(row) for row in record["history"]]
+    if list(dict.fromkeys(keys)) != record["failures"]:
+        raise StateError("diagnosis history differs from cycle history")
     if state.effort_class and (
         state.effective_max_repairs != _profile(state)["repairs"]
         or state.effective_timeout != _profile(state)["timeout"]
@@ -149,14 +193,22 @@ def reserve(state: PipelineState, role: str, digest: str) -> None:
     )
 
 
+def finding_key(item: dict) -> str:
+    source = "review" if item["code"] == "review" else "gate"
+    return failure_key(item["digest"], source + ":" + signature(item))
+
+
 def allow_repair(
     state: PipelineState,
-    source: str,
-    digest: str,
-    diagnosis: str,
+    *,
     budget: int,
-    seen: list[str],
+    record: dict,
+    finding: Finding | None,
+    entries: tuple[FileEntry, ...],
+    roots: tuple[str, ...],
+    hint: str,
 ) -> bool:
+    """Consume only a bound gate/review finding; never accept model prose as evidence."""
     if (
         not get_strategy(state.strategy_id).allow_repair
         or not state.builder_attempts
@@ -166,14 +218,41 @@ def allow_repair(
         or state.stage in ("review", "sealed", "done")
     ):
         return False
-    key = failure_key(digest, source + ":" + diagnosis)
-    if key in seen:
-        state.reason = (
-            "repair stopped: no progress on the same failing changeset. " + state.reason
-        )
+    if state.recovery and (finding is None or record is not state.recovery):
         return False
-    seen.append(key)
-    return state.repairs < budget
+    history = record["history"]
+    seen = record["failures"]
+    digest = changeset_hash(entries)
+    stop = ""
+    key = failure_key(digest, state.reason)
+    if finding:
+        item = finding.record(digest, entries, roots, state.reason)
+        comparable = item["detail"] is not None
+        key = finding_key(item)
+        history.append(item)
+        limit = state.order.get("recovery", {}).get("stagnationLimit", 2)
+        if (
+            comparable
+            and len(history) > limit
+            and all(
+                signature(past) == signature(item) for past in history[-limit - 1 : -1]
+            )
+        ):
+            stop = "stagnation"
+    if key in seen:
+        stop = "cycle"
+    else:
+        seen.append(key)
+    if stop or state.repairs >= budget:
+        if state.recovery:
+            state.recovery["stop"] = stop or "budget"
+        if stop:
+            state.reason = f"repair stopped: no progress ({stop}). " + state.reason
+        return False
+    state.attempt_repair_reason = (
+        repair_context(hint, history, budget - state.repairs) if finding else hint
+    )
+    return True
 
 
 def product_finding(

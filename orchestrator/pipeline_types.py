@@ -75,3 +75,4 @@ class PipelineResult:
     pending: bool = False
     cleaned_up: bool = False
     cleanup_note: str = ""
+    handoff: str = ""

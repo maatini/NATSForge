@@ -299,8 +299,8 @@ Ein fehlender Gate-Nachweis oder ein fehlgeschlagener Test ist nicht überstimmb
 
 ### Recovery v1
 
-Neue Aufträge verwenden [Recovery v1](superpowers/specs/2026-12-16-recovery-v1.md)
-mit `order.version = 3`. Für offene ältere Aufträge keine Migration und kein
+Die Grundregeln von [Recovery v1](superpowers/specs/2026-12-16-recovery-v1.md)
+gelten weiter. Für offene ältere Aufträge keine Migration und kein
 Editieren von `state.json`. Bereits versiegelte Receipts bleiben unverändert.
 
 - Alle Startwege müssen dieselbe geschützte Worktree-Wurzel nutzen. `_owners/`
@@ -324,6 +324,41 @@ Editieren von `state.json`. Bereits versiegelte Receipts bleiben unverändert.
 - Apply und Journal-Recovery verwenden dieselbe lokale Zielsperre im Elternordner
   des Ziels. Nicht durch Entfernen der Datei umgehen. Bei unsicherem Apply gilt
   ausschließlich [Abgebrochenes Apply](#abgebrochenes-apply).
+
+### Recovery v2
+
+**Umstellung:** Neue Aufträge verwenden [Recovery v2](superpowers/specs/2026-12-16-recovery-v2.md)
+mit `order.version = 4`. Offene v1-Aufträge vor dem Wechsel mit der bisherigen
+Version abschließen. Keine Änderung gespeicherter Budgets, Freigaben oder Receipts.
+
+Die CLI und das Worker-Prozesslog enthalten `Handoff:`. Für bestätigte Läufe
+ist derselbe Text im Feld `payload.handoff` von `factory.task.completed` zu
+finden. Die Task-ID und der Ticket-Hash identifizieren den Auftrag. Ereignis-IDs
+verweisen auf Gate- und Review-Befunde. `diff` beschreibt eine Auswahl von
+Produktpfaden des jeweiligen Gesamtstands, keine behauptete Fehlerursache.
+Beispiel (gekürzt):
+
+```text
+example | implement | stagnation | stage=build_gate | milestone=test
+Gate=rejected G3 | review=not reached | release=no | apply=not applied
+Repairs reserved: 2/3. Next: Developer: reproduce the unchanged finding ...
+Initial build target=ticket [...] diff=list.py; failed tests (1): test_list.py::test_empty; event=G1
+```
+
+- `cycle`: identischer Befund am gleichen Stand, auch nach zwischenzeitlichen Änderungen.
+  `stagnation`: derselbe vergleichbare Befund nach zwei Korrekturen an verschiedenen
+  Ständen. `budget` und `deadline`: Versuchs- bzw. Zeitgrenze. Nicht automatisch
+  neu einreichen. Fehlende Sollvorgabe klären oder Entwickler den letzten Befund
+  reproduzieren lassen. Bei `--cleanup` bleiben offene Klärungen erhalten.
+- Der eingebaute Host-pytest kann bis zu 64 vollständige fehlgeschlagene Test-IDs
+  melden. Parameterwerte werden gehasht. Bei Abbruch, nicht unterstützten IDs oder
+  Docker steht keine solche Liste zur Verfügung. Dann gelten weiterhin Zyklus-,
+  Zeit- und Versuchsschutz. Ein Hinweis beweist nie eine erfolgreiche Reparatur.
+- `unconfirmed` ist nur eine lokale Warnung. Keine erneute Ausführung auf Verdacht.
+  Bei unterbrochener Zustellung mit derselben Task-ID ausschließlich die gespeicherte
+  Completion abgleichen. Bei Prozessverlust zunächst reservierte Arbeit und Register
+  prüfen. Bei unklarem Apply das [Journal prüfen](#abgebrochenes-apply).
+  `release=yes` ist nicht `apply=applied`. Maßgeblich bleiben Siegel und Evidence.
 
 ### Offline-Befund P2.3 (Linux aarch64, Python 3.11.18)
 

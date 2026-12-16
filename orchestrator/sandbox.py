@@ -229,6 +229,7 @@ def run_command(
     sandbox_mode: str | None = None,
     *,
     report_file: Path | None = None,
+    observer: Path | None = None,
 ) -> CommandResult:
     """Optionally pass a private report file as the final command argument."""
     mode = sandbox_mode if sandbox_mode is not None else (os.environ.get("FACTORY_SANDBOX") or "process")
@@ -239,11 +240,17 @@ def run_command(
         raise SandboxError(f"unknown FACTORY_SANDBOX={mode!r} (process|docker)")
     if report_file is not None:
         command = [*command, str(report_file.resolve())]
+    if observer is not None:
+        return _run_host(worktree, command, timeout, observer=observer)
     return _run_host(worktree, command, timeout)
 
 
-def _run_host(worktree: Path, command: Sequence[str], timeout: int | None) -> CommandResult:
+def _run_host(worktree: Path, command: Sequence[str], timeout: int | None,
+              *, observer: Path | None = None) -> CommandResult:
     env = env_for_role("testcmd", os.environ)
+    if observer is not None:
+        env['PYTHONPATH'] = str(Path(__file__).resolve().parents[1]) + os.pathsep + env.get('PYTHONPATH', '')
+        env.update(PYTEST_PLUGINS="orchestrator._gate_observer", FACTORY_GATE_OBSERVER=str(observer))
     kwargs: dict = {
         "cwd": str(worktree),
         "stdout": subprocess.PIPE,

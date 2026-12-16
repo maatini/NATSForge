@@ -500,13 +500,14 @@ Apply ist eine Kopie, kein git merge. Staging unter `{ziel}/.factory-apply-stagi
 
 Der Testbefehl muss nach dem Tester regulär enden und einen Fehler gemäß [Testvertrag](docs/TARGET-CONTRACT.md) melden. Ein Timeout, ein Startfehler oder ein Signalabbruch sperrt den Builder. Der Python-Standard verlangt einen nachgewiesenen fehlgeschlagenen neuen Test (Exit `1`). Exit `2` zählt nur, wenn die Sammlung ausschließlich am direkten Import eines fehlenden Symbols aus einem vorhandenen lokalen Modul in neuen Tests scheitert.
 
-[Recovery v1](docs/superpowers/specs/2026-12-16-recovery-v1.md) erlaubt erneute
+[Recovery v2](docs/superpowers/specs/2026-12-16-recovery-v2.md) erlaubt erneute
 Builder-Versuche nur nach einem belegten fachlichen Gate-Fehler oder bei `implement`
 nach einem eindeutig gebundenen Produktbefund im Split-Review. Eine Ablehnung allein
 reicht nicht. `--max-repairs 0` sperrt beide Rückläufe. Widersprüchliche Tests
 stoppen vor dem orchestrierten RED; es gibt keine automatische Testkorrektur.
-Neue Aufträge erfordern Checkpoints mit `order.version = 3`. Bei unterbrochener
-Reservierung keine automatische Wiederholung: [Betriebsanleitung](docs/OPERATIONS.md#recovery-v1).
+Neue Aufträge erfordern Checkpoints mit `order.version = 4`. `Handoff` nennt
+Prüfergebnisse, Stoppgrund und nächsten Schritt. Bei unterbrochener
+Reservierung keine automatische Wiederholung: [Betriebsanleitung](docs/OPERATIONS.md#recovery-v2).
 
 Das Gate prüft den Worktree deterministisch. Für die fachliche Abnahme erhält der Reviewer die Kriterien und den Diff. Aus dem JetStream-Replay übernimmt der Reviewer mit Abnahmevertrag nur das letzte `factory.gate.passed` in den Modellkontext.
 

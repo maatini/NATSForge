@@ -2,9 +2,11 @@
 
 **Datum:** 2026-12-16
 
-**Status:** [Recovery v1](docs/superpowers/specs/2026-12-16-recovery-v1.md) für neue
+**Status:** [Recovery v2](docs/superpowers/specs/2026-12-16-recovery-v2.md) für neue
 Aufträge implementiert. Keine Freigabe für produktive Läufe. Der Plan beschreibt
 auch die noch gesperrten Erweiterungen.
+
+**Folgeplan:** [Gezielte Selbstheilung und dokumentierter Abschluss](docs/superpowers/plans/2026-12-16-selbstheilung-und-abschluss.md) – Diagnose, Lösungswechsel, Stoppgründe und Übergabe auf Basis von Recovery v1.
 
 | Paket | Umsetzungsstand |
 |---|---|
@@ -14,7 +16,7 @@ auch die noch gesperrten Erweiterungen.
 | R4 | Nur für `implement`, bestätigten Code-Pass und lokalisierbaren Fehler genau eines Pflichtkriteriums in einer geänderten Python-Produktdatei. |
 | R5 | Provider- und Wiederanlaufschutz, Worker-Claim, Zielsperre. Keine automatische Übernahme verlorener Prozesse oder offener Apply-Journale. |
 
-Betrieb und Grenzen: [Recovery v1](docs/OPERATIONS.md#recovery-v1). Der Pilot und
+Betrieb und Grenzen: [Recovery v2](docs/OPERATIONS.md#recovery-v2). Der Pilot und
 die Messung mit echten Modellen stehen aus.
 
 **Ziel:** Behebbare Fehler an die zuständige bestehende Stufe zurückgeben, ohne

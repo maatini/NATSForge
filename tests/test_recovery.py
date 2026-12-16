@@ -23,7 +23,7 @@ async def test_crash_before_ack_never_relaunches_reserved_agent(
     with pytest.raises(StopRun):
         await p.execute()
     saved = PipelineState.load(p.paths.state)
-    assert saved.order["recovery"]["version"] == 1
+    assert saved.order["recovery"]["version"] == 2
     assert saved.stage == "created" and saved.recovery["active"]["role"] == "triage"
     result = await p.execute()
     assert "reservation" in result.reason and result.exit_code == 1
@@ -174,6 +174,9 @@ async def test_bound_finding_reopens_gate_and_both_reviews(
     assert len(reviews) == len(gates) == budget + 1 and result.repairs == budget
     seals = [e for e in history if e["type"] == "factory.run.sealed"]
     assert len(seals) == budget
+    assert history[-1]["payload"]["handoff"] == result.handoff
+    assert reviews[0]["eventId"] in result.handoff
+    assert ("resolved after repair" if budget else "budget") in result.handoff
     if budget:
         assert verified_seal(history) == seals[0]["payload"]
         late_repair = make_event(result.task_id, "orchestrator", "factory.repair.started", {"attempt": 2})
