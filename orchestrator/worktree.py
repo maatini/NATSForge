@@ -63,6 +63,23 @@ def _is_git_repo(path: Path) -> bool:
     return git.exists()
 
 
+def _mise_cache_dirs(repo: Path) -> set[str]:
+    """Skip only explicitly ignored root caches, before copytree follows their links."""
+    ignore = repo / ".gitignore"
+    if not (repo / "mise.toml").is_file() or ignore.is_symlink() or not ignore.is_file():
+        return set()
+    rules = set(ignore.read_bytes().splitlines())
+    # Recognize the simple scaffold rules only; don't guess at re-inclusions.
+    if any(line.startswith(b"!") for line in rules):
+        return set()
+    caches = (".venv", ".pytest_cache", "__pycache__", "node_modules", "target")
+    return {
+        name for name in caches
+        if (f"{name}/".encode() in rules or f"/{name}".encode() in rules)
+        and (repo / name).is_dir()
+    }
+
+
 def prepare_source_repo(repo: Path, task_id: str, worktree_root: Path) -> Path:
     """Return a git repo to attach the worktree to.
 
@@ -77,7 +94,10 @@ def prepare_source_repo(repo: Path, task_id: str, worktree_root: Path) -> Path:
     source = worktree_root.resolve() / SOURCE_COPY_DIR / task_id
     if source.exists():
         shutil.rmtree(source)
-    shutil.copytree(repo, source)
+    caches = _mise_cache_dirs(repo)
+    shutil.copytree(
+        repo, source, ignore=lambda directory, _: caches if Path(directory) == repo else set()
+    )
     ensure_git_repo(source)
     return source
 

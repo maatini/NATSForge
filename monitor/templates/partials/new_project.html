@@ -27,6 +27,15 @@
       </select>
       <span class="hint">Adds the matching marker file and test contract. Start it afterwards with New run.</span>
     </label>
+    <label>
+      <span>Development environment</span>
+      <select name="environment" id="project-environment">
+        {% for key, label in project_environments %}
+        <option value="{{ key }}" {% if form.get('environment', 'none') == key %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <span class="hint">mise adds local setup instructions and a test task. Factory runs still use the project's test contract.</span>
+    </label>
     <div class="wide run-form-actions">
       <button class="button primary" type="submit">Create project</button>
       <span class="hint">Creates files only. No model call and no run starts.</span>

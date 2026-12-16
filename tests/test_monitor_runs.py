@@ -588,6 +588,7 @@ def test_post_projects_creates_target_and_redirects_without_starting_run(tmp_pat
 
     page = client.get(response.headers["location"]).text
     assert "Created project targets/target-pomodoro" in page
+    assert "DEVELOPMENT.md" not in page
     assert '<div class="apply-result tone-ok" role="status">' in page
     assert '<details class="new-run" id="new-run" open>' in page
     assert '<option value="target-pomodoro" data-hint="pytest" selected>' in page
@@ -1201,3 +1202,23 @@ async def test_queue_start_forwards_research_mode_without_cli_flag(
     assert handle.state == "queued"
     assert events[0][2]["researchMode"] == "off"
     assert "--research-mode" not in handle.extra["cmd"]
+
+
+def test_new_project_optional_environment(tmp_path: Path):
+    client, manager, events = _client(tmp_path)
+    page = client.get("/").text
+    assert 'name="environment"' in page
+    assert '<option value="none" selected>' in page
+    data = {"name": "demo", "stack": "go", "environment": "mise"}
+    assert client.post("/projects", data=data).status_code == 400
+    data["token"] = client.app.state.command_token
+    invalid = client.post("/projects", data={**data, "environment": "unknown"})
+    assert invalid.status_code == 400 and "environment" in invalid.text
+    target = tmp_path / "factory/targets/demo"
+    assert not target.exists()
+    error = client.post("/projects", data={**data, "name": "target-a"})
+    assert error.status_code == 400 and '<option value="mise" selected>' in error.text
+    response = client.post("/projects", data=data)
+    assert response.status_code == 200 and "DEVELOPMENT.md" in response.text
+    assert (target / "mise.toml").is_file() and (target / "go.mod").is_file()
+    assert manager.active_count() == 0 and not events

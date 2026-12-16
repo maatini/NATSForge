@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
+from monitor.project_environments import environment_files
 from monitor.run_types import RunRequestError
 
 _REPO_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
@@ -22,6 +24,14 @@ STACK_LABELS = {
     "java": "Java (Maven)",
     "node": "Node.js (npm)",
     "rust": "Rust (cargo)",
+}
+
+_TEST_COMMANDS = {
+    "python": ("python", "-m", "pytest", "-q"),
+    "go": ("go", "test", "./..."),
+    "java": ("mvn", "test"),
+    "node": ("npm", "test"),
+    "rust": ("cargo", "test"),
 }
 
 _STACK_PATTERNS: dict[str, re.Pattern[str]] = {
@@ -106,25 +116,21 @@ def factory_toml_text(stack: str, name: str = "") -> str:
     # its own build byproducts ("ignored file in changeset: target/").
     ignored_allow = ""
     if stack == "go":
-        command = 'command = ["go", "test", "./..."]'
         roots = 'write_roots = ["."]'
     elif stack == "java":
-        command = 'command = ["mvn", "test"]'
         roots = 'write_roots = ["src/test"]'
         ignored_allow = 'ignored_allow = ["target/"]\n'
     elif stack == "node":
-        command = 'command = ["npm", "test"]'
         roots = 'write_roots = ["tests"]'
         ignored_allow = 'ignored_allow = ["node_modules/", "dist/"]\n'
     else:  # rust
-        command = 'command = ["cargo", "test"]'
         roots = 'write_roots = ["tests"]'
         ignored_allow = 'ignored_allow = ["target/"]\n'
     return (
         '# Written by "New project" in the monitor; edit freely.\n'
         f"# Stack: {stack}\n"
         "[gate]\n"
-        f"{command}\n"
+        f"command = {json.dumps(_TEST_COMMANDS[stack])}\n"
         "green_exit_codes = [0]\n"
         f"{ignored_allow}"
         "\n"
@@ -133,8 +139,9 @@ def factory_toml_text(stack: str, name: str = "") -> str:
     )
 
 
-def _scaffold_files(stack: str, name: str) -> list[tuple[str, str]]:
+def _scaffold_files(stack: str, name: str, environment: str) -> list[tuple[str, str]]:
     """(relative path, text) the scaffold adds when the file is missing."""
+    extras = environment_files(environment, stack, _TEST_COMMANDS[stack])
     # An explicit command bypasses the built-in pytest RED report check.
     files = [] if stack == "python" else [("factory.toml", factory_toml_text(stack, name))]
     if stack == "python":
@@ -164,6 +171,11 @@ def _scaffold_files(stack: str, name: str) -> list[tuple[str, str]]:
             ("src/test/.gitkeep", ""),
         ]
     elif stack == "node":
+        # Node 24 expects a file pattern, not a directory. Keep legacy targets unchanged.
+        test = (
+            'node --test "tests/**/*.{js,cjs,mjs}"'
+            if environment == "mise" else "node --test tests/"
+        )
         files += [
             (
                 "package.json",
@@ -171,7 +183,7 @@ def _scaffold_files(stack: str, name: str) -> list[tuple[str, str]]:
                 f'  "name": "{name}",\n'
                 '  "private": true,\n'
                 '  "version": "0.1.0",\n'
-                '  "scripts": { "test": "node --test tests/" }\n'
+                f'  "scripts": {{ "test": {json.dumps(test)} }}\n'
                 "}\n",
             ),
             (".gitignore", "node_modules/\ndist/\n.DS_Store\n"),
@@ -186,7 +198,7 @@ def _scaffold_files(stack: str, name: str) -> list[tuple[str, str]]:
             (".gitignore", "/target\nCargo.lock\n"),
             ("tests/.gitkeep", ""),
         ]
-    return files
+    return files + extras
 
 
 def validate_repo_name(value: str) -> str:
@@ -210,12 +222,15 @@ def validate_repo_name(value: str) -> str:
     return name
 
 
-def scaffold_target_repo(factory_root: Path, name: str, stack: str = "python") -> Path:
+def scaffold_target_repo(
+    factory_root: Path, name: str, stack: str = "python", *, environment: str = "none"
+) -> Path:
     """Create ``targets/<name>`` as a complete target project.
 
     Writes the stack scaffold (explicit contract for non-Python stacks,
     the stack's marker file, ``.gitignore``, test-folder skeleton).
-    Idempotent and additive: an existing directory keeps its files;
+    An environment requires a fresh directory. Without one the helper
+    is additive: an existing directory keeps its files;
     only missing scaffold files are written and existing content is
     never overwritten. When the folder already declares a different
     stack via a marker file and has no ``factory.toml`` yet, the call
@@ -224,6 +239,7 @@ def scaffold_target_repo(factory_root: Path, name: str, stack: str = "python") -
     validated = validate_repo_name(name)
     if stack not in TARGET_STACKS:
         raise RunRequestError(f"Unknown target stack: {stack}.")
+    files = _scaffold_files(stack, validated, environment)
     targets_dir = Path(factory_root).resolve() / "targets"
     target = targets_dir / validated
     try:
@@ -233,6 +249,13 @@ def scaffold_target_repo(factory_root: Path, name: str, stack: str = "python") -
         raise RunRequestError(
             "New target name must stay inside the targets folder."
         ) from exc
+    if environment != "none":
+        try:
+            target.mkdir(parents=True, exist_ok=False)
+        except FileExistsError as exc:
+            raise RunRequestError(f"Project {validated} already exists.") from exc
+        except OSError as exc:
+            raise RunRequestError(f"Could not create target {validated}: {exc}") from exc
     if target.exists() and not target.is_dir():
         raise RunRequestError(f"Cannot create target {validated}: path is a file.")
     if target.is_dir() and not (target / "factory.toml").exists():
@@ -244,7 +267,7 @@ def scaffold_target_repo(factory_root: Path, name: str, stack: str = "python") -
                 "write a factory.toml for the declared stack or pick "
                 "another target name."
             )
-    for rel, text in _scaffold_files(stack, validated):
+    for rel, text in files:
         path = target / rel
         if path.exists():
             continue

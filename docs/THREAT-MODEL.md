@@ -22,6 +22,18 @@ complete security sandbox and does not claim one.
 Treat model output and ticket text as hostile input. Hooks, regex
 guards, and prompts are policy. They are not confinement.
 
+## Optional target development files
+
+**New project → mise** renders fixed, stack-specific local tool and task
+configuration. The monitor does not install, trust or execute it. The factory
+continues to use the target test contract. Local mise tasks execute host code
+and may download dependencies; review target changes before trusting or
+running them, including after Apply. In a clean shell set `MISE_CEILING_PATHS`
+to the absolute `targets` directory before entering a nested target. This
+prevents loading the factory's parent config, not inheritance of exported
+secrets. Skipping known ignored root caches during a plain-directory source
+copy is an optimization, not symlink confinement or secret filtering.
+
 ## Process policy versus sandbox
 
 Default `FACTORY_SANDBOX=process`:

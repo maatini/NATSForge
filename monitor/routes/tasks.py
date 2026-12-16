@@ -31,6 +31,7 @@ from monitor.deps import (
     sidecars,
     token_matches,
 )
+from monitor.project_environments import ENVIRONMENT_LABELS
 from monitor.runs import RunRequestError
 from monitor.scaffolding import STACK_LABELS, TARGET_STACKS
 
@@ -39,6 +40,7 @@ def _project_form(form) -> dict:
     return {
         "name": str(form.get("name") or "").strip(),
         "stack": str(form.get("stack") or "python").strip(),
+        "environment": str(form.get("environment", "none")),
     }
 
 
@@ -77,7 +79,9 @@ def _create_project(
         return HTMLResponse("invalid command token", status_code=400)
     submitted = _project_form(form)
     try:
-        repo = deps.runs.create_project(submitted["name"], submitted["stack"])
+        repo = deps.runs.create_project(
+            submitted["name"], submitted["stack"], environment=submitted["environment"]
+        )
     except RunRequestError as exc:
         return _index_page(
             deps, request, project_submitted=submitted, project_error=str(exc)
@@ -101,10 +105,13 @@ def _index_page(
     project_notice = ""
     panel = str(request.query_params.get("panel") or "").strip()
     created = str(request.query_params.get("created") or "").strip()
-    if created and any(option.name == created for option in deps.runs.repos()):
+    project = next((r for r in deps.runs.repos() if r.name == created), None) if created else None
+    if project is not None:
         project_notice = (
             f"Created project targets/{created}. Choose it under New run."
         )
+        if (project.path / "DEVELOPMENT.md").is_file():
+            project_notice += " See DEVELOPMENT.md for local setup."
         if submitted is None:
             submitted = {"repo": created}
     return deps.templates.TemplateResponse(
@@ -121,6 +128,7 @@ def _index_page(
             run_open=bool(project_notice) or panel == "run",
             project_open=panel == "project" or project_error is not None,
             project_stacks=_project_stacks(),
+            project_environments=ENVIRONMENT_LABELS.items(),
             examples=examples(deps),
             repair_ids=repair_ids(deps, tasks),
             delete_ids=delete_ids(deps, tasks),

@@ -257,7 +257,9 @@ class RunManager:
                 return option
         raise RunRequestError(f"Repository not allowed: {value}")
 
-    def create_project(self, name: str, stack: str = "python") -> RepoOption:
+    def create_project(
+        self, name: str, stack: str = "python", *, environment: str = "none"
+    ) -> RepoOption:
         """Create a fresh ``targets/<name>`` target with the stack scaffold.
 
         New project is deliberately separate from New run: an existing
@@ -278,7 +280,9 @@ class RunManager:
                 f"Project {validated} already exists. "
                 "Choose another name or use New run."
             )
-        path = scaffold_target_repo(self.factory_root, validated, chosen)
+        path = scaffold_target_repo(
+            self.factory_root, validated, chosen, environment=environment
+        )
         return RepoOption(validated, path, repo_test_hint(path))
 
     # -- control --------------------------------------------------------

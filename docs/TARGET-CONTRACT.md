@@ -8,6 +8,37 @@
 
 Ein Apply kopiert geprüfte Dateiveränderungen ohne Commit. Vor einem Folgeticket die Übernahme prüfen und bei einem Git-Ziel den gewünschten Basisstand selbst in Git festhalten. Ein neuer Lauf ist kein Anschluss an den alten Worktree.
 
+## Lokale Entwicklung mit mise
+
+**New project → Development environment → mise** erstellt zusätzlich `mise.toml` mit festen Werkzeugversionen und einem `test`-Task sowie `DEVELOPMENT.md` mit den Schritten für den gewählten Stack. **None** ist der bisherige Standard. Bestehende Ziele und `mise run seed` werden nicht nachgerüstet. Die Erstellung braucht weder einen Download noch eine lokale Installation der gewählten Toolchain.
+
+**Im Fabrikbaum:** mise kann die `.env`, `.venv` und Tasks der Fabrik erben. Eine saubere Shell ohne Fabrikvariablen oder aktive venv **außerhalb** des Checkouts öffnen und vor dem Verzeichniswechsel die Suchgrenze setzen (POSIX, Pfad anpassen):
+
+```sh
+export MISE_CEILING_PATHS=/absoluter/Pfad/zu/NATSForge/targets
+cd "$MISE_CEILING_PATHS/mein-projekt"
+```
+
+**Eigenständige Kopie:** Direkt im Projektstamm beginnen. In beiden Fällen mise ab 2026.12.9 verwenden, Projektcode und `mise.toml` vor dem Start und nach Apply prüfen. `mise config ls` darf nicht die Fabrikkonfiguration anzeigen. Die Suchgrenze entfernt keine bereits exportierten Variablen.
+
+```sh
+mise trust mise.toml
+mise install
+mise run test
+```
+
+Beim ersten Start können Downloads anfallen. Ein leeres Gerüst enthält noch keine Testfälle:
+
+| Stack | Lokale Voraussetzungen und Testaufruf |
+|---|---|
+| Python | uv stellt pytest isoliert bereit, ohne Fabrik-venv; `python -m pytest -q`. Weitere Testabhängigkeiten im Task mit `--with` ergänzen. |
+| Go | Paket und `_test.go` anlegen; `go test ./...`. |
+| Java | Testframework in `pom.xml` ergänzen; `mvn test` kann auch ohne Tests erfolgreich sein. |
+| Node.js | `npm test` mit Node 24; die mise-Vorlage verwendet ein Dateimuster für `.js`, `.cjs` und `.mjs` unter `tests/` statt eines Verzeichnisarguments. |
+| Rust | System-Linker und ein Cargo-Ziel wie `src/lib.rs` erforderlich; `cargo test`. |
+
+Der Task ist **kein Fabriklauf**. Preflight, RED, Gate und Docker verwenden weiter ihren eigenen Testvertrag und benötigen die Werkzeuge in ihrer Ausführungsumgebung. Bei Zielen ohne eigenes Git mit `mise.toml` überspringt die Quellkopie ausdrücklich ignorierte Cache-Ordner im Projektstamm (`.venv`, `.pytest_cache`, `__pycache__`, `node_modules`, `target`) bei einfachen Gerüstregeln ohne Ausnahmen. Individuelle Ignore-Regeln nicht als Schutz vor dem Kopieren vertraulicher Daten verwenden.
+
 ## Ticket formulieren
 
 Für `implement`, `docs` und `refactor` gilt im [Vertragsentwurf v1](superpowers/specs/2026-12-13-acceptance-v1.md) **jede nicht leere Freitextzeile als Pflichtkriterium**. Das betrifft auch Überschriften und Zeilen mit „Optional:“. Mehrere Anforderungen in einer Zeile erhalten gemeinsam nur einen Review-Status. Deshalb pro Zeile eine prüfbare Aussage formulieren und vor dem Start den Wortlaut prüfen. Keine vertraulichen Daten aufnehmen: Der Reviewer erhält die Kriterien im Wortlaut. `research-only` und `test-only` folgen ihren eigenen Lieferregeln.

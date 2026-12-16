@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from orchestrator.worktree import (
     create_worktree,
     ensure_git_repo,
@@ -105,3 +107,41 @@ def test_resolve_inside_worktree_rejects_escape(tmp_path: Path):
         assert False, "escape should be rejected"
     except ValueError:
         pass
+
+
+@pytest.mark.parametrize(
+    ("stack", "directory"),
+    [
+        ("rust", "target"),
+        ("java", "target"),
+        ("python", ".venv"),
+        ("python", ".pytest_cache"),
+        ("node", "node_modules"),
+    ],
+)
+def test_mise_followup_skips_local_build_cache_before_copy(
+    tmp_path: Path, stack: str, directory: str
+):
+    from monitor.scaffolding import scaffold_target_repo
+
+    repo = scaffold_target_repo(tmp_path, "demo", stack, environment="mise")
+    cache = repo / directory
+    cache.mkdir()
+    (cache / "link").symlink_to(tmp_path / "missing")
+    (repo / "mise.lock").write_text("keep")
+    root = tmp_path / "wt"
+    wt = create_worktree(repo, "after-test", root)
+    assert not (root / "_sources/after-test" / directory).exists()
+    assert (wt / "mise.lock").read_text() == "keep"
+    assert (wt / "mise.toml").is_file() and (wt / "DEVELOPMENT.md").is_file()
+    assert (cache / "link").is_symlink()
+
+
+def test_mise_followup_keeps_nonignored_target_directory(tmp_path: Path):
+    repo = tmp_path / "demo"
+    (repo / "target").mkdir(parents=True)
+    (repo / "target/data.txt").write_text("source")
+    (repo / "mise.toml").write_text("[tools]\n")
+    (repo / ".gitignore").write_text("target/\n!target/\n")
+    wt = create_worktree(repo, "plain", tmp_path / "wt")
+    assert (wt / "target/data.txt").read_text() == "source"
